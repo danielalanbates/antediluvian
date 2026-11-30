@@ -134,6 +134,13 @@ fn send_home(b: &mut Bg, world: &mut World, conns: &mut HashMap<u64, Conn>, id: 
     }
 }
 
+/// Where a player on the field really belongs (their pre-match spot and PvP
+/// flag), so a periodic save never stores the arena position: after a crash
+/// the player would otherwise log back in on the field with PvP on.
+pub(crate) fn return_of(id: u64) -> Option<(Act, f32, f32, bool)> {
+    bg().returns.get(&id).map(|r| (r.act, r.x, r.y, r.pvp))
+}
+
 /// Client messages: true when handled here.
 pub(crate) fn handle(id: u64, msg: &ClientMsg, world: &mut World, conns: &mut HashMap<u64, Conn>) -> bool {
     let Some((act, ent)) = crate::conn_entity(conns, id) else { return matches!(msg, ClientMsg::BgQueue | ClientMsg::BgLeave | ClientMsg::BgBuy { .. }) };
@@ -219,17 +226,13 @@ pub(crate) fn tick(world: &mut World, conns: &mut HashMap<u64, Conn>) {
 
     // Queued players who logged off drop out.
     b.queue.entries.retain(|e| conns.get(&e.owner).is_some_and(|c| c.logged_in));
-    if let Some(roster) = b.queue.tick(dt) {
-        let used: Vec<u32> = b.matches.iter().map(|m| m.slot).collect();
-        let slot = (0..16).find(|s| !used.contains(s));
-        match slot {
-            None => {
-                // All arenas busy: put them back at the front of the queue.
-                for (o, n, _) in roster.into_iter().rev() {
-                    b.queue.entries.insert(0, bgs::QueueEntry { owner: o, name: n, lineage: None, waited: bgs::QUEUE_FILL_SECS });
-                }
-            }
-            Some(slot) => {
+    // Only drain the queue when an arena is free: draining first and pushing
+    // the roster back when all 16 were busy lost every player's lineage.
+    let used: Vec<u32> = b.matches.iter().map(|m| m.slot).collect();
+    let free_slot = (0..16).find(|s| !used.contains(s));
+    if let (Some(slot), Some(roster)) = (free_slot, free_slot.and_then(|_| b.queue.tick(dt))) {
+        {
+            {
                 b.next_id += 1;
                 let m = Match::new(b.next_id, slot, &roster);
                 for (o, _, team) in &roster {
@@ -400,6 +403,7 @@ mod tests {
             self.conns.insert(id, Conn {
                 out: tx, name: Some(name.to_string()), entity: Some(ent), act, logged_in: true, guild: None, is_dev: false,
                 aoi: 1400.0, pending_duel: None, pending_guild_invite: None, party: None, pending_party_invite: None, wire: 1, resync: false,
+                account: String::new(), login_fails: 0,
             });
             self.rx.insert(id, rx);
         }
