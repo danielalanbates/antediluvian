@@ -20,6 +20,20 @@ pub const PROTOCOL_VERSION: u32 = 17;
 /// A broadcast combat event, for client-side animation of *remote* entities
 /// (swings, casts, hits, deaths). Purely cosmetic — carries no game state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Flags on `ServerMsg::CombatText` (floating combat text).
+pub mod fct {
+    /// A critical strike (x1.5).
+    pub const CRIT: u8 = 1;
+    /// The blow missed (or was dodged): amount is 0.
+    pub const MISS: u8 = 2;
+    /// A heal, not damage.
+    pub const HEAL: u8 = 4;
+    /// A shield soaked the whole blow.
+    pub const ABSORB: u8 = 8;
+    /// A damage-over-time tick.
+    pub const DOT: u8 = 16;
+}
+
 #[serde(rename_all = "lowercase")]
 pub enum EventKind {
     Attack,

@@ -430,6 +430,46 @@ pub enum AiState {
     Static,
 }
 
+/// Combat state added in beta 0.8, kept in one field so each constructor
+/// needs a single `cx: CombatExt::default()` line.
+#[derive(Default)]
+pub struct CombatExt {
+    /// Battleground team while on the field (never saved).
+    pub bg_team: Option<u8>,
+    /// Enemies: classic threat, (player, amount). Damage adds its amount,
+    /// heals on someone the mob is fighting add half, a taunt jumps to the
+    /// top. Cleared when the mob evades.
+    pub threat: Vec<(EntityId, f32)>,
+    /// Enemies: who is being chased now (threat switches need a margin).
+    pub chasing: Option<EntityId>,
+    /// Players: the selected target (`ClientMsg::Target`).
+    pub target: Option<EntityId>,
+}
+
+/// Chance a melee blow misses (player or mob), when `World::rolls` is on.
+const MISS_CHANCE: f32 = 0.05;
+/// Chance a player's direct damage crits for x1.5.
+const CRIT_CHANCE: f32 = 0.05;
+/// Mobs run faster while chasing than while patrolling (still below a
+/// player's 180, so you can break away, but no longer trivially kite).
+const CHASE_SPEED_MULT: f32 = 1.35;
+/// Casters strike from this far.
+const CASTER_RANGE: f32 = 220.0;
+/// A pulled mob brings idle same-kind neighbours this close.
+const ASSIST_RANGE: f32 = 150.0;
+/// Kinds of blow in the damage queue.
+const HIT_MELEE: u8 = 0;
+const HIT_SPELL: u8 = 1;
+const HIT_DOT: u8 = 2;
+const HIT_OBJECT: u8 = 3;
+
+/// Mobs that fight from range (they cast; the client plays a cast).
+fn caster_tag(tag: &str) -> bool {
+    ["cultist", "sorcerer", "stargazer", "enchanter", "wisp", "herald"]
+        .iter()
+        .any(|w| tag.contains(w))
+}
+
 pub struct Entity {
     pub id: EntityId,
     pub kind: EntityKind,
@@ -446,6 +486,8 @@ pub struct Entity {
     /// B10 chunk: who last hurt this enemy and seconds left to chase
     /// them, so a mob shot from beyond its aggro range still answers.
     pub provoked: Option<(EntityId, f32)>,
+    /// Beta 0.8 combat state (threat, target, battleground team).
+    pub cx: CombatExt,
     pub patrol_radius: f32,
     pub state: AiState,
     pub state_timer: f32,
@@ -657,6 +699,9 @@ pub struct World {
     rng: Rng,
     /// Party id by owner conn id (P1) — ephemeral shared-credit groups.
     party_of: HashMap<u64, u64>,
+    /// Random combat rolls (crits, misses). Off by default so tests stay
+    /// exact; the server and the solo driver turn it on.
+    pub rolls: bool,
 }
 
 /// Something that happened this tick and needs to be reported outside the sim
@@ -676,6 +721,11 @@ pub enum SimEvent {
     AbilityUsed { owner: u64, ability: &'static str, cooldown: f32 },
     /// Health/mana/stamina drifted (regeneration): push a fresh stat block.
     Vitals { owner: u64 },
+    /// One blow or heal for floating combat text (flags: `protocol::fct`),
+    /// for the source's and the target's owners.
+    CombatText { act: Act, src: EntityId, dst: EntityId, amount: i32, flags: u8, src_owner: Option<u64>, dst_owner: Option<u64> },
+    /// The auras on `entity` changed (applied, refreshed or expired).
+    AurasChanged { act: Act, entity: EntityId },
 }
 
 impl World {
@@ -688,6 +738,7 @@ impl World {
             gold_minted: 0,
             gold_sunk: 0,
             time_override: None,
+            rolls: false,
         };
         for act in Act::ALL {
             let mut zone = Zone {
@@ -905,6 +956,7 @@ impl World {
             origin: pos,
             aggro_range: 0.0,
             provoked: None,
+            cx: CombatExt::default(),
             patrol_radius: 0.0,
             state: AiState::Static,
             state_timer: 0.0,
@@ -967,6 +1019,8 @@ impl World {
 
         // P1: snapshot party membership before borrowing the zone mutably.
         let party_of = self.party_of.clone();
+        let rolls = self.rolls;
+        let mut aura_dirty: std::collections::HashSet<EntityId> = std::collections::HashSet::new();
         let zone = self.zones.get_mut(&act).unwrap();
         zone.tick += 1;
         // Killed / harvested / tamed entities whose delay is up come back home.
@@ -976,7 +1030,8 @@ impl World {
 
         // Snapshots of live players and enemies for cross-entity AI/combat.
         // (id, pos, pvp-flagged, duel partner)
-        let player_info: Vec<(EntityId, Vec2, bool, Option<EntityId>)> = zone
+        // (id, pos, pvp-flagged, duel partner, battleground team)
+        let player_info: Vec<(EntityId, Vec2, bool, Option<EntityId>, Option<u8>)> = zone
             .entities
             .values()
             .filter(|e| e.kind == EntityKind::Player && e.health > 0)
@@ -984,11 +1039,11 @@ impl World {
                 let pvp = e.forced_pvp
                     || e.forced_pvp_timer > 0.0
                     || e.sheet.as_ref().map(|s| s.pvp).unwrap_or(false);
-                (e.id, e.pos, pvp, e.duel_with)
+                (e.id, e.pos, pvp, e.duel_with, e.cx.bg_team)
             })
             .collect();
         let players: Vec<(EntityId, Vec2)> =
-            player_info.iter().map(|(id, p, _, _)| (*id, *p)).collect();
+            player_info.iter().map(|(id, p, _, _, _)| (*id, *p)).collect();
         // Players hostile mobs may notice: everyone outside a sanctuary.
         let hunted: Vec<(EntityId, Vec2)> = players.iter().copied().filter(|(_, p)| !safe(*p)).collect();
         let enemies: Vec<(EntityId, Vec2)> = zone
@@ -1006,18 +1061,23 @@ impl World {
             .collect();
 
         // Live players with their party id, for party-aimed abilities.
-        let allies: Vec<(EntityId, Vec2, Option<u64>)> = zone
+        // (id, pos, party, battleground team, health fraction)
+        let allies: Vec<(EntityId, Vec2, Option<u64>, Option<u8>, f32)> = zone
             .entities
             .values()
             .filter(|e| e.kind == EntityKind::Player && e.health > 0)
-            .map(|e| (e.id, e.pos, e.owner.and_then(|o| party_of.get(&o).copied())))
+            .map(|e| {
+                let frac = e.health as f32 / e.max_health.max(1) as f32;
+                (e.id, e.pos, e.owner.and_then(|o| party_of.get(&o).copied()), e.cx.bg_team, frac)
+            })
             .collect();
 
         // (target_id, damage, attacker_owner_entity_if_player_source)
-        let mut damage: Vec<(EntityId, i32, Option<EntityId>)> = Vec::new();
+        // (target, damage, credited player attacker, HIT_* kind, visible source)
+        let mut damage: Vec<(EntityId, i32, Option<EntityId>, u8, EntityId)> = Vec::new();
         // Ability effects on (possibly other) entities, applied after the loop.
         let mut aura_q: Vec<(EntityId, Aura)> = Vec::new();
-        let mut heal_q: Vec<(EntityId, i32)> = Vec::new();
+        let mut heal_q: Vec<(EntityId, i32, EntityId)> = Vec::new();
         let entry = zone.entry;
         let ztick = zone.tick;
 
@@ -1038,7 +1098,7 @@ impl World {
                             if a.tick >= 1.0 - 1e-3 {
                                 a.tick -= 1.0;
                                 if a.kind == AuraKind::Dot {
-                                    damage.push((eid, a.mag as i32, Some(a.src)));
+                                    damage.push((eid, a.mag as i32, Some(a.src), HIT_DOT, a.src));
                                 } else {
                                     hot += a.mag as i32;
                                 }
@@ -1054,7 +1114,11 @@ impl World {
                         AuraKind::Expose | AuraKind::Guard | AuraKind::Shield => {}
                     }
                 }
+                let before = e.auras.len();
                 e.auras.retain(|a| a.left > 1e-3);
+                if e.auras.len() != before {
+                    aura_dirty.insert(eid);
+                }
                 if hot > 0 {
                     e.health = (e.health + hot).min(e.max_health);
                 }
@@ -1258,14 +1322,17 @@ impl World {
                     let my_pvp = e.forced_pvp
                         || e.forced_pvp_timer > 0.0
                         || e.sheet.as_ref().map(|s| s.pvp).unwrap_or(false);
+                    // Battleground teammates are never valid targets.
+                    let my_team = e.cx.bg_team;
                     let pvp_targets: Vec<(EntityId, Vec2)> = player_info
                         .iter()
-                        .filter(|(pid, _, ppvp, pduel)| {
+                        .filter(|(pid, _, ppvp, pduel, pteam)| {
                             *pid != e.id
+                                && !(my_team.is_some() && *pteam == my_team)
                                 && (e.duel_with == Some(*pid) && *pduel == Some(e.id)
                                     || (my_pvp && *ppvp))
                         })
-                        .map(|(pid, ppos, _, _)| (*pid, *ppos))
+                        .map(|(pid, ppos, _, _, _)| (*pid, *ppos))
                         .collect();
                     if e.attack_queued && e.attack_cooldown <= 0.0 {
                         e.attack_cooldown = ATTACK_COOLDOWN;
@@ -1276,12 +1343,16 @@ impl World {
                             dst: None,
                         });
                         let facing = Vec2::new(e.rot.cos(), e.rot.sin());
-                        let melee_dmg = ((e.damage + melee_bonus) as f32 * dmg_mult).round() as i32;
+                        // Melee grows with level (+1 per 2 levels).
+                        let lvl_bonus = e.sheet.as_ref().map_or(0, |s| (s.level.saturating_sub(1) / 2) as i32);
+                        let melee_dmg = ((e.damage + melee_bonus + lvl_bonus) as f32 * dmg_mult).round() as i32;
+                        let mut swung_at = false;
                         for (eid, epos) in enemies.iter().chain(pvp_targets.iter()) {
                             let to = *epos - e.pos;
                             let d = to.length();
                             if d <= MELEE_RANGE && d > 0.01 && to.normalize().dot(facing) >= MELEE_ARC_DOT {
-                                damage.push((*eid, melee_dmg, Some(e.id)));
+                                damage.push((*eid, melee_dmg, Some(e.id), HIT_MELEE, e.id));
+                                swung_at = true;
                             }
                         }
                         // A swing also harvests a resource node in front of you
@@ -1290,7 +1361,40 @@ impl World {
                             let to = *rpos - e.pos;
                             let d = to.length();
                             if d <= MELEE_RANGE && d > 0.01 && to.normalize().dot(facing) >= MELEE_ARC_DOT {
-                                damage.push((*rid, 1, Some(e.id)));
+                                damage.push((*rid, 1, Some(e.id), HIT_OBJECT, e.id));
+                                swung_at = true;
+                            }
+                        }
+                        // Nothing in the arc while standing still: turn to the
+                        // selected target (or the nearest foe) in reach and
+                        // hit it, the way classic auto-attack faces you.
+                        if !swung_at && e.intent.length_squared() < 1e-4 {
+                            let foes = || enemies.iter().chain(pvp_targets.iter());
+                            let reach = |p: &Vec2| {
+                                let d = e.pos.distance(*p);
+                                d <= MELEE_RANGE && d > 0.01
+                            };
+                            let pick = e
+                                .cx
+                                .target
+                                .and_then(|t| foes().find(|(id, _)| *id == t).copied())
+                                .filter(|(_, p)| reach(p))
+                                .or_else(|| {
+                                    foes()
+                                        .filter(|(_, p)| reach(p))
+                                        .min_by(|a, b| {
+                                            e.pos.distance(a.1).partial_cmp(&e.pos.distance(b.1)).unwrap_or(std::cmp::Ordering::Equal)
+                                        })
+                                        .copied()
+                                });
+                            if let Some((tid, tpos)) = pick {
+                                let to = tpos - e.pos;
+                                e.rot = to.y.atan2(to.x);
+                                damage.push((tid, melee_dmg, Some(e.id), HIT_MELEE, e.id));
+                            } else if let Some(o) = e.owner {
+                                if e.cx.target.is_some_and(|t| foes().any(|(id, _)| *id == t)) {
+                                    events.push(SimEvent::Info { owner: o, text: "Too far away.".into() });
+                                }
                             }
                         }
                     }
@@ -1337,7 +1441,25 @@ impl World {
                     if let Some(ab) = fire {
                         let res = class_resource(ab.class);
                         let facing = Vec2::new(e.rot.cos(), e.rot.sin());
+                        // The selected target, if it is a valid foe in range
+                        // (no facing needed); else the old nearest-in-front.
+                        let chosen = if ab.aim == Aim::Enemy {
+                            e.cx
+                                .target
+                                .and_then(|t| enemies.iter().chain(pvp_targets.iter()).find(|(id, _)| *id == t).copied())
+                                .filter(|(_, p)| {
+                                    let d = e.pos.distance(*p);
+                                    d <= ab.range && d > 0.01
+                                })
+                        } else {
+                            None
+                        };
+                        if let Some((_, tpos)) = chosen {
+                            let to = tpos - e.pos;
+                            e.rot = to.y.atan2(to.x);
+                        }
                         let hostile: Vec<EntityId> = match ab.aim {
+                            Aim::Enemy if chosen.is_some() => vec![chosen.unwrap().0],
                             // Nearest valid target in range, roughly in front.
                             Aim::Enemy => enemies
                                 .iter()
@@ -1358,7 +1480,7 @@ impl World {
                                 .filter(|(_, tpos)| e.pos.distance(*tpos) <= ab.range)
                                 .map(|(tid, _)| *tid)
                                 .collect(),
-                            Aim::Myself | Aim::Party => Vec::new(),
+                            Aim::Myself | Aim::Party | Aim::Ally => Vec::new(),
                         };
                         let enough = e.sheet.as_ref().is_some_and(|s| resource_of(s, res) >= ab.cost);
                         if ab.aim == Aim::Enemy && hostile.is_empty() {
@@ -1370,20 +1492,30 @@ impl World {
                                 text: format!("Not enough {}.", res.as_str()),
                             });
                         } else {
-                            let friends: Vec<EntityId> = if ab.aim == Aim::Party {
-                                let my_party = e.owner.and_then(|o| party_of.get(&o).copied());
-                                allies
-                                    .iter()
-                                    .filter(|(aid, apos, party)| {
-                                        *aid == e.id
-                                            || (my_party.is_some()
-                                                && *party == my_party
-                                                && e.pos.distance(*apos) <= ab.range)
-                                    })
-                                    .map(|(aid, _, _)| *aid)
-                                    .collect()
-                            } else {
-                                vec![e.id]
+                            let my_party = e.owner.and_then(|o| party_of.get(&o).copied());
+                            let my_team = e.cx.bg_team;
+                            // Party members and battleground teammates in range.
+                            let mates = || {
+                                allies.iter().filter(|(aid, apos, party, team, _)| {
+                                    *aid == e.id
+                                        || (e.pos.distance(*apos) <= ab.range
+                                            && ((my_party.is_some() && *party == my_party)
+                                                || (my_team.is_some() && *team == my_team)))
+                                })
+                            };
+                            let friends: Vec<EntityId> = match ab.aim {
+                                Aim::Party => mates().map(|a| a.0).collect(),
+                                Aim::Ally => {
+                                    let picked = e
+                                        .cx
+                                        .target
+                                        .and_then(|t| mates().find(|a| a.0 == t))
+                                        .or_else(|| {
+                                            mates().min_by(|a, b| a.4.partial_cmp(&b.4).unwrap_or(std::cmp::Ordering::Equal))
+                                        });
+                                    vec![picked.map_or(e.id, |a| a.0)]
+                                }
+                                _ => vec![e.id],
                             };
                             if ab.cast <= 0.0 {
                                 e.gcd = GCD_SECS;
@@ -1411,16 +1543,19 @@ impl World {
                                 }
                             };
                             let pct = |p: u32| p as f32 / 100.0;
+                            // Abilities grow 3% per level past the first.
+                            let lvl = e.sheet.as_ref().map_or(1, |s| s.level.max(1));
+                            let lvl_mult = 1.0 + 0.03 * (lvl - 1) as f32;
                             for fx in ab.fx {
                                 match *fx {
                                     Fx::Damage(base) => {
-                                        let dmg = ((base + bonus) as f32 * dmg_mult).round() as i32;
+                                        let dmg = ((base + bonus) as f32 * dmg_mult * lvl_mult).round() as i32;
                                         for t in &hostile {
-                                            damage.push((*t, dmg, Some(src)));
+                                            damage.push((*t, dmg, Some(src), HIT_SPELL, src));
                                         }
                                     }
                                     Fx::Dot { dmg, secs } => {
-                                        aura(&hostile, AuraKind::Dot, secs, (dmg as f32 * dmg_mult).round().max(1.0))
+                                        aura(&hostile, AuraKind::Dot, secs, (dmg as f32 * dmg_mult * lvl_mult).round().max(1.0))
                                     }
                                     Fx::Stun(secs) => aura(&hostile, AuraKind::Stun, secs, 0.0),
                                     Fx::Root(secs) => aura(&hostile, AuraKind::Root, secs, 0.0),
@@ -1429,13 +1564,13 @@ impl World {
                                     Fx::Weaken { pct: p, secs } => aura(&hostile, AuraKind::Weaken, secs, pct(p)),
                                     Fx::Expose { pct: p, secs } => aura(&hostile, AuraKind::Expose, secs, pct(p)),
                                     Fx::Heal(base) => {
-                                        let amount = (base as f32 * heal_m).round() as i32;
+                                        let amount = (base as f32 * heal_m * lvl_mult).round() as i32;
                                         for t in &friends {
-                                            heal_q.push((*t, amount));
+                                            heal_q.push((*t, amount, src));
                                         }
                                     }
                                     Fx::Hot { heal, secs } => {
-                                        aura(&friends, AuraKind::Hot, secs, (heal as f32 * heal_m).round().max(1.0))
+                                        aura(&friends, AuraKind::Hot, secs, (heal as f32 * heal_m * lvl_mult).round().max(1.0))
                                     }
                                     Fx::Might { pct: p, secs } => aura(&friends, AuraKind::Might, secs, pct(p)),
                                     Fx::Guard { pct: p, secs } => aura(&friends, AuraKind::Guard, secs, pct(p)),
@@ -3241,6 +3376,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         origin: pos,
         aggro_range: 380.0,
         provoked: None,
+        cx: CombatExt::default(),
         patrol_radius: 260.0,
         state: AiState::Patrol,
         state_timer: 0.0,
@@ -3288,6 +3424,7 @@ fn make_npc(id: EntityId, pos: Vec2, name: &str) -> Entity {
         origin: pos,
         aggro_range: 0.0,
         provoked: None,
+        cx: CombatExt::default(),
         patrol_radius: 0.0,
         state: AiState::Static,
         state_timer: 0.0,
@@ -3335,6 +3472,7 @@ fn make_wildlife(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         origin: pos,
         aggro_range: 240.0, // used as flee range
         provoked: None,
+        cx: CombatExt::default(),
         patrol_radius: 200.0,
         state: AiState::Graze,
         state_timer: 0.0,
@@ -3382,6 +3520,7 @@ fn make_resource(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         origin: pos,
         aggro_range: 0.0,
         provoked: None,
+        cx: CombatExt::default(),
         patrol_radius: 0.0,
         state: AiState::Static,
         state_timer: 0.0,

@@ -46,6 +46,11 @@ pub enum Aim {
     Myself,
     /// The caster plus party members within `range`.
     Party,
+    /// One friendly player within `range`: the caster's selected target when
+    /// that is a party or battleground teammate, else whoever of the caster,
+    /// party and teammates is most hurt (beta 0.8: healers could only heal
+    /// themselves until level 10).
+    Ally,
 }
 
 /// Which gear bonus scales an ability's direct damage.
@@ -232,9 +237,9 @@ pub const ABILITIES: &[Ability] = &[
     ab("volley", "Volley", Hunter, 14, 40, 25.0, 2.0, 320.0, Enemy, Melee, &[Fx::Damage(60)], "A drawn-out killing shot (2s cast)."),
     // ── Priest (mana) ──
     ab("smite", "Smite", Priest, 1, 6, 3.0, 0.0, 260.0, Enemy, Spell, &[Fx::Damage(16)], "Strike with holy light."),
-    ab("heal", "Heal", Priest, 2, 12, 5.0, 0.0, 0.0, Myself, Spell, &[Fx::Heal(35)], "Mend your wounds."),
+    ab("heal", "Heal", Priest, 2, 12, 5.0, 0.0, 300.0, Ally, Spell, &[Fx::Heal(35)], "Mend your wounds."),
     ab("word_of_reproof", "Word of Reproof", Priest, 4, 10, 8.0, 0.0, 260.0, Enemy, Spell, &[Fx::Damage(8), Fx::Dot { dmg: 4, secs: 8.0 }], "Searing words burn for 8s."),
-    ab("renewal", "Renewal", Priest, 6, 14, 10.0, 0.0, 0.0, Myself, Spell, &[Fx::Hot { heal: 6, secs: 12.0 }], "Heal steadily for 12s."),
+    ab("renewal", "Renewal", Priest, 6, 14, 10.0, 0.0, 300.0, Ally, Spell, &[Fx::Hot { heal: 6, secs: 12.0 }], "Heal steadily for 12s."),
     ab("covering", "Covering", Priest, 8, 18, 20.0, 0.0, 0.0, Myself, Spell, &[Fx::Shield { amount: 60, secs: 15.0 }], "A shield that absorbs 60 damage."),
     ab("intercession", "Intercession", Priest, 10, 28, 15.0, 2.0, 400.0, Party, Spell, &[Fx::Heal(45)], "Heal yourself and your party (2s cast)."),
     ab("rebuke", "Rebuke", Priest, 12, 16, 20.0, 0.0, 200.0, Enemy, Spell, &[Fx::Stun(4.0)], "Silence a foe in awe: stunned 4s."),
@@ -259,7 +264,7 @@ pub const ABILITIES: &[Ability] = &[
     ab("kinslayers_strike", "Kinslayer's Strike", Wanderer, 14, 45, 20.0, 0.0, 80.0, Enemy, Melee, &[Fx::Damage(65)], "One ruinous blow."),
     // ── Herald (mana): armored preacher of righteousness ──
     ab("righteous_strike", "Righteous Strike", Herald, 1, 6, 3.0, 0.0, 90.0, Enemy, Melee, &[Fx::Damage(20)], "A blow struck in conviction."),
-    ab("mending_touch", "Mending Touch", Herald, 2, 12, 6.0, 0.0, 0.0, Myself, Spell, &[Fx::Heal(30)], "Mend your wounds."),
+    ab("mending_touch", "Mending Touch", Herald, 2, 12, 6.0, 0.0, 300.0, Ally, Spell, &[Fx::Heal(30)], "Mend your wounds."),
     ab("judgment", "Judgment", Herald, 4, 10, 8.0, 0.0, 240.0, Enemy, Spell, &[Fx::Damage(18), Fx::Weaken { pct: 20, secs: 8.0 }], "The judged deal 20% less damage for 8s."),
     ab("summons", "Summons", Herald, 6, 8, 10.0, 0.0, 260.0, Around, Spell, &[Fx::Taunt(6.0)], "Call nearby foes to face you for 6s."),
     ab("hallowed_ground", "Hallowed Ground", Herald, 8, 18, 12.0, 0.0, 140.0, Around, Spell, &[Fx::Damage(10), Fx::Dot { dmg: 4, secs: 8.0 }], "The ground burns the wicked for 8s."),
@@ -268,7 +273,7 @@ pub const ABILITIES: &[Ability] = &[
     ab("blessing_of_seth", "Blessing of Seth", Herald, 14, 26, 45.0, 0.0, 400.0, Party, Spell, &[Fx::Might { pct: 15, secs: 20.0 }, Fx::Guard { pct: 15, secs: 20.0 }], "Party deals 15% more and takes 15% less for 20s."),
     // ── Warden (mana): keeper of the ground ──
     ab("thorn_lash", "Thorn Lash", Warden, 1, 6, 3.0, 0.0, 260.0, Enemy, Spell, &[Fx::Damage(12), Fx::Dot { dmg: 2, secs: 6.0 }], "Whip a foe with thorns."),
-    ab("regrowth", "Regrowth", Warden, 2, 12, 6.0, 1.5, 0.0, Myself, Spell, &[Fx::Heal(25), Fx::Hot { heal: 4, secs: 9.0 }], "Heal now and over 9s (1.5s cast)."),
+    ab("regrowth", "Regrowth", Warden, 2, 12, 6.0, 1.5, 300.0, Ally, Spell, &[Fx::Heal(25), Fx::Hot { heal: 4, secs: 9.0 }], "Heal now and over 9s (1.5s cast)."),
     ab("entangling_roots", "Entangling Roots", Warden, 4, 12, 12.0, 0.0, 260.0, Enemy, Spell, &[Fx::Root(6.0), Fx::Dot { dmg: 3, secs: 6.0 }], "Roots hold and tear a foe for 6s."),
     ab("locust_swarm", "Locust Swarm", Warden, 6, 14, 10.0, 0.0, 260.0, Enemy, Spell, &[Fx::Dot { dmg: 7, secs: 12.0 }], "A swarm devours a foe for 12s."),
     ab("barkskin", "Barkskin", Warden, 8, 14, 30.0, 0.0, 0.0, Myself, Spell, &[Fx::Guard { pct: 30, secs: 12.0 }], "Take 30% less damage for 12s."),
@@ -328,7 +333,7 @@ mod tests {
                     assert!(a.range > 0.0, "{} needs a range", a.id);
                 }
                 Aim::Myself => assert!(!hostile, "{} would harm its caster", a.id),
-                Aim::Party => {
+                Aim::Party | Aim::Ally => {
                     assert!(!hostile, "{} would harm the party", a.id);
                     assert!(a.range > 0.0, "{} needs a range", a.id);
                 }
