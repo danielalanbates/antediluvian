@@ -92,7 +92,7 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-fn pretty(tag: &str) -> String {
+pub(crate) fn pretty(tag: &str) -> String {
     tag.split('_')
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -121,55 +121,145 @@ fn flavour(act: Act) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The last quest of each act's authored main chain: the gate every
-/// generated quest in that act sits behind.
-pub fn act_finale(act: Act) -> &'static str {
-    static FINALES: OnceLock<[&'static str; 5]> = OnceLock::new();
-    FINALES.get_or_init(|| {
-        let mut out = [""; 5];
-        for a in Act::ALL {
-            let mains: Vec<&QuestDef> = QUESTS
-                .iter()
-                .filter(|q| q.act == a && !q.side && quest_theme(q.id).is_none() && quest_faction(q.id).is_none())
-                .collect();
-            let depth = |q: &QuestDef| {
-                let mut d = 1;
-                let mut cur = q.requires;
-                while let Some(r) = cur {
-                    d += 1;
-                    cur = QUESTS.iter().find(|p| p.id == r).and_then(|p| p.requires);
-                    if d > 64 {
-                        break;
-                    }
-                }
-                d
-            };
-            // Deepest main quest that no other main quest builds on.
-            let mut best: Option<(&QuestDef, usize)> = None;
-            for q in &mains {
-                if mains.iter().any(|m| m.requires == Some(q.id)) {
-                    continue;
-                }
-                let d = depth(*q);
-                if best.map_or(true, |(_, bd)| d > bd) {
-                    best = Some((*q, d));
+/// Deepest main-story quest of each act in `list` that no other main quest
+/// of the same act builds on.
+fn chain_ends(list: &'static [QuestDef]) -> [&'static str; 5] {
+    let mut out = [""; 5];
+    for a in Act::ALL {
+        let mains: Vec<&QuestDef> = list
+            .iter()
+            .filter(|q| q.act == a && !q.side && quest_theme(q.id).is_none() && quest_faction(q.id).is_none())
+            .collect();
+        let depth = |q: &QuestDef| {
+            let mut d = 1;
+            let mut cur = q.requires;
+            while let Some(r) = cur {
+                d += 1;
+                cur = list.iter().find(|p| p.id == r).and_then(|p| p.requires);
+                if d > 64 {
+                    break;
                 }
             }
-            out[act_index(a)] = best.map(|(q, _)| q.id).unwrap_or("");
+            d
+        };
+        let mut best: Option<(&QuestDef, usize)> = None;
+        for q in &mains {
+            if mains.iter().any(|m| m.requires == Some(q.id)) {
+                continue;
+            }
+            let d = depth(*q);
+            if best.map_or(true, |(_, bd)| d > bd) {
+                best = Some((*q, d));
+            }
         }
-        out
-    })[act_index(act)]
+        out[act_index(a)] = best.map(|(q, _)| q.id).unwrap_or("");
+    }
+    out
+}
+
+/// The last quest of each act's main story (data quests included): the
+/// finale that opens the next act (CP-01) and that the next act's opening
+/// quest requires (CP-06).
+pub fn act_finale(act: Act) -> &'static str {
+    static FINALES: OnceLock<[&'static str; 5]> = OnceLock::new();
+    FINALES.get_or_init(|| chain_ends(crate::quests::all_quests()))[act_index(act)]
+}
+
+/// The end of each act's OPENING chain (the three original main quests):
+/// every generated board quest of the act sits behind it. Kept separate
+/// from `act_finale` so the boards open early in the band, not after the
+/// whole story.
+pub fn board_gate(act: Act) -> &'static str {
+    static GATES: OnceLock<[&'static str; 5]> = OnceLock::new();
+    GATES.get_or_init(|| chain_ends(QUESTS))[act_index(act)]
 }
 
 /// Starting areas where no hostile camp may stand. Eden shelters the whole
 /// "mercy" region `make_enemy` already softens (the inn country and the
 /// Gate road), so a fresh exile's first hour meets no new hostiles.
-fn sheltered(act: Act, pos: Vec2) -> bool {
+pub(crate) fn sheltered(act: Act, pos: Vec2) -> bool {
     if act == Act::Eden {
         pos.length() < 1500.0 || pos.distance(GATE_OF_EDEN) < 1200.0
     } else {
         pos.length() < 700.0
     }
+}
+
+/// CP-05: tags a quest hunts that exist ONCE per act (spawn-table count 1)
+/// plus the act's alpha. They used to stand at a random point of the map,
+/// so quest text could not say where to look.
+pub fn single_spawn_tags(act: Act) -> Vec<String> {
+    let mut v: Vec<String> = act_spawn_table(act).iter().filter(|(_, n)| *n == 1).map(|(t, _)| t.to_string()).collect();
+    v.push(format!("{}_alpha", act_spawn_table(act)[0].0));
+    v
+}
+
+/// The level a single-spawn target's home should sit at.
+fn home_level(act: Act, tag: &str) -> u32 {
+    let (lo, hi) = crate::mobs::act_band(act);
+    let want = match tag {
+        "oathstone" => lo + 3,
+        "stargazer" => lo + 5,
+        "hahyah" => lo + 6,
+        "forge_giant" => lo + 8,
+        "azazel_herald" => lo + 10,
+        "swift_claw" => 40,
+        t if t.ends_with("_alpha") => hi - 1,
+        _ => (lo + hi) / 2,
+    };
+    want.clamp(lo, hi)
+}
+
+/// CP-05: the fixed home of a single-spawn quest target: a POI outside the
+/// starting shelter, the capitals and the sanctuaries, clear of caves,
+/// with a name unique in its act, at about the target's level. Returns
+/// (POI name, spawn point). Deterministic: no seed moves it.
+pub fn quest_home(act: Act, tag: &str) -> Option<(&'static str, Vec2)> {
+    static HOMES: OnceLock<HashMap<(Act, String), (&'static str, Vec2)>> = OnceLock::new();
+    HOMES
+        .get_or_init(|| {
+            let mut out = HashMap::new();
+            for act in Act::ALL {
+                let pois: Vec<_> = crate::pois::pois_for_act(act).collect();
+                let mut used: Vec<u32> = Vec::new();
+                for tag in single_spawn_tags(act) {
+                    let want = home_level(act, &tag);
+                    let pick = pois
+                        .iter()
+                        .filter(|p| !used.contains(&p.id))
+                        .filter(|p| pois.iter().filter(|o| o.name == p.name).count() == 1)
+                        .filter(|p| {
+                            let pos = Vec2::new(p.x, p.y);
+                            !sheltered(act, pos)
+                                && crate::world::sanctuaries(act).iter().all(|(c, r)| *r <= 0.0 || c.distance(pos) > r + 300.0)
+                                && crate::world::pvp_zones(act).all(|z| Vec2::new(z.x, z.y).distance(pos) > z.radius + 150.0)
+                                && crate::caves::caves_for_act(act).all(|c| Vec2::new(c.x, c.y).distance(pos) > 450.0)
+                        })
+                        .min_by_key(|p| {
+                            let lvl = crate::progression::zone_level(act, Vec2::new(p.x, p.y));
+                            (lvl.abs_diff(want), crate::questbits::id_hash(&format!("{tag}:{}", p.id)))
+                        });
+                    if let Some(p) = pick {
+                        used.push(p.id);
+                        out.insert((act, tag.clone()), (p.name.as_str(), Vec2::new(p.x, p.y) + Vec2::new(40.0, -40.0)));
+                    }
+                }
+            }
+            out
+        })
+        .get(&(act, tag.to_string()))
+        .copied()
+}
+
+/// " Look near <POI>." for a quest whose kill or collect target has a fixed
+/// home (CP-05), else "".
+pub fn where_to_look(q: &QuestDef) -> String {
+    let tag = match q.objective {
+        Objective::Kill { target, .. } => target,
+        Objective::Collect { source, .. } => source,
+        _ => return String::new(),
+    };
+    quest_home(q.act, tag).map(|(name, _)| format!(" Look near {name}.")).unwrap_or_default()
 }
 
 fn table() -> &'static Table {
@@ -186,7 +276,10 @@ fn build() -> Table {
             let camp = if sheltered(act, pos) || species.is_empty() {
                 None
             } else {
-                Some(species[(p.id as usize * 7 + 3) % species.len()].tag.as_str())
+                // CP-03: the camp's species fights at the level its board posts.
+                let want = crate::progression::zone_level(act, pos);
+                let near = crate::mobs::species_near_level(act, want, true);
+                Some(near[(p.id as usize * 7 + 3) % near.len()].tag.as_str())
             };
             anchors.push(Anchor {
                 key: leak(format!("poi:{}", p.id)),
@@ -215,8 +308,8 @@ fn build() -> Table {
     for act in Act::ALL {
         let ai = act_index(act);
         let (people, menace, closing) = flavour(act);
-        let finale = act_finale(act);
-        let (lo, hi) = crate::mobs::act_band(act);
+        let finale = board_gate(act);
+        let (_lo, hi) = crate::mobs::act_band(act);
         let idx: Vec<usize> = (0..anchors.len()).filter(|i| anchors[*i].act == act).collect();
         let camps: Vec<usize> = idx.iter().copied().filter(|i| anchors[*i].camp.is_some()).collect();
         let cave_idx: Vec<usize> = idx.iter().copied().filter(|i| anchors[*i].cave).collect();
@@ -234,8 +327,7 @@ fn build() -> Table {
         for (n, &a) in idx.iter().enumerate() {
             let an = &anchors[a];
             let dist = an.pos.length();
-            let frac = (dist / (WORLD_BOUNDS * 0.9)).clamp(0.0, 1.0);
-            let level = (lo + (frac * (hi - lo) as f32).round() as u32 + u32::from(an.cave)).min(hi);
+            let level = (crate::progression::zone_level(act, an.pos) + u32::from(an.cave)).min(hi);
             // Acceptance gate follows the curve characters actually reach
             // (see docs/beta/SERVER_TRACK): three steps per act.
             let tier = if dist < 1500.0 { 0 } else if dist < 2500.0 { 1 } else { 2 };
@@ -311,6 +403,7 @@ fn build() -> Table {
                     Objective::Collect { item: leak(format!("{slug}_ore")), count: 4, source: leak(format!("ore_{res}")) },
                     1.1, None,
                 );
+                let pos_in_caves = cave_idx.iter().position(|c| *c == a).unwrap_or(0);
                 push(
                     "boss", GenKind::Kill,
                     format!("The Dweller of {}", an.name),
@@ -319,9 +412,9 @@ fn build() -> Table {
                         an.name
                     ),
                     Objective::Kill { target: leak(format!("{res}_dweller")), count: 1 },
-                    2.0, Some("healing_potion"),
+                    // CP-08: a Rare piece of this land's gear.
+                    2.0, Some(crate::gear::pick(act, 2, pos_in_caves + ai)),
                 );
-                let pos_in_caves = cave_idx.iter().position(|c| *c == a).unwrap_or(0);
                 let next_cave = cave_idx[(pos_in_caves + 1) % cave_idx.len()];
                 push(
                     "explore", GenKind::Explore,
@@ -348,7 +441,7 @@ fn build() -> Table {
 
             // ── POI boards ──
             let own = an.camp.unwrap_or_else(|| fallback[n % fallback.len()]);
-            let own_name = crate::mobs::mob_by_tag(own).map(|m| m.name.clone()).unwrap_or_else(|| pretty(own));
+            let own_name = crate::mobs::mob_in(act, own).map(|m| m.name.clone()).unwrap_or_else(|| pretty(own));
             let kill_n = 5 + (n as u32 % 4);
             let kill_text = match variant {
                 0 => format!("{people} can no longer pass {}. The {own_name} holds the ground. Slay {kill_n} of its kind.", an.name),
@@ -361,21 +454,39 @@ fn build() -> Table {
                 kill_text,
                 Objective::Kill { target: own, count: kill_n },
                 1.0,
-                if n % 5 == 0 { Some("bread") } else { None },
+                // CP-08: some bounties pay in this land's (Uncommon) gear.
+                match n % 5 {
+                    0 => Some("bread"),
+                    2 => Some(crate::gear::pick(act, 1, n / 5)),
+                    _ => None,
+                },
             );
 
-            // Collect proof from the species camped at a neighbouring POI.
-            let (src, src_place) = if camps.is_empty() {
+            // Collect proof from the species camped at a neighbouring POI:
+            // one of the three nearest camps of about this board's level
+            // (CP-03), so the proofs are a fair fight for the quest.
+            let mut near: Vec<usize> = camps.iter().copied().filter(|c| *c != a).collect();
+            near.sort_by(|x, y| anchors[*x].pos.distance(an.pos).total_cmp(&anchors[*y].pos.distance(an.pos)).then(x.cmp(y)));
+            let (src, src_place) = if near.is_empty() {
                 (own, a)
             } else {
-                let start = camps.iter().position(|c| *c > a).unwrap_or(0);
-                let mut pick = camps[(start + n % 3) % camps.len()];
-                if pick == a {
-                    pick = camps[(start + 1) % camps.len()];
+                let lvl_of = |i: usize| {
+                    anchors[i].camp.and_then(|t| crate::mobs::mob_in(act, t)).map_or_else(
+                        || crate::progression::zone_level(act, anchors[i].pos),
+                        |d| crate::mobs::level_in(d, act),
+                    )
+                };
+                let fit: Vec<usize> = near.iter().copied().filter(|c| lvl_of(*c).abs_diff(level) <= 3).take(3).collect();
+                if fit.is_empty() {
+                    // No camp of this level nearby (a board by the inn):
+                    // proofs from this board's own quarry instead.
+                    (own, a)
+                } else {
+                    let pick = fit[n % fit.len()];
+                    (anchors[pick].camp.unwrap_or(own), pick)
                 }
-                (anchors[pick].camp.unwrap_or(own), pick)
             };
-            let src_name = crate::mobs::mob_by_tag(src).map(|m| m.name.clone()).unwrap_or_else(|| pretty(src));
+            let src_name = crate::mobs::mob_in(act, src).map(|m| m.name.clone()).unwrap_or_else(|| pretty(src));
             let collect_text = match variant {
                 0 => format!("The elders want proof that the {src_name} can be beaten. Take 4 tokens from those that roam near {}.", mark(src_place)),
                 1 => format!("{people} keep a tally against {menace}. Bring 4 proofs cut from the {src_name}, last seen near {}.", mark(src_place)),
@@ -455,15 +566,18 @@ pub fn anchor_by_key(key: &str) -> Option<&'static Anchor> {
     t.by_key.get(key).map(|i| &t.anchors[*i])
 }
 
-/// Display title for any quest id (generated quests have real titles;
-/// authored ones fall back to the prettified id).
+/// Display title for any quest id (generated and data quests have real
+/// titles; the original authored ones fall back to the prettified id).
 pub fn title(id: &str) -> String {
-    gen_quest(id).map(|g| g.title.to_string()).unwrap_or_else(|| pretty(id))
+    gen_quest(id)
+        .map(|g| g.title.to_string())
+        .or_else(|| crate::quests::data_title(id).map(str::to_string))
+        .unwrap_or_else(|| pretty(id))
 }
 
-/// Total quest count: authored + generated.
+/// Total quest count: authored (table + data) + generated.
 pub fn total_quests() -> usize {
-    QUESTS.len() + generated().len()
+    crate::quests::all_quests().len() + generated().len()
 }
 
 /// The board the position stands at: nearest anchor whose radius holds it.
@@ -528,10 +642,20 @@ pub fn tick_explore(zone: &mut Zone, events: &mut Vec<SimEvent>) {
         if s.quests.is_empty() {
             continue;
         }
-        let pending: Vec<String> = s.quests.iter().filter(|(k, p)| **p == 0 && k.starts_with("gq_")).map(|(k, _)| k.clone()).collect();
+        // Board quests, and authored story quests with an Explore step (CP-11).
+        let pending: Vec<String> = s
+            .quests
+            .iter()
+            .filter(|(k, p)| {
+                **p == 0
+                    && (k.starts_with("gq_")
+                        || crate::quests::quest(k).is_some_and(|q| matches!(q.objective, Objective::Explore { .. })))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
         for qid in pending {
-            let Some(g) = gen_quest(&qid) else { continue };
-            let arrived = match g.def.objective {
+            let Some(def) = crate::quests::quest(&qid) else { continue };
+            let arrived = match def.objective {
                 Objective::Explore { place } => target_spot(place).is_some_and(|(p, r)| p.distance(pos) <= r),
                 Objective::Deliver { item, to } => {
                     s.inventory.iter().any(|i| i == item) && target_spot(to).is_some_and(|(p, r)| p.distance(pos) <= r)
@@ -541,8 +665,12 @@ pub fn tick_explore(zone: &mut Zone, events: &mut Vec<SimEvent>) {
             if arrived {
                 s.quests.insert(qid.clone(), 1);
                 if let Some(o) = e.owner {
-                    let what = if g.kind == GenKind::Explore { "surveyed" } else { "arrived - hand it over (turn in here)" };
-                    events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - {what} (1/1)", g.title) });
+                    let what = match (def.objective, gen_quest(&qid).is_some()) {
+                        (Objective::Explore { .. }, true) => "surveyed".to_string(),
+                        (Objective::Explore { .. }, false) => format!("seen - return to the {}", crate::questgen_title(def.giver)),
+                        _ => "arrived - hand it over (turn in here)".to_string(),
+                    };
+                    events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - {what} (1/1)", title(&qid)) });
                 }
             }
         }
@@ -691,6 +819,10 @@ impl World {
         if !objective_met(s, g) {
             return Err(format!("Not done yet - {}/{}.", s.quests[qid].min(g.def.objective.count()), g.def.objective.count()));
         }
+        // CL-01: refuse before anything is consumed if the reward has no room.
+        if !crate::world::reward_fits(s, &g.def) {
+            return Err("Make room in your bags first.".into());
+        }
         match g.def.objective {
             Objective::Deliver { item, to } => {
                 let (p, r) = target_spot(to).ok_or("The destination is lost to the maps.")?;
@@ -778,7 +910,7 @@ mod tests {
     #[test]
     fn ids_are_unique_and_resolve_through_the_quest_db() {
         let mut seen = HashSet::new();
-        for q in QUESTS {
+        for q in crate::quests::all_quests() {
             assert!(seen.insert(q.id), "duplicate authored id {}", q.id);
             assert!(!q.id.starts_with("gq_"), "authored id {} collides with the generated prefix", q.id);
         }
@@ -800,18 +932,19 @@ mod tests {
 
     #[test]
     fn every_generated_quest_is_gated_and_level_banded() {
-        assert_eq!(act_finale(Act::Eden), "the_flaming_sword");
-        assert_eq!(act_finale(Act::Hermon), "stargazers_fall");
+        assert_eq!(board_gate(Act::Eden), "the_flaming_sword");
+        assert_eq!(board_gate(Act::Hermon), "stargazers_fall");
+        assert_eq!(act_finale(Act::Eden), "eden_watchers_at_the_gate");
         let mut last_min = 0;
         for act in Act::ALL {
-            let fin = act_finale(act);
+            let fin = board_gate(act);
             let fq = QUESTS.iter().find(|q| q.id == fin).unwrap_or_else(|| panic!("{act:?} finale {fin} missing"));
             assert!(fq.act == act && !fq.side && fq.requires.is_some(), "{fin} must end a main chain");
             assert!(!QUESTS.iter().any(|q| !q.side && q.act == act && q.requires == Some(fin)), "{fin} is not the finale");
             let (lo, hi) = crate::mobs::act_band(act);
             let mut act_min = u32::MAX;
             for g in generated().iter().filter(|g| g.def.act == act) {
-                assert_eq!(g.def.requires, Some(fin), "{} must sit behind the act finale", g.def.id);
+                assert_eq!(g.def.requires, Some(fin), "{} must sit behind the act's opening chain", g.def.id);
                 assert_eq!(g.def.giver, BOARD_GIVER);
                 assert!(g.def.side);
                 assert!((lo..=hi).contains(&g.level), "{} level {} outside {lo}-{hi}", g.def.id, g.level);
@@ -856,7 +989,7 @@ mod tests {
         // Level gate, once the story gate is open.
         let far = generated().iter().find(|g| g.def.act == Act::Hermon && g.def.min_level == 21).expect("a far Hermon quest");
         let mut w = World::new(5);
-        let p = spawn(&mut w, Act::Hermon, anchors()[far.anchor].pos, &[act_finale(Act::Hermon)], 5);
+        let p = spawn(&mut w, Act::Hermon, anchors()[far.anchor].pos, &[board_gate(Act::Hermon)], 5);
         assert!(w.board_accept(Act::Hermon, p, far.def.id).unwrap_err().contains("level 21"));
         w.zones.get_mut(&Act::Hermon).unwrap().entities.get_mut(&p).unwrap().sheet.as_mut().unwrap().level = 21;
         assert!(w.board_accept(Act::Hermon, p, far.def.id).is_ok());
@@ -901,7 +1034,8 @@ mod tests {
                     }
                 }
                 if let Some(item) = g.def.item {
-                    assert!(crate::world::CONSUMABLES.contains(&item), "{}: reward {item} unresolved", g.def.id);
+                    let gear = crate::gear::piece(item);
+                    assert!(crate::world::CONSUMABLES.contains(&item) || gear.is_some_and(|p| p.act == act), "{}: reward {item} unresolved", g.def.id);
                 }
             }
         }
@@ -931,6 +1065,85 @@ mod tests {
         }
         let eden_camps = anchors().iter().filter(|a| a.act == Act::Eden && a.camp.is_some()).count();
         assert!(eden_camps >= 20, "Eden still needs camps in its outer country ({eden_camps})");
+    }
+
+    /// CP-02 + CP-03: every camp is its own act's species, fights inside
+    /// the band (within 2), carries that entry's stats, and the board
+    /// quests aimed at it post a level within 3 of it.
+    #[test]
+    fn camps_fight_at_their_boards_level_with_their_own_acts_stats() {
+        let w = World::new(0xA17E_D17E);
+        let mut checked = 0;
+        for act in Act::ALL {
+            let (lo, hi) = crate::mobs::act_band(act);
+            let z = &w.zones[&act];
+            for (i, a) in anchors().iter().enumerate().filter(|(_, a)| a.act == act) {
+                let Some(tag) = a.camp else { continue };
+                let def = crate::mobs::mob_in(act, tag).unwrap();
+                assert_eq!(def.act, act.as_str(), "{}: camp {tag} is another act's entry", a.key);
+                let lvl = crate::mobs::level_in(def, act);
+                assert!(lvl + 2 >= lo && lvl <= hi + 2, "{}: {tag} level {lvl} outside {lo}-{hi}", a.key);
+                let members: Vec<_> = z.entities.values()
+                    .filter(|e| e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + 5.0)
+                    .collect();
+                assert!(!members.is_empty());
+                for e in members {
+                    assert_eq!(e.level, lvl, "{}: {tag}", a.key);
+                    // A guard that stands in Eden's mercy region fights at half.
+                    let mercy = act == Act::Eden && sheltered(act, e.pos);
+                    let (hp, dmg) = (30 + 8 * lvl as i32, 4 + lvl as i32);
+                    let (hp, dmg) = if mercy { ((hp / 2).max(20), (dmg / 2).max(2)) } else { (hp, dmg) };
+                    assert_eq!(e.max_health, hp, "{}: {tag} stats", a.key);
+                    assert_eq!(e.damage, dmg);
+                    assert_eq!(e.name.as_deref(), Some(def.name.as_str()));
+                }
+                for g in generated().iter().filter(|g| g.anchor == i) {
+                    match g.def.objective {
+                        Objective::Kill { target, .. } if target == tag => {
+                            assert!(g.level.abs_diff(lvl) <= 3, "{}: board level {} vs camp {lvl}", g.def.id, g.level);
+                            checked += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Collect proofs come from a camp of about the board's level too.
+            for g in generated().iter().filter(|g| g.def.act == act && g.kind == GenKind::Collect && !anchors()[g.anchor].cave) {
+                let Objective::Collect { source, .. } = g.def.objective else { continue };
+                if let Some(def) = crate::mobs::mob_in(act, source) {
+                    let l = crate::mobs::level_in(def, act);
+                    assert!(g.level.abs_diff(l) <= 3, "{}: proofs from a level {l} camp for a level {} board", g.def.id, g.level);
+                }
+            }
+        }
+        assert!(checked >= 150, "only {checked} camp bounties checked");
+    }
+
+    /// CL-03: nothing hostile in Eden's mercy region (inn country, Gate
+    /// road) is stronger than an Eden band mob; bosses at most boss-grade
+    /// of Eden's band top.
+    #[test]
+    fn eden_mercy_region_holds_nothing_above_the_eden_band() {
+        for seed in [0xA17E_D17E, 5, 77] {
+            let w = World::new(seed);
+            let (_, hi) = crate::mobs::act_band(Act::Eden);
+            let (top_hp, top_dmg) = (30 + 8 * hi as i32, 4 + hi as i32);
+            let mut seen = 0;
+            for e in w.zones[&Act::Eden].entities.values().filter(|e| e.kind == EntityKind::Enemy) {
+                if !sheltered(Act::Eden, e.pos) {
+                    continue;
+                }
+                seen += 1;
+                let tag = e.tag.as_deref().unwrap_or("");
+                let boss = tag.ends_with("_alpha") || tag.ends_with("_dweller");
+                let (hp_cap, dmg_cap) = if boss { (top_hp * 4, top_dmg * 2) } else { (top_hp, top_dmg) };
+                assert!(e.max_health <= hp_cap && e.damage <= dmg_cap, "seed {seed}: {tag} at {:?} hp {} dmg {}", e.pos, e.max_health, e.damage);
+                assert!(e.level <= hi, "{tag} level {}", e.level);
+            }
+            assert!(seen >= 20, "the test must see the opening camps ({seen})");
+            // The near caves still post their watcher bounties.
+            assert!(w.zones[&Act::Eden].entities.values().any(|e| e.tag.as_deref() == Some("watcher") && sheltered(Act::Eden, e.pos)));
+        }
     }
 
     /// Slay `n` mobs tagged `tag`, one at a time, standing beside each.
@@ -1013,7 +1226,7 @@ mod tests {
         let mut w = World::new(32);
         let g = generated().iter().find(|g| g.def.act == Act::Hermon && g.kind == GenKind::Collect && !anchors()[g.anchor].cave).unwrap();
         let an = &anchors()[g.anchor];
-        let pid = spawn(&mut w, Act::Hermon, an.pos, &[act_finale(Act::Hermon)], 24);
+        let pid = spawn(&mut w, Act::Hermon, an.pos, &[board_gate(Act::Hermon)], 24);
         let Objective::Collect { item, count, source } = g.def.objective else { panic!() };
         w.board_accept(Act::Hermon, pid, g.def.id).unwrap();
         slay(&mut w, Act::Hermon, pid, source, count as usize);
@@ -1082,7 +1295,9 @@ mod tests {
         slay(&mut w, Act::Eden, pid, target, 1);
         teleport(&mut w, Act::Eden, pid, an.pos);
         let line = w.board_turn_in(Act::Eden, pid, boss.def.id).unwrap();
-        assert!(line.contains("healing_potion"), "{line}");
+        let reward = boss.def.item.unwrap();
+        assert!(crate::gear::piece(reward).is_some_and(|g| g.tier == 2 && g.act == Act::Eden), "{reward}");
+        assert!(line.contains(reward), "{line}");
     }
 
     #[test]
@@ -1095,7 +1310,7 @@ mod tests {
         let an = &anchors()[g.anchor];
         let Objective::Explore { place } = g.def.objective else { panic!() };
         let target = anchor_by_key(place).unwrap();
-        let pid = spawn(&mut w, Act::Nephilim, an.pos, &[act_finale(Act::Nephilim)], 36);
+        let pid = spawn(&mut w, Act::Nephilim, an.pos, &[board_gate(Act::Nephilim)], 36);
         w.board_accept(Act::Nephilim, pid, g.def.id).unwrap();
         for _ in 0..25 {
             w.step();
@@ -1131,7 +1346,7 @@ mod tests {
         let an = &anchors()[g.anchor];
         let Objective::Deliver { item, to } = g.def.objective else { panic!() };
         let dest = anchor_by_key(to).unwrap();
-        let pid = spawn(&mut w, Act::Enoch, an.pos, &[act_finale(Act::Enoch)], 48);
+        let pid = spawn(&mut w, Act::Enoch, an.pos, &[board_gate(Act::Enoch)], 48);
         let count = |w: &World| sheet(w, Act::Enoch, pid).inventory.iter().filter(|i| i.as_str() == item).count();
         w.board_accept(Act::Enoch, pid, g.def.id).unwrap();
         assert_eq!(count(&w), 1);
@@ -1163,7 +1378,7 @@ mod tests {
     #[test]
     fn quest_cap_and_wrong_place_are_enforced() {
         let mut w = World::new(36);
-        let fin = act_finale(Act::Flood);
+        let fin = board_gate(Act::Flood);
         let here: Vec<_> = generated().iter().filter(|g| g.def.act == Act::Flood).collect();
         let pid = spawn(&mut w, Act::Flood, anchors()[here[0].anchor].pos, &[fin], 60);
         // Not at that board.

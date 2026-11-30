@@ -176,38 +176,40 @@ pub struct ItemDef {
     pub melee: i32,
     pub spell: i32,
     pub hp: i32,
+    /// Level needed to wear it (CP-08).
+    pub level: u32,
 }
 
 pub const ITEMS: &[ItemDef] = &[
-    ItemDef { id: "stone_axe",    slot: "weapon", melee: 5,  spell: 0, hp: 0 },
-    ItemDef { id: "oak_staff",    slot: "weapon", melee: 0,  spell: 5, hp: 0 },
-    ItemDef { id: "bronze_sword", slot: "weapon", melee: 8,  spell: 0, hp: 0 },
-    ItemDef { id: "hide_vest",    slot: "chest",  melee: 0,  spell: 0, hp: 30 },
+    ItemDef { id: "stone_axe",    slot: "weapon", melee: 5,  spell: 0, hp: 0, level: 1 },
+    ItemDef { id: "oak_staff",    slot: "weapon", melee: 0,  spell: 5, hp: 0, level: 1 },
+    ItemDef { id: "bronze_sword", slot: "weapon", melee: 8,  spell: 0, hp: 0, level: 1 },
+    ItemDef { id: "hide_vest",    slot: "chest",  melee: 0,  spell: 0, hp: 30, level: 1 },
     // Quest rewards (C02), scaled against the act they come from.
-    ItemDef { id: "spark_woven_cloak",     slot: "back",   melee: 0,  spell: 3,  hp: 10 },
-    ItemDef { id: "bronze_bracers",        slot: "wrist",  melee: 2,  spell: 0,  hp: 5 },
-    ItemDef { id: "amulet_of_the_unbound", slot: "neck",   melee: 0,  spell: 5,  hp: 0 },
-    ItemDef { id: "astrologers_staff",     slot: "weapon", melee: 0,  spell: 12, hp: 0 },
-    ItemDef { id: "iron_greaves",          slot: "legs",   melee: 0,  spell: 0,  hp: 20 },
-    ItemDef { id: "ring_of_the_dreamer",   slot: "finger", melee: 3,  spell: 3,  hp: 0 },
-    ItemDef { id: "giant_bone_crusher",    slot: "weapon", melee: 14, spell: 0,  hp: 0 },
-    ItemDef { id: "lamechs_helm",          slot: "head",   melee: 0,  spell: 0,  hp: 25 },
-    ItemDef { id: "enchanted_bronze_blade", slot: "weapon", melee: 11, spell: 4, hp: 0 },
-    ItemDef { id: "covenant_signet",       slot: "finger", melee: 5,  spell: 5,  hp: 10 },
+    ItemDef { id: "spark_woven_cloak",     slot: "back",   melee: 0,  spell: 3,  hp: 10, level: 3 },
+    ItemDef { id: "bronze_bracers",        slot: "wrist",  melee: 2,  spell: 0,  hp: 5, level: 1 },
+    ItemDef { id: "amulet_of_the_unbound", slot: "neck",   melee: 0,  spell: 5,  hp: 0, level: 13 },
+    ItemDef { id: "astrologers_staff",     slot: "weapon", melee: 0,  spell: 12, hp: 0, level: 14 },
+    ItemDef { id: "iron_greaves",          slot: "legs",   melee: 0,  spell: 0,  hp: 20, level: 25 },
+    ItemDef { id: "ring_of_the_dreamer",   slot: "finger", melee: 3,  spell: 3,  hp: 0, level: 26 },
+    ItemDef { id: "giant_bone_crusher",    slot: "weapon", melee: 14, spell: 0,  hp: 0, level: 23 },
+    ItemDef { id: "lamechs_helm",          slot: "head",   melee: 0,  spell: 0,  hp: 25, level: 37 },
+    ItemDef { id: "enchanted_bronze_blade", slot: "weapon", melee: 11, spell: 4, hp: 0, level: 35 },
+    ItemDef { id: "covenant_signet",       slot: "finger", melee: 5,  spell: 5,  hp: 10, level: 50 },
     // Forbidden Arts pillar finale (C08): the warlord's star-metal blade.
-    ItemDef { id: "warlords_star_blade",   slot: "weapon", melee: 18, spell: 8,  hp: 0 },
+    ItemDef { id: "warlords_star_blade",   slot: "weapon", melee: 18, spell: 8,  hp: 0, level: 47 },
     // Cave-ore crafts (C09).
-    ItemDef { id: "orichalcum_blade",      slot: "weapon", melee: 15, spell: 0,  hp: 0 },
-    ItemDef { id: "luminous_charm",        slot: "neck",   melee: 0,  spell: 8,  hp: 10 },
+    ItemDef { id: "orichalcum_blade",      slot: "weapon", melee: 15, spell: 0,  hp: 0, level: 10 },
+    ItemDef { id: "luminous_charm",        slot: "neck",   melee: 0,  spell: 8,  hp: 10, level: 5 },
     // Starting garment (Gen 3:21): skins given at the gate of the garden.
-    ItemDef { id: "animal_skins",          slot: "chest",  melee: 0,  spell: 0,  hp: 15 },
+    ItemDef { id: "animal_skins",          slot: "chest",  melee: 0,  spell: 0,  hp: 15, level: 1 },
     // Faction Quartermaster wares (C10).
-    ItemDef { id: "lineage_blade",         slot: "weapon", melee: 13, spell: 5,  hp: 0 },
-    ItemDef { id: "lineage_mantle",        slot: "back",   melee: 0,  spell: 0,  hp: 40 },
+    ItemDef { id: "lineage_blade",         slot: "weapon", melee: 13, spell: 5,  hp: 0, level: 15 },
+    ItemDef { id: "lineage_mantle",        slot: "back",   melee: 0,  spell: 0,  hp: 40, level: 25 },
     // Battlemaster honor wares (B10).
-    ItemDef { id: "relic_bearers_band",    slot: "finger", melee: 4,  spell: 4,  hp: 5 },
-    ItemDef { id: "gladiators_tabard",     slot: "chest",  melee: 2,  spell: 2,  hp: 45 },
-    ItemDef { id: "warbanner_blade",       slot: "weapon", melee: 16, spell: 6,  hp: 0 },
+    ItemDef { id: "relic_bearers_band",    slot: "finger", melee: 4,  spell: 4,  hp: 5, level: 10 },
+    ItemDef { id: "gladiators_tabard",     slot: "chest",  melee: 2,  spell: 2,  hp: 45, level: 20 },
+    ItemDef { id: "warbanner_blade",       slot: "weapon", melee: 16, spell: 6,  hp: 0, level: 30 },
 ];
 
 /// Key items: carried, never equipped or consumed.
@@ -239,6 +241,60 @@ fn active_mount(sheet: &CharacterSheet) -> Option<&str> {
 /// Bag capacity: 40, +8 while a brute mount is the active mount.
 pub fn inv_cap(sheet: &CharacterSheet) -> usize {
     40 + active_mount(sheet).map_or(0, |sp| mount_tier(sp).1)
+}
+
+/// CL-01: does quest `q`'s item reward fit once its turn-in has consumed
+/// what it consumes (collected items, a delivered parcel)?
+pub fn reward_fits(sheet: &CharacterSheet, q: &crate::quests::QuestDef) -> bool {
+    if q.item.is_none() {
+        return true;
+    }
+    let freed = match q.objective {
+        crate::quests::Objective::Collect { item, count, .. } => {
+            sheet.inventory.iter().filter(|i| i.as_str() == item).count().min(count as usize)
+        }
+        crate::quests::Objective::Deliver { item, .. } => sheet.inventory.iter().any(|i| i == item) as usize,
+        _ => 0,
+    };
+    sheet.inventory.len().saturating_sub(freed) < inv_cap(sheet)
+}
+
+/// CP-14: players within this distance of a single-target quest kill
+/// (count 1: the Oath-Stone, the Stargazer, a Dweller ...) all get the
+/// credit, party or not, so a lone spawn on a 10-15 minute timer is not a
+/// race that only one of them can win.
+pub const SHARED_CREDIT_RANGE: f32 = 300.0;
+
+fn shared_single_credit(zone: &mut Zone, at: Vec2, tag: &str, skip: &[EntityId], events: &mut Vec<SimEvent>) {
+    for p in zone.entities.values_mut() {
+        if p.kind != EntityKind::Player || p.health <= 0 || skip.contains(&p.id) || p.pos.distance(at) > SHARED_CREDIT_RANGE {
+            continue;
+        }
+        let (Some(o), Some(s)) = (p.owner, p.sheet.as_mut()) else { continue };
+        let active: Vec<String> = s.quests.keys().cloned().collect();
+        for qid in active {
+            let Some(def) = quest(&qid) else { continue };
+            let done = match def.objective {
+                Objective::Kill { target, count: 1 } if tag.starts_with(target) && s.quests[&qid] < 1 => true,
+                Objective::Collect { item, count: 1, source }
+                    if tag.starts_with(source) && !s.inventory.iter().any(|i| i == item) =>
+                {
+                    s.inventory.push(item.to_string()); // quest items ignore the bag limit (CL-01)
+                    true
+                }
+                _ => false,
+            };
+            if done {
+                s.quests.insert(qid.clone(), 1);
+                events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - 1/1 (shared)", crate::questgen::title(&qid)) });
+            }
+        }
+    }
+}
+
+/// CP-07: the notice for loot that found no room.
+fn bags_full_text(item: &str) -> String {
+    format!("Your bags are full: {} was left behind.", crate::questgen::pretty(item))
 }
 
 // ─── World-PvP capital zones (C16) ───────────────────────────────────────────
@@ -287,6 +343,17 @@ pub const LEASH_RANGE: f32 = 900.0;
 /// back at once at a random point anywhere in the zone, so every camp a
 /// player cleared, the Eden chain camps included, was gone for good.)
 pub const RESPAWN_DELAY_SECS: (f32, f32) = (25.0, 40.0);
+/// CL-17: bosses (act alphas, cave Dwellers, named elites of 900+ health)
+/// come back after 10-15 minutes, not half a minute, so a boss stays a
+/// boss and its guaranteed drop cannot be farmed every 30 s.
+pub const BOSS_RESPAWN_SECS: (f32, f32) = (600.0, 900.0);
+
+/// Is this mob a boss for respawn purposes (CL-17)?
+pub fn is_boss(e: &Entity) -> bool {
+    e.kind == EntityKind::Enemy
+        && (e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
+            || (e.name.is_some() && e.max_health >= 900))
+}
 
 /// Sanctuaries of an act as (centre, radius): the inn ring (its shrine is
 /// the inn graveyard), the four outlying graveyards and, in Eden, the Gate
@@ -375,7 +442,35 @@ pub const CONSUMABLES: &[&str] = &[
 ];
 
 pub fn item_def(id: &str) -> Option<&'static ItemDef> {
-    ITEMS.iter().find(|i| i.id == id)
+    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def))
+}
+
+/// CL-18: a character's maximum health from first principles: 100, the
+/// class kit, 15 a level, 12 a Toughness rank, and the health of every
+/// worn piece that is not broken. (Equip used to add and subtract item
+/// health as pieces changed hands, so the starting skins' +15, put on
+/// without an equip, never counted.)
+pub fn base_max_health(s: &CharacterSheet) -> i32 {
+    let class_hp = s.class.map(|c| class_base(c).0).unwrap_or(0);
+    let tough: u32 = s.talents.iter().filter(|(k, _)| k.ends_with("_toughness")).map(|(_, r)| *r).sum();
+    let gear: i32 = s
+        .equipment
+        .values()
+        .filter(|i| !crate::durability::is_broken(s, i))
+        .filter_map(|i| item_def(i))
+        .map(|d| d.hp)
+        .sum();
+    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + 12 * tough as i32 + gear
+}
+
+/// Set a player's maximum health to `base_max_health` (current health
+/// clamped, never raised) and mirror it on the entity.
+pub(crate) fn sync_max_health(e: &mut Entity) {
+    let Some(s) = e.sheet.as_mut() else { return };
+    s.max_health = base_max_health(s);
+    s.health = s.health.min(s.max_health);
+    e.max_health = s.max_health;
+    e.health = e.health.min(e.max_health);
 }
 
 fn gear_bonus(sheet: &CharacterSheet) -> (i32, i32) {
@@ -494,6 +589,8 @@ pub struct Entity {
     pub attack_cooldown: f32,
     pub damage: i32,
     pub xp_value: u32,
+    /// Combat level of a mob (players read their sheet). CP-03/CP-15.
+    pub level: u32,
     pub wander_target: Vec2,
     // player-only
     pub intent: Vec2,
@@ -785,14 +882,24 @@ impl World {
         // C05: spawns come in clusters ("camps") of up to 6 around a shared
         // center, never inside the safe ring around the inn.
         for (tag, n) in act_spawn_table(act) {
+            // CP-05: a single-spawn quest target lives at its fixed home.
+            if let Some((_, home)) = crate::questgen::quest_home(act, tag) {
+                for k in 0..*n {
+                    let id = self.alloc_id();
+                    let pos = out_of_sanctuary(act, home + Vec2::new(30.0 * k as f32, 0.0));
+                    zone.entities.insert(id, make_enemy(id, pos, tag, act));
+                }
+                continue;
+            }
             let mut left = *n;
             // The act's opening-chain targets get their first camp just
             // outside the safe ring, so a fresh character can find them
             // (otherwise the 6 Eden serpents could sit 4000 units away).
-            let mut starter = crate::progression::starter_tag(act, tag);
+            // CP-14: two such camps, so a second player is not left waiting.
+            let mut starter_camps = if crate::progression::starter_tag(act, tag) { 2 } else { 0 };
             while left > 0 {
-                let center = if starter {
-                    starter = false;
+                let center = if starter_camps > 0 {
+                    starter_camps -= 1;
                     let a = self.rng.range(0.0, std::f32::consts::TAU);
                     let r = self.rng.range(SAFE_RING + 120.0, SAFE_RING + 350.0);
                     zone.entry + Vec2::new(a.cos(), a.sin()) * r
@@ -824,23 +931,26 @@ impl World {
         let species = crate::mobs::species_for_act(act);
         if !species.is_empty() {
             for _ in 0..12 {
-                let def = species[(self.rng.range(0.0, species.len() as f32) as usize).min(species.len() - 1)];
-                // Keep the (often higher-level) bestiary fauna out of the
-                // starting inn area so fresh characters aren't ganked.
+                // Keep the bestiary fauna out of the starting inn area so
+                // fresh characters aren't ganked.
                 let pos = loop {
                     let p = self.rng.point(WORLD_BOUNDS * 0.9);
                     if p.distance(zone.entry) > 700.0 {
                         break p;
                     }
                 };
+                // CP-03: a species of about the level of the land it roams.
+                let near = crate::mobs::species_near_level(act, crate::progression::zone_level(act, pos), false);
+                let def = near[(self.rng.range(0.0, near.len() as f32) as usize).min(near.len() - 1)];
                 let id = self.alloc_id();
                 if def.hostile() {
                     let pos = out_of_sanctuary(act, pos);
                     zone.entities.insert(id, make_enemy(id, pos, &def.tag, act));
                 } else {
-                    let lvl = def.mid_level() as i32;
+                    let lvl = crate::mobs::level_in(def, act) as i32;
                     let mut e = make_wildlife(id, pos, &def.tag);
                     e.name = Some(def.name.clone());
+                    e.level = lvl as u32;
                     e.max_health = 15 + lvl * 4;
                     e.health = e.max_health;
                     e.xp_value = (5 + lvl) as u32;
@@ -874,7 +984,12 @@ impl World {
                 let off = self.rng.point(170.0);
                 let id = self.alloc_id();
                 let pos = out_of_sanctuary(act, center + off);
-                zone.entities.insert(id, make_enemy(id, pos, tough_tag, next_act));
+                // CL-03: inside the starting shelter (Eden's inn country and
+                // Gate road) a cave's watchers belong to this land, mercy
+                // and all - not full-strength next-act guards. Still tagged
+                // like the rest, so the boards' guard bounties count them.
+                let guard_act = if crate::questgen::sheltered(act, pos) { act } else { next_act };
+                zone.entities.insert(id, make_enemy(id, pos, tough_tag, guard_act));
             }
             let id = self.alloc_id();
             let boss_tag = format!("{}_dweller", cave.resources[0]);
@@ -912,6 +1027,9 @@ impl World {
         // One elite "alpha" per act — the dungeon-boss placeholder. Guaranteed
         // rare drop (thick_hide) and big XP.
         let pos = out_of_sanctuary(act, self.rng.point(WORLD_BOUNDS * 0.7));
+        // CP-05: the alpha has a fixed lair too (the roll above stays, so
+        // the rest of the seeded layout does not shift).
+        let pos = crate::questgen::quest_home(act, &format!("{enemy_tag}_alpha")).map_or(pos, |(_, home)| home);
         let id = self.alloc_id();
         // Raw stats: the boss is elite even if it rolls near the entry
         // (the starting-area mercy nerf must never touch it).
@@ -933,6 +1051,15 @@ impl World {
     pub fn spawn_player(&mut self, owner: u64, mut sheet: CharacterSheet) -> EntityId {
         // B10 chunk: saves from the old 1.35x curve move onto the 1-60 curve.
         crate::progression::migrate_sheet(&mut sheet);
+        // CP-01: saves that finished an act finale before the unlock rule
+        // existed get the next act's inn on their flight map.
+        crate::travel::grant_act_unlocks(&mut sheet);
+        // CL-18: saves made while worn health went uncounted (the starting
+        // skins) get it now. Raise-only: a login never takes health away.
+        let owed = base_max_health(&sheet);
+        if sheet.max_health < owed {
+            sheet.max_health = owed;
+        }
         // Saves from before B03 have no stamina pool: start them full.
         if sheet.max_stamina <= 0 {
             sheet.max_stamina = STAMINA_MAX;
@@ -963,6 +1090,7 @@ impl World {
             attack_cooldown: 0.0,
             damage: PLAYER_ATTACK_DMG,
             xp_value: 0,
+            level: sheet.level,
             wander_target: pos,
             intent: Vec2::ZERO,
             attack_queued: false,
@@ -2141,14 +2269,15 @@ impl World {
             // It used to appear at once at a random point anywhere in the
             // zone, which emptied every camp players cleared for good.
             let nid = self_next_id(&mut next_id);
-            let delay = rng.range(RESPAWN_DELAY_SECS.0, RESPAWN_DELAY_SECS.1);
+            let (d0, d1) = if is_boss(&gone) { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
+            let delay = rng.range(d0, d1);
             zone.queue_respawn(&gone, nid, delay);
             let (reward_item, xp) = match kind {
                 EntityKind::Enemy => {
                     let tag = etag.as_deref().unwrap_or("serpent");
                     // Bestiary species (incl. names that happen to end in
                     // "_alpha") drop bestiary loot.
-                    if let Some(def) = crate::mobs::mob_by_tag(tag) {
+                    if let Some(def) = crate::mobs::mob_in(act, tag) {
                         let reward = if def.drops.is_empty() {
                             format!("{tag}_trophy")
                         } else {
@@ -2179,6 +2308,13 @@ impl World {
                 _ => continue,
             };
 
+            // CP-08: gear - alphas and Dwellers always, other living foes now and then.
+            let gear_drop = if kind == EntityKind::Enemy {
+                let (r1, r2) = (rng.range(0.0, 1.0), rng.range(0.0, 1.0));
+                crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+            } else {
+                None
+            };
             // Award xp + loot. Party members (P1) within PARTY_SHARE_RANGE
             // of the killer split the XP evenly and all gain quest credit;
             // loot, gold, rep, and profession skill stay with the killer.
@@ -2209,9 +2345,13 @@ impl World {
             } else {
                 xp
             };
+            let credited: Vec<EntityId> = recipients.iter().map(|(id, _)| *id).collect();
             for (owner_ent, is_killer) in recipients {
                 if let Some(p) = zone.entities.get_mut(&owner_ent) {
                     if let Some(o) = p.owner {
+                        // CP-15: outleveled kills pay less.
+                        let plvl = p.sheet.as_ref().map_or(1, |s| s.level);
+                        let share = crate::progression::outlevel_xp(share, plvl, gone.level);
                         if share > 0 && award_xp(p, share) {
                             let lvl = p.sheet.as_ref().map(|s| s.level).unwrap_or(1);
                             events.push(SimEvent::LevelUp { owner: o, level: lvl });
@@ -2273,6 +2413,8 @@ impl World {
                                             owner: o,
                                             text: format!("Dungeon loot: {res}!"),
                                         });
+                                    } else {
+                                        events.push(SimEvent::Info { owner: o, text: bags_full_text(res) });
                                     }
                                 }
                             }
@@ -2293,7 +2435,7 @@ impl World {
                                             *prog += 1;
                                             events.push(SimEvent::Info {
                                                 owner: o,
-                                                text: format!("Quest: {} - {}/{}", qid, prog, count),
+                                                text: format!("Quest: {} - {}/{}", crate::questgen::title(&qid), prog, count),
                                             });
                                         }
                                     }
@@ -2301,12 +2443,20 @@ impl World {
                                         let hits = etag.as_deref().map(|t| t.starts_with(source)).unwrap_or(false);
                                         if !hits { continue }
                                         let have = s.inventory.iter().filter(|i| i.as_str() == item).count() as u32;
-                                        if have < count && s.inventory.len() < 40 {
+                                        // CL-01: quest items are exempt from the bag
+                                        // limit, so a full bag never stalls a quest.
+                                        if have < count {
                                             s.inventory.push(item.to_string());
                                             s.quests.insert(qid.clone(), have + 1);
                                             events.push(SimEvent::Info {
                                                 owner: o,
-                                                text: format!("Quest: {} - {}/{} {}", qid, have + 1, count, item),
+                                                text: format!(
+                                                    "Quest: {} - {}/{} {}",
+                                                    crate::questgen::title(&qid),
+                                                    have + 1,
+                                                    count,
+                                                    crate::questgen::pretty(item)
+                                                ),
                                             });
                                         }
                                     }
@@ -2318,16 +2468,35 @@ impl World {
                                 // Cave ore nodes yield double (C09).
                                 let yield_n = if kind == EntityKind::Resource
                                     && etag.as_deref().is_some_and(|t| t.starts_with("ore_")) { 2 } else { 1 };
+                                let mut got = 0;
                                 for _ in 0..yield_n {
                                     if s.inventory.len() < inv_cap(s) {
                                         s.inventory.push(reward_item.clone());
+                                        got += 1;
                                     }
                                 }
-                                events.push(SimEvent::Loot { owner: o, item: reward_item.clone() });
+                                // CP-07: announce only what reached the bags.
+                                if got > 0 {
+                                    events.push(SimEvent::Loot { owner: o, item: reward_item.clone() });
+                                } else {
+                                    events.push(SimEvent::Info { owner: o, text: bags_full_text(&reward_item) });
+                                }
+                                if let Some(g) = gear_drop {
+                                    if s.inventory.len() < inv_cap(s) {
+                                        s.inventory.push(g.to_string());
+                                        events.push(SimEvent::Loot { owner: o, item: g.to_string() });
+                                    } else {
+                                        events.push(SimEvent::Info { owner: o, text: bags_full_text(g) });
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+            // CP-14: a single-target objective credits everyone nearby who holds it.
+            if kind == EntityKind::Enemy {
+                shared_single_credit(zone, gone.pos, etag.as_deref().unwrap_or(""), &credited, events);
             }
         }
 
@@ -2394,13 +2563,14 @@ impl World {
             return Err("You have already chosen a class.".into());
         }
         s.class = Some(class);
-        let (hp, mana) = class_base(class);
-        s.max_health += hp;
-        s.health = s.max_health;
+        let (_, mana) = class_base(class);
         s.max_mana += mana;
         s.mana = s.max_mana;
-        e.max_health = s.max_health;
-        e.health = s.health;
+        sync_max_health(e);
+        if let Some(s) = e.sheet.as_mut() {
+            s.health = s.max_health;
+        }
+        e.health = e.max_health;
         e.tag = Some(class.as_str().to_string());
         Ok(format!("You are now a {}.", class.as_str()))
     }
@@ -2550,17 +2720,16 @@ impl World {
         let e = self.entity_mut(act, id).ok_or("no such player")?;
         let s = e.sheet.as_mut().ok_or("no sheet")?;
         let idx = s.inventory.iter().position(|i| i == item).ok_or("You don't have that.")?;
+        // CP-08: gear has a level.
+        if s.level < def.level {
+            return Err(format!("You must be level {} to use the {}.", def.level, crate::questgen::pretty(item)));
+        }
         s.inventory.remove(idx);
         if let Some(old) = s.equipment.insert(def.slot.to_string(), item.to_string()) {
-            if let Some(old_def) = item_def(&old) {
-                s.max_health -= old_def.hp;
-            }
             s.inventory.push(old);
         }
-        s.max_health += def.hp;
-        s.health = s.health.min(s.max_health);
-        e.max_health = s.max_health;
-        e.health = s.health;
+        // CL-18: recomputed, not added and subtracted.
+        sync_max_health(e);
         Ok(format!("You equip the {item}."))
     }
 
@@ -2635,6 +2804,10 @@ impl World {
             s.quests.get(q.id).is_some_and(|p| *p >= q.objective.count())
         });
         if let Some(q) = turn_in {
+            // CL-01: never consume the deed and then drop the reward.
+            if !reward_fits(s, q) {
+                return Ok(format!("{npc}: Make room in your bags first."));
+            }
             if let Objective::Collect { item, count, .. } = q.objective {
                 // Consume the collected items.
                 for _ in 0..count {
@@ -2648,27 +2821,37 @@ impl World {
         }
 
         // 2) Accept: first not-yet-started quest whose prerequisite is done.
-        let accept = quests_for(act, &npc).find(|q| {
+        // The main story comes first (CP-06): a side quest of this giver
+        // never pushes the next story step out of the way.
+        let open = |q: &&crate::quests::QuestDef| {
             !s.quests.contains_key(q.id)
                 && !s.quests_done.iter().any(|d| d == q.id)
-                && s.level >= q.min_level
                 && q.requires.map_or(true, |r| s.quests_done.iter().any(|d| d == r))
                 // Faction variants (C10) only show to their own lineage.
                 && crate::quests::quest_faction(q.id)
                     .map_or(true, |f| s.faction.as_deref() == Some(f))
-        });
+        };
+        let accept = quests_for(act, &npc)
+            .filter(|q| !q.side)
+            .find(|q| open(q) && s.level >= q.min_level)
+            .or_else(|| quests_for(act, &npc).find(|q| open(q) && s.level >= q.min_level));
         if let Some(q) = accept {
             if s.quests.len() >= QUEST_CAP {
                 return Ok(format!("{npc}: Your hands are full. Finish what you carry first."));
             }
             s.quests.insert(q.id.to_string(), 0);
-            return Ok(format!("{npc}: {} (0/{})", q.offer, q.objective.count()));
+            return Ok(format!("{npc}: {} (0/{}){}", q.offer, q.objective.count(), crate::questgen::where_to_look(q)));
         }
 
         // 3) Progress report on one of this giver's quests in flight.
         if let Some(q) = quests_for(act, &npc).find(|q| s.quests.contains_key(q.id)) {
             let prog = s.quests[q.id];
-            return Ok(format!("{npc}: Not done yet - {}/{}.", prog, q.objective.count()));
+            return Ok(format!("{npc}: Not done yet - {}/{}.{}", prog, q.objective.count(), crate::questgen::where_to_look(q)));
+        }
+
+        // 4) Work waits only on the character's level: say when to return.
+        if let Some(need) = quests_for(act, &npc).filter(|q| open(q)).map(|q| q.min_level).min() {
+            return Ok(format!("{npc}: There is more I would ask of you, but not yet. Come back at level {need}."));
         }
 
         Ok(format!("{npc}: You have done all I asked. Go with peace."))
@@ -2685,17 +2868,26 @@ impl World {
         if !s.quests_done.iter().any(|d| d == q.id) {
             s.quests_done.push(q.id.to_string());
         }
+        // CP-01: an act finale opens the next land on the flight map.
+        let opened = crate::travel::grant_act_unlocks(s);
         s.gold += q.gold;
         // Faction-variant quests pay reputation (C10).
         if let Some(f) = crate::quests::quest_faction(q.id) {
             let r = s.reputation.entry(f.to_string()).or_insert(0);
             *r += 250 * rep_mult();
         }
-        let mut text = format!("(+{} xp, +{}g", q.xp, q.gold);
+        // CP-15: outleveled quests pay less XP (gold and items in full).
+        let content = crate::questgen::gen_quest(q.id).map_or(q.min_level, |g| g.level);
+        let xp = crate::progression::outlevel_xp(q.xp, s.level, content);
+        let mut text = format!("(+{} xp, +{}g", xp, q.gold);
         if let Some(item) = q.item {
-            if s.inventory.len() < 40 {
+            // Turn-in paths check `reward_fits` first; only the dev
+            // shortcut can still arrive here with full bags.
+            if s.inventory.len() < inv_cap(s) {
                 s.inventory.push(item.to_string());
                 text.push_str(&format!(", {item}"));
+            } else {
+                text.push_str(&format!(", bags full - no {item}"));
             }
         }
         text.push(')');
@@ -2703,7 +2895,13 @@ impl World {
         if let Some(hint) = crate::quests::quest_next_hint(q.id) {
             text.push_str(&format!(" {hint}"));
         }
-        award_xp(e, q.xp);
+        for next in opened {
+            text.push_str(&format!(
+                " The way to {} is open - ask the flight master at the inn.",
+                crate::travel::act_title(next)
+            ));
+        }
+        award_xp(e, xp);
         text
     }
 
@@ -2765,7 +2963,7 @@ impl World {
             let t = z.entities.get(&target).ok_or("No such beast.")?;
             (t.tag.clone().unwrap_or_default(), t.pos, t.health, t.max_health)
         };
-        let def = crate::mobs::mob_by_tag(&ttag).ok_or("That creature cannot be tamed.")?;
+        let def = crate::mobs::mob_in(act, &ttag).ok_or("That creature cannot be tamed.")?;
         if !def.tameable {
             return Err("That creature cannot be tamed.".into());
         }
@@ -3161,11 +3359,11 @@ impl World {
         if let Some(e) = self.entity_mut(act, id) {
             if let Some(s) = e.sheet.as_mut() {
                 let level = level.clamp(1, 60);
-                let (hp, mana) = s.class.map(class_base).unwrap_or((0, 0));
+                let (_, mana) = s.class.map(class_base).unwrap_or((0, 0));
                 s.level = level;
                 s.xp = 0;
                 s.max_xp = crate::progression::xp_to_next(level);
-                s.max_health = 100 + hp + (level as i32 - 1) * 15;
+                s.max_health = base_max_health(s); // CL-18: gear and talents count
                 s.health = s.max_health;
                 s.max_mana = 50 + mana + (level as i32 - 1) * 8;
                 s.mana = s.max_mana;
@@ -3262,7 +3460,7 @@ impl World {
 
     pub fn give_item(&mut self, act: Act, id: EntityId, item: String) -> bool {
         match self.sheet_mut(act, id) {
-            Some(s) if s.inventory.len() < 40 => {
+            Some(s) if s.inventory.len() < inv_cap(s) => {
                 s.inventory.push(item);
                 true
             }
@@ -3413,9 +3611,11 @@ fn self_next_id(counter: &mut EntityId) -> EntityId {
 /// destructibles via `OBJECT_TAGS`.
 pub fn act_spawn_table(act: Act) -> &'static [(&'static str, usize)] {
     match act {
-        Act::Eden => &[("serpent", 6), ("cainite", 8), ("elemental", 5), ("ember_wisp", 5), ("azazel_cultist", 6), ("sethite_zealot", 6)],
+        // CP-14: the opening chain's targets (serpent, cainite, ember_wisp)
+        // come in numbers a few new players can share.
+        Act::Eden => &[("serpent", 12), ("cainite", 12), ("elemental", 5), ("ember_wisp", 10), ("azazel_cultist", 6), ("sethite_zealot", 6)],
         Act::Hermon => &[("watcher", 10), ("cultist", 6), ("chasm_fiend", 8), ("caravan_wagon", 3), ("oathstone", 1), ("stargazer", 1), ("crystal_lens", 3)],
-        Act::Nephilim => &[("giant", 14), ("blood_drinker", 8), ("weapon_cache", 4), ("forge_giant", 1), ("azazel_herald", 1)],
+        Act::Nephilim => &[("giant", 14), ("blood_drinker", 8), ("weapon_cache", 4), ("forge_giant", 1), ("azazel_herald", 1), ("hahyah", 1)],
         Act::Enoch => &[("shade", 12), ("citadel_guard", 6), ("furnace_regulator", 4), ("enchanter_smith", 6), ("sorcerer", 8), ("dire_wolf", 16), ("swift_claw", 1), ("enchanted_bellows", 3), ("blood_smith", 6)],
         Act::Flood => &[("leviathan", 18), ("geyser", 5), ("nephilim_raider", 9), ("drowned_beast", 10), ("scroll_crate", 5)],
     }
@@ -3446,6 +3646,7 @@ fn respawn_of(gone: &Entity, id: EntityId) -> Entity {
     e.health = gone.max_health;
     e.damage = gone.damage;
     e.xp_value = gone.xp_value;
+    e.level = gone.level;
     e.speed = gone.speed;
     e.aggro_range = gone.aggro_range;
     e.patrol_radius = gone.patrol_radius;
@@ -3472,18 +3673,47 @@ fn make_enemy(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
 }
 
 fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
-    let tier = Act::ALL.iter().position(|a| *a == act).unwrap_or(0) as i32;
-    // Bestiary species: stats scale with the entry's level, and the display
-    // name comes from the bestiary for nameplates.
-    if let Some(def) = crate::mobs::mob_by_tag(tag) {
-        let lvl = def.mid_level() as i32;
+    // CP-04: every mob fights at a level inside its act's band. Legacy quest
+    // mobs take the level of the land they stand in (`zone_level`: the
+    // band's bottom at the inn, its top at the map's edge) and use the same
+    // stat formulas as bestiary species of that level.
+    let lvl = crate::progression::zone_level(act, pos) as i32;
+    let (band_lo, _) = crate::mobs::act_band(act);
+    // Bestiary species: stats scale with the species' level in this act
+    // (CP-03), and the display name comes from the act's own entry (CP-02).
+    if let Some(def) = crate::mobs::mob_in(act, tag) {
+        let lvl = crate::mobs::level_in(def, act) as i32;
         let mut e = make_enemy(id, pos, "__bestiary__", act);
         e.tag = Some(tag.to_string());
         e.name = Some(def.name.clone());
+        e.level = lvl as u32;
         e.max_health = 30 + lvl * 8;
         e.health = e.max_health;
         e.damage = 4 + lvl;
         e.xp_value = (10 + lvl * 3) as u32;
+        return e;
+    }
+    // Named quest elites (CP-04): a same-level mob, much tougher.
+    let elite = |e: &mut Entity, name: &str, level: i32, hp_x: f32, dmg_x: f32| {
+        e.tag = Some(tag.to_string());
+        e.name = Some(name.to_string());
+        e.level = level as u32;
+        e.max_health = ((30 + level * 8) as f32 * hp_x).round() as i32;
+        e.health = e.max_health;
+        e.damage = ((4 + level) as f32 * dmg_x).round() as i32;
+        e.xp_value = (10 + level * 3) as u32 * 3;
+        e.aggro_range = 300.0;
+    };
+    if tag == "stargazer" {
+        // Baraqiel's chief disciple (Hermon main chain).
+        let mut e = make_enemy(id, pos, "cultist", act);
+        elite(&mut e, "The Chief Stargazer", band_lo as i32 + 5, 2.5, 1.25);
+        return e;
+    }
+    if tag == "hahyah" {
+        // Warlord Hahyah keeps Ohyah's dream tablet (Nephilim main chain).
+        let mut e = make_enemy(id, pos, "giant", act);
+        elite(&mut e, "Warlord Hahyah", band_lo as i32 + 6, 2.5, 1.25);
         return e;
     }
     if tag == "swift_claw" {
@@ -3491,6 +3721,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "dire_wolf", act);
         e.tag = Some(tag.to_string());
         e.name = Some("Swift-Claw".into());
+        e.level = 40;
         e.max_health = 900;
         e.health = 900;
         e.damage = 40;
@@ -3503,6 +3734,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "giant", act);
         e.tag = Some(tag.to_string());
         e.name = Some("The Smithing Giant".into());
+        e.level = band_lo + 8;
         e.max_health = 1200;
         e.health = 1200;
         e.damage = 45;
@@ -3514,6 +3746,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "giant", act);
         e.tag = Some(tag.to_string());
         e.name = Some("Azazel's Herald".into());
+        e.level = band_lo + 11;
         e.max_health = 1600;
         e.health = 1600;
         e.damage = 55;
@@ -3548,12 +3781,22 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         e.aggro_range = 0.0;
         e.patrol_radius = 0.0;
         e.state = AiState::Static;
-        e.max_health = 30 + tier * 10;
+        e.level = lvl as u32;
+        e.max_health = 20 + lvl * 5;
         e.health = e.max_health;
-        e.xp_value = (8 + tier * 4) as u32;
+        e.xp_value = (8 + lvl * 2) as u32;
+        if tag == "oathstone" {
+            // The pact of the two hundred, carved in the summit (elite).
+            let l = band_lo as i32 + 3;
+            e.name = Some("The Oath-Stone of Samyaza".into());
+            e.level = l as u32;
+            e.max_health = (20 + l * 5) * 4;
+            e.health = e.max_health;
+            e.xp_value = (8 + l as u32 * 2) * 3;
+        }
         return e;
     }
-    let max_health = 40 + tier * 20;
+    let max_health = 30 + lvl * 8;
     Entity {
         id,
         kind: EntityKind::Enemy,
@@ -3573,8 +3816,9 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         state: AiState::Patrol,
         state_timer: 0.0,
         attack_cooldown: 0.0,
-        damage: 6 + tier * 3,
-        xp_value: (15 + tier * 10) as u32,
+        damage: 4 + lvl,
+        xp_value: (10 + lvl * 3) as u32,
+        level: lvl as u32,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3623,6 +3867,7 @@ fn make_npc(id: EntityId, pos: Vec2, name: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 0,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3671,6 +3916,7 @@ fn make_wildlife(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 5,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3719,6 +3965,7 @@ fn make_resource(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 0,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3792,6 +4039,10 @@ mod ability_tests;
 #[cfg(test)]
 #[path = "sanctuary_tests.rs"]
 mod sanctuary_tests;
+
+#[cfg(test)]
+#[path = "content_tests.rs"]
+mod content_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4479,7 +4730,7 @@ mod tests {
         w.queue_attack(Act::Eden, a);
         w.step();
         let b_hp = w.zones[&Act::Eden].entities[&b].health;
-        assert_eq!(b_hp, 100, "unflagged players must be immune to PvP damage");
+        assert_eq!(b_hp, 115, "unflagged players must be immune to PvP damage");
         // Duel on: damage lands, and the loser ends at 1 HP, never dead.
         assert!(w.start_duel(Act::Eden, a, b));
         let mut b_hp_last = b_hp;
@@ -4674,6 +4925,8 @@ mod tests {
         // Prerequisite (elder main quest) not done: nothing to offer.
         let t = w.talk(Act::Eden, pid).unwrap();
         assert!(t.contains("peace"), "chained quest withheld, got: {t}");
+        // CP-04: the second story step opens at level 2.
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap().level = 2;
         {
             let z = w.zones.get_mut(&Act::Eden).unwrap();
             let s = z.entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap();
@@ -4717,7 +4970,8 @@ mod tests {
                 .expect("a hostile bestiary mob spawned in Eden");
             (e.id, e.pos, e.tag.clone().unwrap())
         };
-        let def = crate::mobs::mob_by_tag(&tag).unwrap();
+        // CP-02: an Eden mob drops from the Eden entry of its tag.
+        let def = crate::mobs::mob_in(Act::Eden, &tag).unwrap();
         let mut sheet = new_character("Tracker");
         sheet.x = epos.x - 12.0;
         sheet.y = epos.y;
@@ -4824,9 +5078,10 @@ mod tests {
         sheet.x = 0.0;
         sheet.y = -220.0;
         let pid = w.spawn_player(8, sheet);
-        // Level 1: Jabal has nothing for us.
+        // Level 1: Jabal offers nothing yet, and says when to come back.
         let t = w.talk(Act::Enoch, pid).unwrap();
-        assert!(t.contains("peace"), "level gate should hide the chain, got: {t}");
+        assert!(t.contains("Come back at level 40"), "level gate should hide the chain, got: {t}");
+        assert!(w.player_sheet(Act::Enoch, pid).unwrap().quests.is_empty());
         {
             let z = w.zones.get_mut(&Act::Enoch).unwrap();
             z.entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap().level = 40;
@@ -5241,6 +5496,8 @@ pub fn new_character_with(
     equipment.insert("chest".to_string(), "animal_skins".to_string());
     // A class picked in the builder gets the same base kit as `select_class`.
     let (hp, mana) = class.map(class_base).unwrap_or((0, 0));
+    // CL-18: the skins' health counts from the first breath.
+    let hp = hp + item_def("animal_skins").map_or(0, |d| d.hp);
     CharacterSheet {
         name: name.to_string(),
         class,
