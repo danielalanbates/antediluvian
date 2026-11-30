@@ -237,6 +237,8 @@ fn spawn_target_frame(commands: &mut Commands) {
             ));
             // Health bar with "hp / max" over it (UI-16).
             spawn_stat_bar(frame, TARGET_HP_COLOR, "HP", TargetHpFill, TargetHpText);
+            // The target's buffs and debuffs, yours outlined in gold (B2-3).
+            crate::win::buffs::spawn_target_row(frame);
             frame.spawn((
                 Text::new("Tab: next enemy"),
                 TextFont { font_size: FONT_KEY, ..default() },
