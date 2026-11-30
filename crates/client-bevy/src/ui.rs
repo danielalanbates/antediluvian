@@ -21,21 +21,16 @@ const TILE_GAP: f32 = 4.0;
 const BAR_HALF: f32 = (BAR_TILES as f32 * TILE_PX + (BAR_TILES as f32 - 1.0) * TILE_GAP + 12.0) / 2.0;
 const STAMINA_COLOR: Color = Color::srgb(0.85, 0.70, 0.18);
 
-/// Asset path of an ability's rendered icon, for the abilities that have art.
-/// (The B03/B09 abilities have none yet; their tiles show the name instead.)
-pub fn ability_icon(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "attack" => "sprites/icons/attack.png",
-        "heroic_strike" => "sprites/icons/heroic_strike.png",
-        "whirlwind" => "sprites/icons/whirlwind.png",
-        "aimed_shot" => "sprites/icons/aimed_shot.png",
-        "multi_shot" => "sprites/icons/multi_shot.png",
-        "smite" => "sprites/icons/smite.png",
-        "heal" => "sprites/icons/heal.png",
-        "firebolt" => "sprites/icons/firebolt.png",
-        "frost_nova" => "sprites/icons/frost_nova.png",
-        _ => return None,
-    })
+/// Every ability has a Blender-rendered icon at `sprites/icons/<id>.png`
+/// (`scripts/render/icons.py`), plus the plain "attack"; a test checks that
+/// each file exists.
+pub fn has_ability_icon(id: &str) -> bool {
+    id == "attack" || antediluvia_sim::abilities::ability(id).is_some()
+}
+
+/// Asset path of an ability's icon, if it is a known ability.
+pub fn ability_icon(id: &str) -> Option<String> {
+    has_ability_icon(id).then(|| format!("sprites/icons/{id}.png"))
 }
 
 
@@ -96,6 +91,9 @@ pub struct ActionBarLabel(pub u8);
 pub struct ActionBarIcon(pub u8);
 #[derive(Component)]
 pub struct ActionBarCooldown(pub u8);
+/// Action-bar tile whose hover tooltip describes its ability.
+#[derive(Component)]
+pub struct ActionBarTip(pub u8);
 #[derive(Component)]
 pub struct ClassSelectText;
 
@@ -394,6 +392,11 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
             BackgroundColor(SLOT_BG),
             BorderColor(SLOT_BORDER),
             ActionBarSlot,
+            // Hover tooltip (name, cost, cooldown, range, text): the tile
+            // itself shows only the icon, key and cooldown seconds.
+            Interaction::default(),
+            crate::win::Tip(String::new()),
+            ActionBarTip(slot),
         ))
         .with_children(|s| {
             // Rendered icon fills the slot behind the text layers.
@@ -542,6 +545,50 @@ fn spawn_chat(commands: &mut Commands) {
         });
 }
 
+/// Tooltip text for an action-bar ability at the player's level.
+pub fn ability_tip(ab: &antediluvia_sim::abilities::Ability, level: u32) -> String {
+    let res = match class_resource(ab.class) {
+        Resource::Stamina => "stamina",
+        _ => "mana",
+    };
+    let mut lines = vec![ab.name.to_string()];
+    let mut facts = Vec::new();
+    if ab.cost > 0 {
+        facts.push(format!("{} {res}", ab.cost));
+    }
+    facts.push(if ab.cast > 0.0 { format!("{:.1}s cast", ab.cast) } else { "Instant".into() });
+    if ab.cooldown > 0.0 {
+        facts.push(format!("{:.0}s cooldown", ab.cooldown));
+    }
+    if ab.range > 0.0 {
+        facts.push(format!("{:.0} range", ab.range));
+    }
+    lines.push(facts.join(" · "));
+    lines.push(ab.desc.to_string());
+    if level < ab.min_level {
+        lines.push(format!("Learned at level {}", ab.min_level));
+    }
+    lines.join("\n")
+}
+
+/// Keep each action-bar tile's tooltip in step with the class and level.
+pub fn update_action_tips(session: Res<Session>, mut q: Query<(&ActionBarTip, &mut crate::win::Tip)>) {
+    if !session.is_changed() {
+        return;
+    }
+    let bar = session.class.map(class_bar).unwrap_or_default();
+    let level = session.sheet.as_ref().map_or(1, |c| c.level);
+    for (slot, mut tip) in q.iter_mut() {
+        let text = match slot.0 {
+            0 => "Attack\nA basic swing at your target. Click the world (or press the key) to attack.".to_string(),
+            n => bar.get(n as usize - 1).map(|ab| ability_tip(ab, level)).unwrap_or_default(),
+        };
+        if tip.0 != text {
+            tip.0 = text;
+        }
+    }
+}
+
 /// Drive player frame + action bar elements from `Session` each frame.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_ui_frames(
@@ -639,6 +686,7 @@ pub fn update_ui_frames(
     };
     for (label, mut text) in q_action_labels.iter_mut() {
         let pretty = match label.0 {
+            0 if has_ability_icon("attack") => String::new(),
             0 => "Attack".to_string(),
             n => match bar.get(n as usize - 1) {
                 None => String::new(),
@@ -646,6 +694,8 @@ pub fn update_ui_frames(
                 Some(ab) => match session.ability_cd.get(ab.id) {
                     // Long cooldowns count down in seconds.
                     Some((_, end)) if *end - now > 1.5 => format!("{:.0}s", *end - now),
+                    // Iconed abilities show their name in the tooltip.
+                    _ if has_ability_icon(ab.id) => String::new(),
                     _ => ab.name.to_string(),
                 },
             },
@@ -655,25 +705,26 @@ pub fn update_ui_frames(
         }
     }
 
-    // Ability icons, for the abilities that have rendered art.
+    // Ability icons. The cache holds the ability id, so the path is only
+    // built (and the image only reloaded) when a slot's ability changes.
     for (icon, mut img, mut vis) in q_icons.iter_mut() {
-        let path = match icon.0 {
-            0 => ability_icon("attack"),
+        let id: Option<&str> = match icon.0 {
+            0 => Some("attack"),
             n => bar
                 .get(n as usize - 1)
                 .filter(|ab| level >= ab.min_level)
-                .and_then(|ab| ability_icon(ab.id)),
+                .map(|ab| ab.id),
         };
         let cache = &mut icon_cache[(icon.0 as usize).min(BAR_TILES - 1)];
-        match path {
+        match id.and_then(|id| ability_icon(id).map(|p| (id, p))) {
             None => {
                 cache.clear();
                 set_vis(&mut vis, false);
             }
-            Some(p) => {
-                if cache != p {
-                    *cache = p.to_string();
-                    img.image = asset_server.load(p);
+            Some((id, path)) => {
+                if cache != id {
+                    *cache = id.to_string();
+                    img.image = asset_server.load(path);
                 }
                 set_vis(&mut vis, true);
             }
@@ -814,6 +865,34 @@ pub(crate) fn set_vis(v: &mut Mut<Visibility>, shown: bool) {
 mod change_tests {
     use super::*;
     use bevy::ecs::world::World;
+
+    /// The tooltip names the ability, its cost in the class resource, and
+    /// the level gate while it is still locked.
+    #[test]
+    fn ability_tooltips_carry_name_cost_and_gate() {
+        let ab = antediluvia_sim::abilities::ability("fires_of_hermon").unwrap();
+        let locked = ability_tip(ab, 1);
+        assert!(locked.starts_with("Fires of Hermon\n"));
+        assert!(locked.contains("mana"));
+        assert!(locked.contains(&format!("Learned at level {}", ab.min_level)));
+        assert!(!ability_tip(ab, 60).contains("Learned at level"));
+        let rend = antediluvia_sim::abilities::ability("rend").unwrap();
+        assert!(ability_tip(rend, 60).contains("stamina"));
+    }
+
+    /// Every ability (and the plain attack) has its rendered icon on disk.
+    #[test]
+    fn every_ability_has_an_icon_file() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut ids: Vec<&str> = antediluvia_sim::abilities::ABILITIES.iter().map(|a| a.id).collect();
+        ids.push("attack");
+        assert!(ids.len() >= 65, "expected 64 abilities + attack, got {}", ids.len());
+        for id in ids {
+            let path = ability_icon(id).expect("known ability");
+            assert!(root.join(&path).is_file(), "missing icon {path}");
+        }
+        assert!(ability_icon("no_such_ability").is_none());
+    }
 
     /// Review regression: an unchanged HUD value must not mark its component
     /// changed (that re-ran text and UI layout every frame).

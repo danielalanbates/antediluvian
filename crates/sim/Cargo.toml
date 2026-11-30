@@ -2,7 +2,7 @@
 name = "antediluvia-sim"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 # Pure-Rust authoritative game simulation (world, mobs, quests, caves, POIs,
 # economy). No OS/native deps → compiles to wasm32 for the in-browser
