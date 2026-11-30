@@ -2372,15 +2372,20 @@ impl World {
         }
 
         // 2) Accept: first not-yet-started quest whose prerequisite is done.
-        let accept = quests_for(act, &npc).find(|q| {
+        // The main story comes first (CP-06): a side quest of this giver
+        // never pushes the next story step out of the way.
+        let open = |q: &&crate::quests::QuestDef| {
             !s.quests.contains_key(q.id)
                 && !s.quests_done.iter().any(|d| d == q.id)
-                && s.level >= q.min_level
                 && q.requires.map_or(true, |r| s.quests_done.iter().any(|d| d == r))
                 // Faction variants (C10) only show to their own lineage.
                 && crate::quests::quest_faction(q.id)
                     .map_or(true, |f| s.faction.as_deref() == Some(f))
-        });
+        };
+        let accept = quests_for(act, &npc)
+            .filter(|q| !q.side)
+            .find(|q| open(q) && s.level >= q.min_level)
+            .or_else(|| quests_for(act, &npc).find(|q| open(q) && s.level >= q.min_level));
         if let Some(q) = accept {
             if s.quests.len() >= QUEST_CAP {
                 return Ok(format!("{npc}: Your hands are full. Finish what you carry first."));
@@ -2393,6 +2398,11 @@ impl World {
         if let Some(q) = quests_for(act, &npc).find(|q| s.quests.contains_key(q.id)) {
             let prog = s.quests[q.id];
             return Ok(format!("{npc}: Not done yet - {}/{}.", prog, q.objective.count()));
+        }
+
+        // 4) Work waits only on the character's level: say when to return.
+        if let Some(need) = quests_for(act, &npc).filter(|q| open(q)).map(|q| q.min_level).min() {
+            return Ok(format!("{npc}: There is more I would ask of you, but not yet. Come back at level {need}."));
         }
 
         Ok(format!("{npc}: You have done all I asked. Go with peace."))
@@ -4459,6 +4469,8 @@ mod tests {
         // Prerequisite (elder main quest) not done: nothing to offer.
         let t = w.talk(Act::Eden, pid).unwrap();
         assert!(t.contains("peace"), "chained quest withheld, got: {t}");
+        // CP-04: the second story step opens at level 2.
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap().level = 2;
         {
             let z = w.zones.get_mut(&Act::Eden).unwrap();
             let s = z.entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap();
@@ -4610,9 +4622,10 @@ mod tests {
         sheet.x = 0.0;
         sheet.y = -220.0;
         let pid = w.spawn_player(8, sheet);
-        // Level 1: Jabal has nothing for us.
+        // Level 1: Jabal offers nothing yet, and says when to come back.
         let t = w.talk(Act::Enoch, pid).unwrap();
-        assert!(t.contains("peace"), "level gate should hide the chain, got: {t}");
+        assert!(t.contains("Come back at level 40"), "level gate should hide the chain, got: {t}");
+        assert!(w.player_sheet(Act::Enoch, pid).unwrap().quests.is_empty());
         {
             let z = w.zones.get_mut(&Act::Enoch).unwrap();
             z.entities.get_mut(&pid).unwrap().sheet.as_mut().unwrap().level = 40;

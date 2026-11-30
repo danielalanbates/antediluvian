@@ -121,44 +121,57 @@ fn flavour(act: Act) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The last quest of each act's authored main chain: the gate every
-/// generated quest in that act sits behind.
-pub fn act_finale(act: Act) -> &'static str {
-    static FINALES: OnceLock<[&'static str; 5]> = OnceLock::new();
-    FINALES.get_or_init(|| {
-        let mut out = [""; 5];
-        for a in Act::ALL {
-            let mains: Vec<&QuestDef> = QUESTS
-                .iter()
-                .filter(|q| q.act == a && !q.side && quest_theme(q.id).is_none() && quest_faction(q.id).is_none())
-                .collect();
-            let depth = |q: &QuestDef| {
-                let mut d = 1;
-                let mut cur = q.requires;
-                while let Some(r) = cur {
-                    d += 1;
-                    cur = QUESTS.iter().find(|p| p.id == r).and_then(|p| p.requires);
-                    if d > 64 {
-                        break;
-                    }
-                }
-                d
-            };
-            // Deepest main quest that no other main quest builds on.
-            let mut best: Option<(&QuestDef, usize)> = None;
-            for q in &mains {
-                if mains.iter().any(|m| m.requires == Some(q.id)) {
-                    continue;
-                }
-                let d = depth(*q);
-                if best.map_or(true, |(_, bd)| d > bd) {
-                    best = Some((*q, d));
+/// Deepest main-story quest of each act in `list` that no other main quest
+/// of the same act builds on.
+fn chain_ends(list: &'static [QuestDef]) -> [&'static str; 5] {
+    let mut out = [""; 5];
+    for a in Act::ALL {
+        let mains: Vec<&QuestDef> = list
+            .iter()
+            .filter(|q| q.act == a && !q.side && quest_theme(q.id).is_none() && quest_faction(q.id).is_none())
+            .collect();
+        let depth = |q: &QuestDef| {
+            let mut d = 1;
+            let mut cur = q.requires;
+            while let Some(r) = cur {
+                d += 1;
+                cur = list.iter().find(|p| p.id == r).and_then(|p| p.requires);
+                if d > 64 {
+                    break;
                 }
             }
-            out[act_index(a)] = best.map(|(q, _)| q.id).unwrap_or("");
+            d
+        };
+        let mut best: Option<(&QuestDef, usize)> = None;
+        for q in &mains {
+            if mains.iter().any(|m| m.requires == Some(q.id)) {
+                continue;
+            }
+            let d = depth(*q);
+            if best.map_or(true, |(_, bd)| d > bd) {
+                best = Some((*q, d));
+            }
         }
-        out
-    })[act_index(act)]
+        out[act_index(a)] = best.map(|(q, _)| q.id).unwrap_or("");
+    }
+    out
+}
+
+/// The last quest of each act's main story (data quests included): the
+/// finale that opens the next act (CP-01) and that the next act's opening
+/// quest requires (CP-06).
+pub fn act_finale(act: Act) -> &'static str {
+    static FINALES: OnceLock<[&'static str; 5]> = OnceLock::new();
+    FINALES.get_or_init(|| chain_ends(crate::quests::all_quests()))[act_index(act)]
+}
+
+/// The end of each act's OPENING chain (the three original main quests):
+/// every generated board quest of the act sits behind it. Kept separate
+/// from `act_finale` so the boards open early in the band, not after the
+/// whole story.
+pub fn board_gate(act: Act) -> &'static str {
+    static GATES: OnceLock<[&'static str; 5]> = OnceLock::new();
+    GATES.get_or_init(|| chain_ends(QUESTS))[act_index(act)]
 }
 
 /// Starting areas where no hostile camp may stand. Eden shelters the whole
@@ -218,7 +231,7 @@ fn build() -> Table {
     for act in Act::ALL {
         let ai = act_index(act);
         let (people, menace, closing) = flavour(act);
-        let finale = act_finale(act);
+        let finale = board_gate(act);
         let (_lo, hi) = crate::mobs::act_band(act);
         let idx: Vec<usize> = (0..anchors.len()).filter(|i| anchors[*i].act == act).collect();
         let camps: Vec<usize> = idx.iter().copied().filter(|i| anchors[*i].camp.is_some()).collect();
@@ -470,15 +483,18 @@ pub fn anchor_by_key(key: &str) -> Option<&'static Anchor> {
     t.by_key.get(key).map(|i| &t.anchors[*i])
 }
 
-/// Display title for any quest id (generated quests have real titles;
-/// authored ones fall back to the prettified id).
+/// Display title for any quest id (generated and data quests have real
+/// titles; the original authored ones fall back to the prettified id).
 pub fn title(id: &str) -> String {
-    gen_quest(id).map(|g| g.title.to_string()).unwrap_or_else(|| pretty(id))
+    gen_quest(id)
+        .map(|g| g.title.to_string())
+        .or_else(|| crate::quests::data_title(id).map(str::to_string))
+        .unwrap_or_else(|| pretty(id))
 }
 
-/// Total quest count: authored + generated.
+/// Total quest count: authored (table + data) + generated.
 pub fn total_quests() -> usize {
-    QUESTS.len() + generated().len()
+    crate::quests::all_quests().len() + generated().len()
 }
 
 /// The board the position stands at: nearest anchor whose radius holds it.
@@ -543,10 +559,20 @@ pub fn tick_explore(zone: &mut Zone, events: &mut Vec<SimEvent>) {
         if s.quests.is_empty() {
             continue;
         }
-        let pending: Vec<String> = s.quests.iter().filter(|(k, p)| **p == 0 && k.starts_with("gq_")).map(|(k, _)| k.clone()).collect();
+        // Board quests, and authored story quests with an Explore step (CP-11).
+        let pending: Vec<String> = s
+            .quests
+            .iter()
+            .filter(|(k, p)| {
+                **p == 0
+                    && (k.starts_with("gq_")
+                        || crate::quests::quest(k).is_some_and(|q| matches!(q.objective, Objective::Explore { .. })))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
         for qid in pending {
-            let Some(g) = gen_quest(&qid) else { continue };
-            let arrived = match g.def.objective {
+            let Some(def) = crate::quests::quest(&qid) else { continue };
+            let arrived = match def.objective {
                 Objective::Explore { place } => target_spot(place).is_some_and(|(p, r)| p.distance(pos) <= r),
                 Objective::Deliver { item, to } => {
                     s.inventory.iter().any(|i| i == item) && target_spot(to).is_some_and(|(p, r)| p.distance(pos) <= r)
@@ -556,8 +582,12 @@ pub fn tick_explore(zone: &mut Zone, events: &mut Vec<SimEvent>) {
             if arrived {
                 s.quests.insert(qid.clone(), 1);
                 if let Some(o) = e.owner {
-                    let what = if g.kind == GenKind::Explore { "surveyed" } else { "arrived - hand it over (turn in here)" };
-                    events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - {what} (1/1)", g.title) });
+                    let what = match (def.objective, gen_quest(&qid).is_some()) {
+                        (Objective::Explore { .. }, true) => "surveyed".to_string(),
+                        (Objective::Explore { .. }, false) => format!("seen - return to the {}", crate::questgen_title(def.giver)),
+                        _ => "arrived - hand it over (turn in here)".to_string(),
+                    };
+                    events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - {what} (1/1)", title(&qid)) });
                 }
             }
         }
@@ -797,7 +827,7 @@ mod tests {
     #[test]
     fn ids_are_unique_and_resolve_through_the_quest_db() {
         let mut seen = HashSet::new();
-        for q in QUESTS {
+        for q in crate::quests::all_quests() {
             assert!(seen.insert(q.id), "duplicate authored id {}", q.id);
             assert!(!q.id.starts_with("gq_"), "authored id {} collides with the generated prefix", q.id);
         }
@@ -819,18 +849,19 @@ mod tests {
 
     #[test]
     fn every_generated_quest_is_gated_and_level_banded() {
-        assert_eq!(act_finale(Act::Eden), "the_flaming_sword");
-        assert_eq!(act_finale(Act::Hermon), "stargazers_fall");
+        assert_eq!(board_gate(Act::Eden), "the_flaming_sword");
+        assert_eq!(board_gate(Act::Hermon), "stargazers_fall");
+        assert_eq!(act_finale(Act::Eden), "eden_watchers_at_the_gate");
         let mut last_min = 0;
         for act in Act::ALL {
-            let fin = act_finale(act);
+            let fin = board_gate(act);
             let fq = QUESTS.iter().find(|q| q.id == fin).unwrap_or_else(|| panic!("{act:?} finale {fin} missing"));
             assert!(fq.act == act && !fq.side && fq.requires.is_some(), "{fin} must end a main chain");
             assert!(!QUESTS.iter().any(|q| !q.side && q.act == act && q.requires == Some(fin)), "{fin} is not the finale");
             let (lo, hi) = crate::mobs::act_band(act);
             let mut act_min = u32::MAX;
             for g in generated().iter().filter(|g| g.def.act == act) {
-                assert_eq!(g.def.requires, Some(fin), "{} must sit behind the act finale", g.def.id);
+                assert_eq!(g.def.requires, Some(fin), "{} must sit behind the act's opening chain", g.def.id);
                 assert_eq!(g.def.giver, BOARD_GIVER);
                 assert!(g.def.side);
                 assert!((lo..=hi).contains(&g.level), "{} level {} outside {lo}-{hi}", g.def.id, g.level);
@@ -875,7 +906,7 @@ mod tests {
         // Level gate, once the story gate is open.
         let far = generated().iter().find(|g| g.def.act == Act::Hermon && g.def.min_level == 21).expect("a far Hermon quest");
         let mut w = World::new(5);
-        let p = spawn(&mut w, Act::Hermon, anchors()[far.anchor].pos, &[act_finale(Act::Hermon)], 5);
+        let p = spawn(&mut w, Act::Hermon, anchors()[far.anchor].pos, &[board_gate(Act::Hermon)], 5);
         assert!(w.board_accept(Act::Hermon, p, far.def.id).unwrap_err().contains("level 21"));
         w.zones.get_mut(&Act::Hermon).unwrap().entities.get_mut(&p).unwrap().sheet.as_mut().unwrap().level = 21;
         assert!(w.board_accept(Act::Hermon, p, far.def.id).is_ok());
@@ -1111,7 +1142,7 @@ mod tests {
         let mut w = World::new(32);
         let g = generated().iter().find(|g| g.def.act == Act::Hermon && g.kind == GenKind::Collect && !anchors()[g.anchor].cave).unwrap();
         let an = &anchors()[g.anchor];
-        let pid = spawn(&mut w, Act::Hermon, an.pos, &[act_finale(Act::Hermon)], 24);
+        let pid = spawn(&mut w, Act::Hermon, an.pos, &[board_gate(Act::Hermon)], 24);
         let Objective::Collect { item, count, source } = g.def.objective else { panic!() };
         w.board_accept(Act::Hermon, pid, g.def.id).unwrap();
         slay(&mut w, Act::Hermon, pid, source, count as usize);
@@ -1193,7 +1224,7 @@ mod tests {
         let an = &anchors()[g.anchor];
         let Objective::Explore { place } = g.def.objective else { panic!() };
         let target = anchor_by_key(place).unwrap();
-        let pid = spawn(&mut w, Act::Nephilim, an.pos, &[act_finale(Act::Nephilim)], 36);
+        let pid = spawn(&mut w, Act::Nephilim, an.pos, &[board_gate(Act::Nephilim)], 36);
         w.board_accept(Act::Nephilim, pid, g.def.id).unwrap();
         for _ in 0..25 {
             w.step();
@@ -1229,7 +1260,7 @@ mod tests {
         let an = &anchors()[g.anchor];
         let Objective::Deliver { item, to } = g.def.objective else { panic!() };
         let dest = anchor_by_key(to).unwrap();
-        let pid = spawn(&mut w, Act::Enoch, an.pos, &[act_finale(Act::Enoch)], 48);
+        let pid = spawn(&mut w, Act::Enoch, an.pos, &[board_gate(Act::Enoch)], 48);
         let count = |w: &World| sheet(w, Act::Enoch, pid).inventory.iter().filter(|i| i.as_str() == item).count();
         w.board_accept(Act::Enoch, pid, g.def.id).unwrap();
         assert_eq!(count(&w), 1);
@@ -1261,7 +1292,7 @@ mod tests {
     #[test]
     fn quest_cap_and_wrong_place_are_enforced() {
         let mut w = World::new(36);
-        let fin = act_finale(Act::Flood);
+        let fin = board_gate(Act::Flood);
         let here: Vec<_> = generated().iter().filter(|g| g.def.act == Act::Flood).collect();
         let pid = spawn(&mut w, Act::Flood, anchors()[here[0].anchor].pos, &[fin], 60);
         // Not at that board.
