@@ -22,6 +22,7 @@ mod atmosphere;
 mod beta;
 mod castbar;
 mod chatcmd;
+mod fct;
 mod nameplates;
 mod targeting;
 mod crowd;
@@ -475,6 +476,8 @@ fn main() {
         .add_systems(Update, castbar::update_cast_bar)
         // Action bar (UI-05/10/12) and the HUD fit for small screens.
         .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud, targeting::tab_key, menu::menu_scroll))
+        .init_resource::<fct::FctQueue>()
+        .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, crowd::log_crowd)
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
         .add_systems(
@@ -2078,6 +2081,7 @@ fn receive_from_server(
     loadouts: Query<&Loadout>,
     ground: Res<GroundDetail>,
     mut wins: ResMut<win::WinState>,
+    mut fct_q: ResMut<fct::FctQueue>,
 ) {
     // Rebuild the terrain when the character's act changes (login or travel).
     let set_act = |commands: &mut Commands,
@@ -2191,7 +2195,12 @@ fn receive_from_server(
                 wins.on_ability(&ability, now); // buff icons
                 session.ability_cd.insert(ability, (now, now + cooldown));
             }
-            ServerMsg::Pong => {}
+            // Floating combat text (B2-2).
+            ServerMsg::CombatText { src, dst, amount, flags } => {
+                fct_q.0.push(fct::Pending { src, dst, amount, flags });
+            }
+            // Answer to the heartbeat (net.rs, B2-1).
+            ServerMsg::Pong => debug!("[net] heartbeat answered"),
             // beta-server-track (B05-B08): windows where there is one,
             // chat text for the rest.
             other => win::on_server_msg(other, &mut session, &mut wins),
