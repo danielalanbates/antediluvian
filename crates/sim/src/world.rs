@@ -546,6 +546,10 @@ pub struct CombatExt {
     pub chasing: Option<EntityId>,
     /// Players: the selected target (`ClientMsg::Target`).
     pub target: Option<EntityId>,
+    /// Enemies: the first player to hurt it "tags" it; the kill (XP, quest
+    /// credit, loot) goes to the tagger and their party, not to whoever
+    /// lands the last blow. Cleared when the mob evades.
+    pub tagger: Option<EntityId>,
 }
 
 /// Chance a melee blow misses (player or mob), when `World::rolls` is on.
@@ -1854,6 +1858,7 @@ impl World {
                             e.provoked = None;
                             e.cx.threat.clear();
                             e.cx.chasing = None;
+                            e.cx.tagger = None;
                         }
                         Some((pid, ppos, dist)) => {
                             e.state = AiState::Chase;
@@ -2105,6 +2110,7 @@ impl World {
                     t.provoked = None;
                     t.cx.threat.clear();
                     t.cx.chasing = None;
+                    t.cx.tagger = None;
                     continue;
                 }
                 let fct_for = src_owner.is_some() || t.owner.is_some();
@@ -2138,6 +2144,9 @@ impl World {
                     if let Some(att) = attacker {
                         t.provoked = Some((att, 10.0));
                         if by_player {
+                            if t.cx.tagger.is_none() {
+                                t.cx.tagger = Some(att);
+                            }
                             if t.cx.threat.is_empty() {
                                 if let Some(tag) = &t.tag {
                                     pulled.push((t.pos, tag.clone(), att));
@@ -2325,8 +2334,18 @@ impl World {
             // Award xp + loot. Party members (P1) within PARTY_SHARE_RANGE
             // of the killer split the XP evenly and all gain quest credit;
             // loot, gold, rep, and profession skill stay with the killer.
+            // CL-04: an enemy's kill belongs to whoever tagged it (if still
+            // alive here), else to the last hitter.
+            let credit = if kind == EntityKind::Enemy {
+                gone.cx
+                    .tagger
+                    .filter(|t| zone.entities.get(t).is_some_and(|e| e.kind == EntityKind::Player && e.health > 0))
+                    .or(attacker_ent)
+            } else {
+                attacker_ent
+            };
             let mut recipients: Vec<(EntityId, bool)> = Vec::new();
-            if let Some(owner_ent) = attacker_ent {
+            if let Some(owner_ent) = credit {
                 recipients.push((owner_ent, true));
                 let kinfo = zone
                     .entities
@@ -2353,7 +2372,21 @@ impl World {
                 xp
             };
             let credited: Vec<EntityId> = recipients.iter().map(|(id, _)| *id).collect();
+            // Group loot (CL-04): the drop goes to one member in turn
+            // (rotating by tick and mob), coin is split; a harvest stays with
+            // the harvester.
+            let looter = match (kind, credited.len()) {
+                (EntityKind::Enemy, n) if n > 1 => Some(credited[(zone.tick as usize + target_id as usize) % n]),
+                _ => credited.first().copied(),
+            };
+            let tier = Act::ALL.iter().position(|a| *a == act).unwrap_or(0) as u32;
+            // Coin is split evenly; the remainder goes to the looter, so a
+            // kill never mints more than its purse.
+            let purse = 2 + tier * 2;
+            let n_credit = credited.len().max(1) as u32;
+            let (coin_each, coin_rest) = (purse / n_credit, purse % n_credit);
             for (owner_ent, is_killer) in recipients {
+                let is_looter = Some(owner_ent) == looter;
                 if let Some(p) = zone.entities.get_mut(&owner_ent) {
                     if let Some(o) = p.owner {
                         // CP-15: outleveled kills pay less.
@@ -2371,11 +2404,15 @@ impl World {
                         }
                         if let Some(s) = p.sheet.as_mut() {
                             match kind {
-                                // Enemy kills also pay gold and advance quests
-                                // (gold/rep to the killer only).
+                                // Enemy kills pay coin to everyone credited
+                                // (split) and rep to the tagger.
+                                EntityKind::Enemy => {
+                                    s.gold += coin_each + if is_looter { coin_rest } else { 0 };
+                                }
+                                _ => {}
+                            }
+                            match kind {
                                 EntityKind::Enemy if is_killer => {
-                                    let tier = Act::ALL.iter().position(|a| *a == act).unwrap_or(0) as u32;
-                                    s.gold += 2 + tier * 2;
                                     // Faction rep (C10): rival kills +5, act bosses +100.
                                     if let Some(f) = s.faction.clone() {
                                         let t = etag.as_deref().unwrap_or("");
@@ -2410,7 +2447,7 @@ impl World {
                             // Dungeon v1 (P5): cave bosses are dungeon
                             // encounters — every party member present gets
                             // the rare drop, not just the killer.
-                            if !is_killer {
+                            if !is_looter {
                                 if let Some(res) =
                                     etag.as_deref().and_then(|t| t.strip_suffix("_dweller"))
                                 {
@@ -2470,8 +2507,8 @@ impl World {
                                     _ => {} // beta-server-track (B05): explore/deliver advance in questgen
                                 }
                             }
-                            // Loot goes to the killer only.
-                            if is_killer {
+                            // The drop goes to this kill's looter.
+                            if is_looter {
                                 // Cave ore nodes yield double (C09).
                                 let yield_n = if kind == EntityKind::Resource
                                     && etag.as_deref().is_some_and(|t| t.starts_with("ore_")) { 2 } else { 1 };
@@ -4247,12 +4284,11 @@ mod tests {
         assert!(sb.xp > xb0, "buddy gained xp");
         assert_eq!(sa.xp - xa0, sb.xp - xb0, "party split the kill XP evenly");
         // (No strict sum check — rested bonus can top up either share.)
-        // Loot went only to the killer: buddy keeps just the starter kit.
-        assert!(
-            sb.inventory.iter().all(|i| i == "hearthstone"),
-            "buddy looted: {:?}",
-            sb.inventory
-        );
+        // Group loot (CL-04): each kill's drop goes to one member in turn
+        // (one swing can fell two mobs, so both may have loot here; the
+        // one-kill case is ability_tests::party_kills_split_coin_and_give_the_drop_to_one_member).
+        let extra = |s: &CharacterSheet| s.inventory.iter().filter(|i| *i != "hearthstone").count();
+        assert!(extra(&sa) + extra(&sb) >= 1, "somebody looted");
     }
 
     /// A player who swings with a resource node in front of them harvests it and
