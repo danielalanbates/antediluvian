@@ -1,0 +1,313 @@
+connected to ws://159-54-191-177.sslip.io:8080 as Questelle
+WELCOME Questelle — lvl 1 in eden at (2950,0) hp 100/100
+[notice] The gate of the garden closes behind you, and the flaming sword turns every way. You are clothed in skins - mercy's first gift. A Sentinel waits by the gate; the road runs west.
+[msg] {"t":"zone_banner","act":"eden","name":"Eden and Nod","subtitle":"Levels 1-12","level_min":1,"level_max":12,"pvp":false}
+[stats] lvl 1 xp 0/100 hp 100/100 inv 1
+tick 6883: 33 entities (players 1, enemies 15, wildlife 4) — me@(2617,0)
+tick 6923: 33 entities (players 1, enemies 15, wildlife 4) — me@(2257,0)
+tick 6963: 29 entities (players 1, enemies 12, wildlife 5) — me@(1897,0)
+[msg] {"t":"combat_text","src":193,"dst":1078,"amount":0,"flags":2}
+tick 7003: 22 entities (players 1, enemies 15, wildlife 1) — me@(1537,0)
+tick 7043: 21 entities (players 1, enemies 13, wildlife 1) — me@(1177,0)
+tick 7083: 17 entities (players 1, enemies 9, wildlife 1) — me@(817,0)
+[msg] {"t":"zone_banner","act":"eden","name":"The Shadowy Serpent's Hollow","subtitle":"Point of interest - a notice board stands here","level_min":1,"level_max":12,"pvp":false}
+[notice] Discovered: The Shadowy Serpent's Hollow (+50 xp)
+[stats] lvl 1 xp 50/100 hp 100/100 inv 1
+tick 7123: 23 entities (players 1, enemies 14, wildlife 2) — me@(457,0)
+[msg] {"t":"zone_banner","act":"eden","name":"Inn of Eden","subtitle":"Sanctuary - rest here to bank rested XP","level_min":1,"level_max":12,"pvp":false}
+[notice] Elder: Serpents defile the garden. Slay 5 of them. (0/5)
+[stats] lvl 1 xp 50/100 hp 100/100 inv 1
+tick 7163: 30 entities (players 1, enemies 18, wildlife 1) — me@(194,48)
+[msg] {"t":"combat_text","src":1060,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1060,"amount":12,"flags":0}
+tick 7203: 24 entities (players 1, enemies 15, wildlife 2) — me@(341,336)
+[msg] {"t":"combat_text","src":1061,"dst":1078,"amount":0,"flags":2}
+[msg] {"t":"combat_text","src":1062,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1060,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1062,"amount":12,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1060,"amount":12,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1061,"amount":12,"flags":0}
+[notice] Quest: serpents_in_the_garden - 1/5
+[stats] lvl 1 xp 65/100 hp 93/100 inv 2
+[notice] You collected serpent_trophy.
+[stats] lvl 1 xp 65/100 hp 93/100 inv 2
+[stats] lvl 1 xp 65/100 hp 93/100 inv 2
+[msg] {"t":"combat_text","src":1061,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1062,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1062,"amount":12,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1061,"amount":12,"flags":0}
+[notice] Quest: serpents_in_the_garden - 2/5
+[stats] lvl 1 xp 95/100 hp 88/100 inv 4
+[notice] You collected serpent_trophy.
+[stats] lvl 1 xp 95/100 hp 88/100 inv 4
+[notice] Quest: serpents_in_the_garden - 3/5
+[stats] lvl 1 xp 95/100 hp 88/100 inv 4
+[notice] You collected serpent_trophy.
+[stats] lvl 1 xp 95/100 hp 88/100 inv 4
+[stats] lvl 1 xp 95/100 hp 89/100 inv 4
+tick 7243: 20 entities (players 1, enemies 11, wildlife 2) — me@(333,416)
+[msg] {"t":"combat_text","src":1063,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1063,"amount":12,"flags":0}
+[stats] lvl 1 xp 95/100 hp 88/100 inv 4
+[msg] {"t":"combat_text","src":1063,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1063,"amount":12,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1064,"amount":12,"flags":0}
+[notice] You reached level 2!
+[stats] lvl 2 xp 10/133 hp 115/115 inv 5
+[notice] Quest: serpents_in_the_garden - 4/5
+[stats] lvl 2 xp 10/133 hp 115/115 inv 5
+[notice] You collected serpent_trophy.
+[stats] lvl 2 xp 10/133 hp 115/115 inv 5
+[msg] {"t":"combat_text","src":1064,"dst":1078,"amount":0,"flags":2}
+[msg] {"t":"combat_text","src":1,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 2 xp 10/133 hp 112/115 inv 5
+tick 7283: 18 entities (players 1, enemies 9, wildlife 2) — me@(327,488)
+[msg] {"t":"combat_text","src":1078,"dst":1,"amount":12,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1064,"amount":12,"flags":0}
+[notice] Quest: serpents_in_the_garden - 5/5
+[stats] lvl 2 xp 25/133 hp 113/115 inv 6
+[notice] You collected serpent_trophy.
+[stats] lvl 2 xp 25/133 hp 113/115 inv 6
+[stats] lvl 2 xp 25/133 hp 114/115 inv 6
+[stats] lvl 2 xp 25/133 hp 115/115 inv 6
+tick 7323: 24 entities (players 1, enemies 12, wildlife 2) — me@(197,221)
+[msg] {"t":"zone_banner","act":"eden","name":"Inn of Eden","subtitle":"Sanctuary - rest here to bank rested XP","level_min":1,"level_max":12,"pvp":false}
+[notice] Elder: It is done! (+120 xp, +15g, bronze_sword)
+QUEST-E2E-OK step 1
+[stats] lvl 3 xp 32/172 hp 130/130 inv 7
+[stats] lvl 3 xp 32/172 hp 130/130 inv 7
+tick 7363: 28 entities (players 1, enemies 16, wildlife 1) — me@(-38,101)
+[notice] Wanderer: Cainite scavengers dismantle Abel's altar. Drive off 8 of them. (0/8)
+[stats] lvl 3 xp 32/172 hp 130/130 inv 7
+tick 7403: 30 entities (players 1, enemies 17, wildlife 1) — me@(-248,141)
+[msg] {"t":"combat_text","src":1078,"dst":1065,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1065,"dst":1078,"amount":3,"flags":0}
+tick 7443: 33 entities (players 1, enemies 18, wildlife 0) — me@(-566,201)
+[msg] {"t":"combat_text","src":1068,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1068,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1065,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1069,"amount":20,"flags":1}
+[msg] {"t":"combat_text","src":1078,"dst":1067,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1065,"dst":1078,"amount":3,"flags":0}
+[notice] Quest: altar_of_the_firstborn - 1/8
+[stats] lvl 3 xp 92/172 hp 123/130 inv 9
+[notice] You collected cainite_trophy.
+[stats] lvl 3 xp 92/172 hp 123/130 inv 9
+[notice] Quest: altar_of_the_firstborn - 2/8
+[stats] lvl 3 xp 92/172 hp 123/130 inv 9
+[notice] You collected cainite_trophy.
+[stats] lvl 3 xp 92/172 hp 123/130 inv 9
+[stats] lvl 3 xp 92/172 hp 123/130 inv 9
+[msg] {"t":"combat_text","src":1067,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1072,"dst":1078,"amount":0,"flags":2}
+[msg] {"t":"combat_text","src":1068,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1072,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1068,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1067,"amount":13,"flags":0}
+[notice] Quest: altar_of_the_firstborn - 3/8
+[stats] lvl 3 xp 152/172 hp 119/130 inv 11
+[notice] You collected cainite_trophy.
+[stats] lvl 3 xp 152/172 hp 119/130 inv 11
+[notice] Quest: altar_of_the_firstborn - 4/8
+[stats] lvl 3 xp 152/172 hp 119/130 inv 11
+[notice] You collected cainite_trophy.
+[stats] lvl 3 xp 152/172 hp 119/130 inv 11
+[stats] lvl 3 xp 152/172 hp 119/130 inv 11
+[msg] {"t":"combat_text","src":1072,"dst":1078,"amount":3,"flags":0}
+tick 7483: 30 entities (players 1, enemies 15, wildlife 0) — me@(-566,201)
+[msg] {"t":"combat_text","src":1078,"dst":1072,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1071,"amount":13,"flags":0}
+[notice] Quest: altar_of_the_firstborn - 5/8
+[stats] lvl 3 xp 167/172 hp 117/130 inv 12
+[notice] You collected cainite_trophy.
+[stats] lvl 3 xp 167/172 hp 117/130 inv 12
+[msg] {"t":"combat_text","src":1071,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 3 xp 167/172 hp 115/130 inv 12
+[msg] {"t":"combat_text","src":1078,"dst":1071,"amount":13,"flags":0}
+[notice] You reached level 4!
+[stats] lvl 4 xp 10/217 hp 145/145 inv 13
+[notice] Quest: altar_of_the_firstborn - 6/8
+[stats] lvl 4 xp 10/217 hp 145/145 inv 13
+[notice] You collected cainite_trophy.
+[stats] lvl 4 xp 10/217 hp 145/145 inv 13
+[stats] lvl 4 xp 10/217 hp 145/145 inv 13
+tick 7523: 28 entities (players 1, enemies 13, wildlife 0) — me@(-450,182)
+[msg] {"t":"zone_banner","act":"eden","name":"Inn of Eden","subtitle":"Sanctuary - rest here to bank rested XP","level_min":1,"level_max":12,"pvp":false}
+tick 7563: 23 entities (players 1, enemies 11, wildlife 1) — me@(-98,116)
+tick 7603: 22 entities (players 1, enemies 11, wildlife 1) — me@(254,63)
+[msg] {"t":"zone_banner","act":"eden","name":"The Shadowy Serpent's Hollow","subtitle":"Point of interest - a notice board stands here","level_min":1,"level_max":12,"pvp":false}
+tick 7643: 17 entities (players 1, enemies 9, wildlife 1) — me@(585,22)
+tick 7683: 17 entities (players 1, enemies 8, wildlife 2) — me@(465,362)
+tick 7723: 17 entities (players 1, enemies 8, wildlife 2) — me@(170,541)
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 137/145 inv 13
+[msg] {"t":"combat_text","src":1073,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1073,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 124/145 inv 13
+tick 7763: 24 entities (players 1, enemies 11, wildlife 2) — me@(-163,541)
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1073,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 111/145 inv 13
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1073,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 101/145 inv 13
+tick 7803: 28 entities (players 1, enemies 12, wildlife 1) — me@(-447,356)
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 100/145 inv 13
+[stats] lvl 4 xp 10/217 hp 102/145 inv 13
+tick 7843: 30 entities (players 1, enemies 15, wildlife 0) — me@(-604,32)
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 101/145 inv 13
+[stats] lvl 4 xp 10/217 hp 103/145 inv 13
+tick 7883: 28 entities (players 1, enemies 15, wildlife 0) — me@(-485,-307)
+[stats] lvl 4 xp 10/217 hp 105/145 inv 13
+[stats] lvl 4 xp 10/217 hp 107/145 inv 13
+tick 7923: 26 entities (players 1, enemies 15, wildlife 0) — me@(-221,-516)
+[stats] lvl 4 xp 10/217 hp 109/145 inv 13
+[stats] lvl 4 xp 10/217 hp 111/145 inv 13
+tick 7963: 27 entities (players 1, enemies 16, wildlife 0) — me@(110,-559)
+[stats] lvl 4 xp 10/217 hp 113/145 inv 13
+[stats] lvl 4 xp 10/217 hp 115/145 inv 13
+tick 8003: 27 entities (players 1, enemies 17, wildlife 0) — me@(429,-415)
+[stats] lvl 4 xp 10/217 hp 117/145 inv 13
+[msg] {"t":"zone_banner","act":"eden","name":"The Shadowy Serpent's Hollow","subtitle":"Point of interest - a notice board stands here","level_min":1,"level_max":12,"pvp":false}
+[stats] lvl 4 xp 10/217 hp 119/145 inv 13
+tick 8043: 22 entities (players 1, enemies 14, wildlife 1) — me@(580,-87)
+[stats] lvl 4 xp 10/217 hp 121/145 inv 13
+[stats] lvl 4 xp 10/217 hp 123/145 inv 13
+tick 8083: 23 entities (players 1, enemies 14, wildlife 2) — me@(509,248)
+[stats] lvl 4 xp 10/217 hp 125/145 inv 13
+[stats] lvl 4 xp 10/217 hp 127/145 inv 13
+tick 8123: 26 entities (players 1, enemies 15, wildlife 2) — me@(196,321)
+[stats] lvl 4 xp 10/217 hp 129/145 inv 13
+[stats] lvl 4 xp 10/217 hp 131/145 inv 13
+tick 8163: 30 entities (players 1, enemies 18, wildlife 1) — me@(-164,323)
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 127/145 inv 13
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 10/217 hp 123/145 inv 13
+[msg] {"t":"combat_text","src":1078,"dst":1084,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1084,"dst":1078,"amount":3,"flags":0}
+tick 8203: 35 entities (players 1, enemies 20, wildlife 0) — me@(-497,321)
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1084,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1087,"amount":13,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1084,"amount":13,"flags":0}
+[notice] Quest: altar_of_the_firstborn - 7/8
+[stats] lvl 4 xp 40/217 hp 113/145 inv 14
+[notice] You collected cainite_trophy.
+[stats] lvl 4 xp 40/217 hp 113/145 inv 14
+[stats] lvl 4 xp 40/217 hp 113/145 inv 14
+[msg] {"t":"combat_text","src":1087,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1087,"amount":13,"flags":0}
+[notice] Quest: altar_of_the_firstborn - 8/8
+[stats] lvl 4 xp 70/217 hp 106/145 inv 15
+[notice] You collected cainite_trophy.
+[stats] lvl 4 xp 70/217 hp 106/145 inv 15
+[stats] lvl 4 xp 70/217 hp 106/145 inv 15
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+tick 8243: 35 entities (players 1, enemies 20, wildlife 0) — me@(-465,286)
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 4 xp 70/217 hp 96/145 inv 15
+[stats] lvl 4 xp 70/217 hp 98/145 inv 15
+[msg] {"t":"zone_banner","act":"eden","name":"Inn of Eden","subtitle":"Sanctuary - rest here to bank rested XP","level_min":1,"level_max":12,"pvp":false}
+tick 8283: 32 entities (players 1, enemies 20, wildlife 1) — me@(-136,139)
+[notice] Wanderer: It is done! (+180 xp, +20g)
+QUEST-E2E-OK step 2
+[stats] lvl 5 xp 43/268 hp 160/160 inv 15
+[stats] lvl 5 xp 43/268 hp 160/160 inv 15
+tick 8323: 32 entities (players 1, enemies 21, wildlife 0) — me@(145,-28)
+[notice] Elder: Stray embers drift from the Garden's flaming sword. Gather 5 cherubim sparks from the wisps they ignite. (0/5)
+[stats] lvl 5 xp 43/268 hp 160/160 inv 15
+tick 8363: 32 entities (players 1, enemies 20, wildlife 1) — me@(-59,234)
+[msg] {"t":"combat_text","src":1073,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1073,"amount":21,"flags":1}
+[msg] {"t":"combat_text","src":1078,"dst":1074,"amount":14,"flags":0}
+[notice] Quest: the_flaming_sword - 1/5 cherubim_spark
+[stats] lvl 5 xp 73/268 hp 155/160 inv 17
+[notice] You collected ember_wisp_trophy.
+[stats] lvl 5 xp 73/268 hp 155/160 inv 17
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 73/268 hp 150/160 inv 17
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+tick 8403: 31 entities (players 1, enemies 19, wildlife 1) — me@(-194,446)
+[msg] {"t":"combat_text","src":1078,"dst":1074,"amount":0,"flags":2}
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1074,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 73/268 hp 140/160 inv 17
+[msg] {"t":"combat_text","src":1078,"dst":1074,"amount":14,"flags":0}
+[notice] Quest: the_flaming_sword - 2/5 cherubim_spark
+[stats] lvl 5 xp 103/268 hp 141/160 inv 19
+[notice] You collected ember_wisp_trophy.
+[stats] lvl 5 xp 103/268 hp 141/160 inv 19
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 103/268 hp 136/160 inv 19
+tick 8443: 32 entities (players 1, enemies 18, wildlife 1) — me@(-337,500)
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1075,"amount":14,"flags":0}
+[msg] {"t":"combat_text","src":1075,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 103/268 hp 129/160 inv 19
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1075,"amount":14,"flags":0}
+[notice] Quest: the_flaming_sword - 3/5 cherubim_spark
+[stats] lvl 5 xp 133/268 hp 130/160 inv 21
+[notice] You collected ember_wisp_trophy.
+[stats] lvl 5 xp 133/268 hp 130/160 inv 21
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 133/268 hp 128/160 inv 21
+[msg] {"t":"combat_text","src":1078,"dst":1076,"amount":14,"flags":0}
+tick 8483: 31 entities (players 1, enemies 17, wildlife 1) — me@(-354,553)
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1076,"amount":0,"flags":2}
+[stats] lvl 5 xp 133/268 hp 127/160 inv 21
+[msg] {"t":"combat_text","src":1076,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1076,"amount":14,"flags":0}
+[notice] Quest: the_flaming_sword - 4/5 cherubim_spark
+[stats] lvl 5 xp 163/268 hp 125/160 inv 23
+[notice] You collected ember_wisp_trophy.
+[stats] lvl 5 xp 163/268 hp 125/160 inv 23
+[stats] lvl 5 xp 163/268 hp 126/160 inv 23
+tick 8523: 29 entities (players 1, enemies 16, wildlife 1) — me@(-280,586)
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[stats] lvl 5 xp 163/268 hp 125/160 inv 23
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1077,"amount":14,"flags":0}
+[stats] lvl 5 xp 163/268 hp 124/160 inv 23
+tick 8563: 22 entities (players 1, enemies 12, wildlife 2) — me@(-58,707)
+[msg] {"t":"combat_text","src":1077,"dst":1078,"amount":3,"flags":0}
+[msg] {"t":"combat_text","src":1078,"dst":1077,"amount":14,"flags":0}
+[notice] Quest: the_flaming_sword - 5/5 cherubim_spark
+[stats] lvl 5 xp 193/268 hp 122/160 inv 25
+[notice] You collected ember_wisp_trophy.
+[stats] lvl 5 xp 193/268 hp 122/160 inv 25
+[stats] lvl 5 xp 193/268 hp 123/160 inv 25
+[stats] lvl 5 xp 193/268 hp 125/160 inv 25
+tick 8603: 28 entities (players 1, enemies 15, wildlife 2) — me@(1,425)
+[stats] lvl 5 xp 193/268 hp 127/160 inv 25
+[msg] {"t":"zone_banner","act":"eden","name":"Inn of Eden","subtitle":"Sanctuary - rest here to bank rested XP","level_min":1,"level_max":12,"pvp":false}
+[stats] lvl 5 xp 193/268 hp 129/160 inv 25
+tick 8643: 27 entities (players 1, enemies 15, wildlife 1) — me@(75,73)
+[notice] Elder: It is done! (+250 xp, +30g, spark_woven_cloak)
+QUEST-E2E-OK step 3
+CHAIN-E2E-OK
