@@ -122,6 +122,11 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, mode: Option<Win>) -> String
     let mut lines = vec![pretty(item), pretty(rarity.as_str())];
     if let Some(d) = simw::item_def(item) {
         lines.push(format!("{} slot", pretty(d.slot)));
+        // Content 0.8 gear has a level (B2-9): red while it is out of reach.
+        if d.level > 1 {
+            let req = format!("Requires level {}", d.level);
+            lines.push(if sheet.level < d.level { format!("{}{req}", super::WARN) } else { req });
+        }
         let mut stats = Vec::new();
         if d.melee != 0 {
             stats.push(format!("+{} melee", d.melee));
@@ -294,6 +299,14 @@ mod tests {
         assert!(tip.contains("Weapon slot") && tip.contains("+8 melee"), "{tip}");
         assert!(tip.contains("Durability") && tip.contains("Right-click to equip"), "{tip}");
         assert!(tip.ends_with("\nid: bronze_sword"), "{tip}");
+        // A levelled piece says what level it needs, marked while too high.
+        let high = antediluvia_sim::gear::pool().iter().map(|g| &g.def).find(|d| d.level > 5).expect("levelled gear");
+        s.level = 1;
+        let t = item_tip(&s, high.id, None);
+        assert!(t.contains(&format!("{}Requires level {}", super::super::WARN, high.level)), "{t}");
+        s.level = 60;
+        let t = item_tip(&s, high.id, None);
+        assert!(t.contains("Requires level") && !t.contains(super::super::WARN), "{t}");
         s.durability.insert("bronze_sword".into(), 0);
         assert!(item_tip(&s, "bronze_sword", None).contains("BROKEN"));
     }
