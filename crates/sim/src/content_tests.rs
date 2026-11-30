@@ -370,3 +370,75 @@ fn max_health_counts_the_skins_and_every_worn_piece() {
     assert_eq!(s.max_health, base_max_health(&s));
     assert_eq!(s.health, s.max_health);
 }
+
+/// CP-14: the opening chain has numbers to share: 12 serpents, 12 cainites
+/// and 10 wisps, each tag in two camps by the inn.
+#[test]
+fn the_opening_camps_are_big_enough_to_share() {
+    let w = World::new(0xA17E_D17E);
+    for (tag, n) in [("serpent", 12), ("cainite", 12), ("ember_wisp", 10)] {
+        assert_eq!(act_spawn_table(Act::Eden).iter().find(|(t, _)| *t == tag).unwrap().1, n);
+        let near: Vec<Vec2> = w.zones[&Act::Eden].entities.values()
+            .filter(|e| e.tag.as_deref() == Some(tag) && e.origin.length() < SAFE_RING + 600.0)
+            .map(|e| e.origin)
+            .collect();
+        assert_eq!(near.len(), n, "{tag}: all {n} start by the inn");
+        // Two camps: some pair of members stands well apart.
+        assert!(near.iter().any(|a| near.iter().any(|b| a.distance(*b) > 300.0)), "{tag}: one camp only");
+    }
+}
+
+/// CP-14: a single-target kill credits every holder within 300 units.
+#[test]
+fn a_single_target_kill_credits_everyone_nearby_who_holds_it() {
+    let mut w = World::new(51);
+    let (_, home) = crate::questgen::quest_home(Act::Hermon, "oathstone").unwrap();
+    let a = hero(&mut w, 21, Act::Hermon, home - Vec2::new(60.0, 0.0), 14);
+    let b = hero(&mut w, 22, Act::Hermon, home + Vec2::new(0.0, 150.0), 14);
+    let c = hero(&mut w, 23, Act::Hermon, home + Vec2::new(0.0, 700.0), 14);
+    for id in [a, b, c] {
+        sheet_mut(&mut w, Act::Hermon, id).quests.insert("oath_of_imprecation".into(), 0);
+    }
+    let ev = kill_one(&mut w, Act::Hermon, a, "oathstone");
+    let got = |w: &World, id| w.player_sheet(Act::Hermon, id).unwrap().quests["oath_of_imprecation"];
+    assert_eq!(got(&w, a), 1, "the killer");
+    assert_eq!(got(&w, b), 1, "a bystander within 300 units who holds the quest");
+    assert_eq!(got(&w, c), 0, "too far away");
+    assert!(infos(&ev, 22).iter().any(|t| t.contains("shared")), "{:?}", infos(&ev, 22));
+}
+
+/// CP-15 + CP-16: outleveled kills and quests pay less; progress lines
+/// name the quest, not its id.
+#[test]
+fn outleveled_xp_and_readable_progress() {
+    let mut w = World::new(52);
+    let low = hero(&mut w, 24, Act::Eden, Vec2::new(600.0, 0.0), 2);
+    let high = hero(&mut w, 25, Act::Eden, Vec2::new(600.0, 0.0), 30);
+    sheet_mut(&mut w, Act::Eden, low).quests.insert("serpents_in_the_garden".into(), 0);
+    let ev = kill_one(&mut w, Act::Eden, low, "serpent");
+    assert!(infos(&ev, 24).iter().any(|t| t.starts_with("Quest: Serpents In The Garden - 1/5")), "{:?}", infos(&ev, 24));
+    assert!(!infos(&ev, 24).iter().any(|t| t.contains("serpents_in_the_garden")));
+    let xp_low = w.player_sheet(Act::Eden, low).unwrap().xp;
+    let x0 = w.player_sheet(Act::Eden, high).unwrap().xp;
+    let ev = kill_one(&mut w, Act::Eden, high, "serpent");
+    let _ = ev;
+    let xp_high = w.player_sheet(Act::Eden, high).unwrap().xp - x0;
+    assert!(xp_high >= 1 && xp_high * 5 <= xp_low, "level 30 earns a tenth ({xp_high} vs {xp_low})");
+    // Quest XP: a level-30 turning in a level-1 quest gets the floor.
+    let line = w.dev_quest_complete(Act::Eden, high, "serpents_in_the_garden");
+    assert!(line.contains("+12 xp"), "{line}");
+    let line = w.dev_quest_complete(Act::Eden, low, "serpents_in_the_garden");
+    assert!(line.contains("+120 xp"), "{line}");
+    // Collect lines name the item too.
+    sheet_mut(&mut w, Act::Eden, low).quests.insert("the_first_forges".into(), 0);
+    let ev = kill_one(&mut w, Act::Eden, low, "cainite");
+    assert!(infos(&ev, 24).iter().any(|t| t.contains("The First Forges - 1/6 Bronze Ingot")), "{:?}", infos(&ev, 24));
+}
+
+/// CP-16 doc counts: 72 table quests + 30 story quests + 950 board quests.
+#[test]
+fn quest_totals_match_the_docs() {
+    assert_eq!(crate::quests::QUESTS.len(), 72);
+    assert_eq!(crate::quests::all_quests().len(), 102);
+    assert_eq!(crate::questgen::total_quests(), 1052);
+}
