@@ -10,6 +10,17 @@ const A: Act = Act::Eden;
 const HOME: Vec2 = Vec2::new(1000.0, 1000.0);
 
 /// An empty world with one player of `class` at `level`, facing +x.
+/// Beta 0.8: abilities scale 3% per level past the first; these tests cast
+/// at level 60, so a base number `b` lands as round(b * mult * L60).
+const L60: f32 = 1.0 + 0.03 * 59.0;
+fn at60(base: i32, mult: f32) -> i32 {
+    (base as f32 * mult * L60).round() as i32
+}
+/// An Expose aura scales the already-rounded blow in the damage pass.
+fn exposed(blow: i32, pct: f32) -> i32 {
+    (blow as f32 * (1.0 + pct)).round() as i32
+}
+
 fn arena(class: Class, level: u32) -> (World, EntityId) {
     let mut w = World::new(11);
     // Strip every mob so nothing wanders into the test.
@@ -379,8 +390,9 @@ fn damage_over_time_ticks_for_its_full_duration_then_stops() {
     assert!(cast(&mut w, pid, ab("rend")).1);
     step_n(&mut w, secs(9.5));
     let lost = hp - ent(&w, mob).health;
-    // 6 up front + 5 a second for 9 seconds.
-    assert!((6 + 5 * 8..=6 + 5 * 9).contains(&lost), "rend did {lost}");
+    // 6 up front + 5 a second for 9 seconds (level-60 scaled).
+    let (up, tick) = (at60(6, 1.0), at60(5, 1.0));
+    assert!((up + tick * 8..=up + tick * 9).contains(&lost), "rend did {lost}");
     assert!(!has_aura(&w, mob, AuraKind::Dot), "bleed should have expired");
     let hp = ent(&w, mob).health;
     step_n(&mut w, secs(3.0));
@@ -394,8 +406,9 @@ fn heal_over_time_restores_its_total() {
     assert!(cast(&mut w, pid, ab("renewal")).1);
     step_n(&mut w, secs(12.5));
     let gained = ent(&w, pid).health - 100;
-    // 6 a second for 12 seconds, plus ~2/s natural regeneration.
-    assert!((6 * 11..=6 * 12 + 30).contains(&gained), "renewal healed {gained}");
+    // 6 a second (level-60 scaled) for 12 seconds, plus ~2/s natural regeneration.
+    let tick = at60(6, 1.0);
+    assert!((tick * 11..=tick * 12 + 30).contains(&gained), "renewal healed {gained}");
     assert!(!has_aura(&w, pid, AuraKind::Hot));
 }
 
@@ -534,12 +547,12 @@ fn strike_damage(class: Class, prep: Option<&str>, strike: &str) -> i32 {
 
 #[test]
 fn might_and_expose_raise_damage_dealt() {
-    assert_eq!(strike_damage(Class::Warrior, None, "heroic_strike"), 22);
-    assert_eq!(strike_damage(Class::Warrior, Some("war_cry"), "heroic_strike"), 26, "20% might");
-    assert_eq!(strike_damage(Class::Hunter, None, "aimed_shot"), 20);
-    assert_eq!(strike_damage(Class::Hunter, Some("hunters_mark"), "aimed_shot"), 24, "20% expose");
-    assert_eq!(strike_damage(Class::Wanderer, Some("mark_of_nod"), "shiv"), 23, "25% expose on 18");
-    assert_eq!(strike_damage(Class::Occultist, Some("hex_of_unmaking"), "umbral_bolt"), 35, "25% on 28");
+    assert_eq!(strike_damage(Class::Warrior, None, "heroic_strike"), at60(22, 1.0));
+    assert_eq!(strike_damage(Class::Warrior, Some("war_cry"), "heroic_strike"), at60(22, 1.2), "20% might");
+    assert_eq!(strike_damage(Class::Hunter, None, "aimed_shot"), at60(20, 1.0));
+    assert_eq!(strike_damage(Class::Hunter, Some("hunters_mark"), "aimed_shot"), exposed(at60(20, 1.0), 0.2), "20% expose");
+    assert_eq!(strike_damage(Class::Wanderer, Some("mark_of_nod"), "shiv"), exposed(at60(18, 1.0), 0.25), "25% expose on 18");
+    assert_eq!(strike_damage(Class::Occultist, Some("hex_of_unmaking"), "umbral_bolt"), exposed(at60(28, 1.0), 0.25), "25% on 28");
 }
 
 #[test]
@@ -550,7 +563,7 @@ fn area_abilities_hit_every_foe_in_range_and_none_beyond() {
     let hp = ent(&w, far).health;
     assert!(cast(&mut w, pid, ab("whirlwind")).1);
     for m in near {
-        assert_eq!(hp - ent(&w, m).health, 16, "whirlwind hits all around, even behind");
+        assert_eq!(hp - ent(&w, m).health, at60(16, 1.0), "whirlwind hits all around, even behind");
     }
     assert_eq!(ent(&w, far).health, hp, "out of range is untouched");
 }
@@ -562,7 +575,7 @@ fn siphon_life_hurts_the_foe_and_heals_the_caster() {
     ent_mut(&mut w, pid).health = 100;
     let hp = ent(&w, mob).health;
     assert!(cast(&mut w, pid, ab("siphon_life")).1);
-    assert_eq!(hp - ent(&w, mob).health, 14);
+    assert_eq!(hp - ent(&w, mob).health, at60(14, 1.0));
     assert!(ent(&w, pid).health >= 114);
 }
 
@@ -723,4 +736,184 @@ fn a_mob_hit_from_range_answers() {
     ent_mut(&mut w, mob).provoked = Some((pid, 10.0));
     step_n(&mut w, 20);
     assert!(ent(&w, mob).pos.distance(HOME) < before - 50.0, "provoked, it closes in");
+}
+
+// ─── Beta 0.8 combat: teams, threat, targets, ally heals, rolls, events ─────
+
+/// Two PvP-flagged players at melee range, facing each other.
+fn duelists(w: &mut World, team_a: Option<u8>, team_b: Option<u8>) -> (EntityId, EntityId) {
+    let a = add_player(w, 1, "Ada", Class::Warrior, 10, HOME);
+    let b = add_player(w, 2, "Bez", Class::Warrior, 10, HOME + Vec2::new(40.0, 0.0));
+    for (id, team) in [(a, team_a), (b, team_b)] {
+        w.set_pvp_flag(A, id, true);
+        w.bg_set_team(A, id, team);
+    }
+    ent_mut(w, a).rot = 0.0; // facing +x, towards b
+    (a, b)
+}
+
+fn arena_empty() -> World {
+    let mut w = World::new(11);
+    for z in w.zones.values_mut() {
+        z.entities.retain(|_, e| !matches!(e.kind, EntityKind::Enemy | EntityKind::Wildlife));
+    }
+    w
+}
+
+#[test]
+fn battleground_teammates_cannot_hurt_each_other() {
+    let mut w = arena_empty();
+    let (a, b) = duelists(&mut w, Some(0), Some(0));
+    let hp = ent(&w, b).health;
+    w.queue_attack(A, a);
+    step_n(&mut w, 3);
+    assert_eq!(ent(&w, b).health, hp, "a teammate's swing must not land");
+
+    let mut w = arena_empty();
+    let (a, b) = duelists(&mut w, Some(0), Some(1));
+    let hp = ent(&w, b).health;
+    w.queue_attack(A, a);
+    step_n(&mut w, 3);
+    assert!(ent(&w, b).health < hp, "an enemy team member is a valid target");
+}
+
+#[test]
+fn heals_aim_at_the_most_hurt_party_member() {
+    let (mut w, priest) = arena(Class::Priest, 10);
+    let friend = add_player(&mut w, 2, "Friend", Class::Warrior, 10, HOME + Vec2::new(100.0, 0.0));
+    for owner in [1, 2] {
+        w.party_of.insert(owner, 5);
+    }
+    ent_mut(&mut w, friend).health = 40;
+    let mine = ent(&w, priest).health;
+    assert!(cast(&mut w, priest, ab("heal")).1);
+    assert!(ent(&w, friend).health > 40 + 30, "the hurt party member is healed");
+    assert!(ent(&w, priest).health <= mine + 2, "the healthy caster is not");
+}
+
+#[test]
+fn a_selected_target_is_hit_even_outside_the_facing_arc() {
+    let (mut w, pid) = arena(Class::Mage, 10);
+    let front = add_mob(&mut w, 60.0, 0);
+    let behind = add_mob(&mut w, -120.0, 0);
+    ent_mut(&mut w, pid).rot = 0.0; // facing the front mob
+    w.set_target(A, pid, Some(behind));
+    let (hp_f, hp_b) = (ent(&w, front).health, ent(&w, behind).health);
+    assert!(cast(&mut w, pid, ab("firebolt")).1 || {
+        step_n(&mut w, secs(3.0));
+        true
+    });
+    step_n(&mut w, secs(3.0));
+    assert!(ent(&w, behind).health < hp_b, "the selected target took the bolt");
+    assert_eq!(ent(&w, front).health, hp_f, "the mob in front was not chosen");
+}
+
+#[test]
+fn melee_turns_to_a_foe_in_reach_when_none_is_in_front() {
+    let (mut w, pid) = arena(Class::Warrior, 1);
+    let behind = add_mob(&mut w, -50.0, 0);
+    ent_mut(&mut w, pid).rot = 0.0; // back to the mob
+    let hp = ent(&w, behind).health;
+    w.queue_attack(A, pid);
+    step_n(&mut w, 2);
+    assert!(ent(&w, behind).health < hp, "standing still, the swing turns and lands");
+}
+
+#[test]
+fn threat_keeps_the_mob_on_the_tank_until_someone_clearly_out_threats() {
+    let (mut w, tank) = arena(Class::Warrior, 10);
+    let dps = add_player(&mut w, 2, "Dps", Class::Hunter, 10, HOME + Vec2::new(0.0, 200.0));
+    let mob = add_mob(&mut w, 30.0, 1);
+    {
+        let m = ent_mut(&mut w, mob);
+        m.speed = 120.0;
+        m.cx.threat = vec![(tank, 100.0), (dps, 105.0)];
+        m.cx.chasing = Some(tank);
+    }
+    step_n(&mut w, 2);
+    assert_eq!(ent(&w, mob).cx.chasing, Some(tank), "5% more threat is not enough to pull it");
+    ent_mut(&mut w, mob).cx.threat[1].1 = 200.0;
+    step_n(&mut w, 2);
+    assert_eq!(ent(&w, mob).cx.chasing, Some(dps), "twice the threat takes it");
+}
+
+#[test]
+fn damage_builds_threat_and_a_heal_on_the_tank_adds_half_to_the_healer() {
+    let (mut w, tank) = arena(Class::Warrior, 10);
+    let priest = add_player(&mut w, 2, "Priest", Class::Priest, 10, HOME + Vec2::new(0.0, 150.0));
+    for owner in [1, 2] {
+        w.party_of.insert(owner, 9);
+    }
+    let mob = add_mob(&mut w, 40.0, 0);
+    ent_mut(&mut w, tank).rot = 0.0;
+    w.queue_attack(A, tank);
+    step_n(&mut w, 2);
+    let tank_threat = ent(&w, mob).cx.threat.iter().find(|(p, _)| *p == tank).map(|t| t.1).unwrap_or(0.0);
+    assert!(tank_threat > 0.0, "the tank's hit is on the table");
+    ent_mut(&mut w, tank).health = 50;
+    w.set_target(A, priest, Some(tank));
+    assert!(cast(&mut w, priest, ab("heal")).1);
+    let heal_threat = ent(&w, mob).cx.threat.iter().find(|(p, _)| *p == priest).map(|t| t.1).unwrap_or(0.0);
+    assert!(heal_threat > 0.0, "healing the tank put the healer on the table");
+}
+
+#[test]
+fn hitting_a_mob_brings_its_idle_neighbours_of_the_same_kind() {
+    let (mut w, pid) = arena(Class::Warrior, 10);
+    let hit = add_mob(&mut w, 40.0, 0);
+    let near = add_mob(&mut w, 140.0, 0);
+    let far = add_mob(&mut w, 600.0, 0);
+    ent_mut(&mut w, pid).rot = 0.0;
+    w.queue_attack(A, pid);
+    step_n(&mut w, 2);
+    assert!(!ent(&w, hit).cx.threat.is_empty());
+    assert!(ent(&w, near).cx.threat.iter().any(|(p, _)| *p == pid), "a neighbour within 150 assists");
+    assert!(ent(&w, far).cx.threat.is_empty(), "a mob far away does not");
+}
+
+#[test]
+fn rolls_give_crits_and_misses_only_when_enabled() {
+    for rolls in [false, true] {
+        let (mut w, pid) = arena(Class::Warrior, 1);
+        w.rolls = rolls;
+        let mob = add_mob(&mut w, 40.0, 0);
+        ent_mut(&mut w, mob).max_health = 1_000_000;
+        ent_mut(&mut w, mob).health = 1_000_000;
+        ent_mut(&mut w, pid).rot = 0.0;
+        let (mut crits, mut misses, mut texts) = (0, 0, 0);
+        for _ in 0..400 {
+            w.queue_attack(A, pid);
+            for ev in step_n(&mut w, secs(0.85)) {
+                if let SimEvent::CombatText { src, flags, src_owner, .. } = ev {
+                    if src != pid {
+                        continue; // the mob's own (harmless) swings at us
+                    }
+                    texts += 1;
+                    assert_eq!(src_owner, Some(1), "the attacker's owner gets the text");
+                    crits += (flags & antediluvia_protocol::fct::CRIT != 0) as u32;
+                    misses += (flags & antediluvia_protocol::fct::MISS != 0) as u32;
+                }
+            }
+        }
+        assert!(texts >= 350, "every swing reports ({texts})");
+        if rolls {
+            assert!(crits > 5 && misses > 5, "about 5% each: {crits} crits, {misses} misses");
+        } else {
+            assert_eq!((crits, misses), (0, 0));
+        }
+    }
+}
+
+#[test]
+fn aura_changes_are_reported_on_apply_and_expiry() {
+    let (mut w, pid) = arena(Class::Warrior, 10);
+    let mob = add_mob(&mut w, 60.0, 0);
+    let (evs, ok) = cast(&mut w, pid, ab("rend"));
+    let evs: Vec<SimEvent> = evs.into_iter().chain(step_n(&mut w, 2)).collect();
+    assert!(ok);
+    assert!(evs.iter().any(|e| matches!(e, SimEvent::AurasChanged { entity, .. } if *entity == mob)), "applied");
+    assert!(!w.auras_of(A, mob).is_empty());
+    let later = step_n(&mut w, secs(12.0));
+    assert!(later.iter().any(|e| matches!(e, SimEvent::AurasChanged { entity, .. } if *entity == mob)), "expired");
+    assert!(w.auras_of(A, mob).is_empty());
 }
