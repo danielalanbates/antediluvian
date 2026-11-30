@@ -29,6 +29,8 @@ pub(crate) enum MenuCmd {
     Travel(Act),
     /// B10: join or leave the battleground queue.
     Bg(bool),
+    /// Open the auction house (UI-01): the server's lot list opens it.
+    Auction,
 }
 
 // ─── Design tokens (match ui.rs) ─────────────────────────────────────────────
@@ -103,6 +105,10 @@ pub(crate) fn menu_buttons(
             }
             MenuCmd::Travel(act) => {
                 tx.send(ClientMsg::Travel { act: *act });
+                close_menu(&mut commands, &mut menu_open, &roots);
+            }
+            MenuCmd::Auction => {
+                tx.send(ClientMsg::AuctionBrowse);
                 close_menu(&mut commands, &mut menu_open, &roots);
             }
             MenuCmd::Bg(join) => {
@@ -205,6 +211,8 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                     TextFont { font_size: 12.0, ..default() },
                     TextColor(TEXT_DIM),
                 ));
+
+                menu_button(&mut *panel, MenuCmd::Auction, "Auction house (buy and sell at an inn)", GOLD, false);
 
                 // ── B10 battleground ──
                 menu_button(&mut *panel, MenuCmd::Bg(true), "Battleground: queue for the Relic of Seth", GOLD, false);
