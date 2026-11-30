@@ -188,12 +188,14 @@ pub struct Blip {
     pub alive: bool,
 }
 
-/// A timed effect shown in the buff row.
+/// One aura the server reported (`ServerMsg::Auras`), with its end time on
+/// the client clock.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Buff {
-    pub label: String,
-    pub tip: String,
+pub struct TimedAura {
+    pub kind: String,
+    pub ability: String,
     pub until: f32,
+    pub mine: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -251,7 +253,8 @@ pub struct WinState {
     pub zone: Option<ZoneCard>,
     /// Battleground queue / match state (B10); `None` when idle.
     pub bg: Option<antediluvia_protocol::BgInfo>,
-    pub buffs: Vec<Buff>,
+    /// Latest aura list per entity (B2-3); dropped when the entity leaves.
+    pub auras: HashMap<u64, Vec<TimedAura>>,
     pub chat_tab: chattabs::ChatTab,
     pub social_tab: SocialTab,
     /// How far each window's body is scrolled, kept across rebuilds (UI-03).
@@ -304,7 +307,7 @@ impl Default for WinState {
             loot_left: 0.0,
             zone: None,
             bg: None,
-            buffs: Vec::new(),
+            auras: HashMap::new(),
             chat_tab: chattabs::ChatTab::All,
             social_tab: SocialTab::Friends,
             scroll: HashMap::new(),
@@ -479,6 +482,11 @@ impl WinState {
 
     /// Reduce a snapshot to radar blips.
     pub fn radar(&mut self, entities: &[EntityState], my_id: Option<u64>) {
+        // Auras of entities that left the view go with them.
+        if !self.auras.is_empty() {
+            let here: std::collections::HashSet<u64> = entities.iter().map(|e| e.id).collect();
+            self.auras.retain(|id, _| here.contains(id) || Some(*id) == my_id);
+        }
         self.blips.clear();
         for e in entities {
             if Some(e.id) == my_id {
@@ -505,12 +513,23 @@ impl WinState {
         }
     }
 
-    /// One of our abilities fired: start its timed self-buffs.
-    pub fn on_ability(&mut self, ability: &str, now: f32) {
-        for b in buffs::buffs_of(ability, now) {
-            self.buffs.retain(|o| o.label != b.label);
-            self.buffs.push(b);
+    /// The server's aura list for `entity` replaces the last one; `secs`
+    /// become end times on the client clock.
+    pub fn set_auras(&mut self, entity: u64, auras: Vec<antediluvia_protocol::AuraInfo>, now: f32) {
+        let list: Vec<TimedAura> = auras
+            .into_iter()
+            .map(|a| TimedAura { kind: a.kind, ability: a.ability, until: now + a.secs.max(0.0), mine: a.mine })
+            .collect();
+        if list.is_empty() {
+            self.auras.remove(&entity);
+        } else {
+            self.auras.insert(entity, list);
         }
+    }
+
+    /// Auras on an entity (empty when none or no entity).
+    pub fn auras_of(&self, id: Option<u64>) -> &[TimedAura] {
+        id.and_then(|id| self.auras.get(&id)).map_or(&[], |v| v.as_slice())
     }
 }
 
@@ -1066,11 +1085,27 @@ fn spawn_tooltip(mut commands: Commands) {
         });
 }
 
+/// A tooltip line starting with this is drawn in the warning colour
+/// (an unmet requirement); the marker itself is not shown.
+pub const WARN: char = '\u{7}';
+
+/// Tooltip text split into (line, is a warning), markers stripped.
+pub fn tip_lines(tip: &str) -> Vec<(String, bool)> {
+    tip.split('\n')
+        .map(|l| match l.strip_prefix(WARN) {
+            Some(rest) => (rest.to_string(), true),
+            None => (l.to_string(), false),
+        })
+        .collect()
+}
+
 fn tooltip(
+    mut commands: Commands,
     tips: Query<(&Interaction, &Tip)>,
     windows: Query<&Window>,
     mut root: Query<(&mut Node, &mut Visibility), With<TipRoot>>,
-    mut label: Query<&mut Text, With<TipText>>,
+    label: Query<Entity, With<TipText>>,
+    mut shown: Local<String>,
 ) {
     let Ok((mut node, mut vis)) = root.get_single_mut() else { return };
     let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c, w.width(), w.height())));
@@ -1080,9 +1115,22 @@ fn tooltip(
             let (x, y) = layout::tip_pos(c.x, c.y, w, h);
             node.left = Val::Px(x);
             node.top = Val::Px(y);
-            if let Ok(mut t) = label.get_single_mut() {
-                if **t != tip.0 {
-                    **t = tip.0.clone();
+            // One span per line, so a line can be red (B2-9).
+            if *shown != tip.0 {
+                shown.clone_from(&tip.0);
+                if let Ok(l) = label.get_single() {
+                    commands.entity(l).despawn_descendants().with_children(|p| {
+                        let lines = tip_lines(&tip.0);
+                        let last = lines.len().saturating_sub(1);
+                        for (i, (line, warn)) in lines.into_iter().enumerate() {
+                            let text = if i < last { format!("{line}\n") } else { line };
+                            p.spawn((
+                                TextSpan::new(text),
+                                TextFont { font_size: 12.0, ..default() },
+                                TextColor(if warn { BAD } else { TEXT }),
+                            ));
+                        }
+                    });
                 }
             }
             *vis = Visibility::Inherited;
@@ -1114,6 +1162,7 @@ impl Plugin for WinPlugin {
             )
             .add_systems(Update, hotkeys.before(crate::menu::menu_toggle))
             .add_systems(Update, (clicks, rebuild, hover, tooltip).chain().after(hotkeys))
+            // (buffs::update also fills the target frame's aura row.)
             .add_systems(Update, (scroll_windows, chattabs::scroll_chat, drag_windows.after(clicks)))
             .add_systems(
                 Update,
@@ -1262,6 +1311,36 @@ mod tests {
         check(crate::ui::update_ui_frames);
         check(crate::ui::update_ui_panels);
         check(crate::ui::update_target_frame);
+    }
+
+    /// B2-3: aura lists replace, count down from arrival, and leave with
+    /// their entity.
+    #[test]
+    fn auras_are_kept_per_entity_and_pruned() {
+        use antediluvia_protocol::AuraInfo;
+        let mut st = WinState::default();
+        let info = |kind: &str, secs: f32| AuraInfo { kind: kind.into(), ability: "barkskin".into(), secs, mine: true };
+        st.set_auras(7, vec![info("guard", 12.0)], 100.0);
+        st.set_auras(9, vec![info("dot", 4.0), info("slow", 2.0)], 100.0);
+        assert_eq!(st.auras_of(Some(7))[0].until, 112.0);
+        assert_eq!(st.auras_of(Some(9)).len(), 2);
+        assert!(st.auras_of(None).is_empty() && st.auras_of(Some(3)).is_empty());
+        st.set_auras(9, vec![], 101.0);
+        assert!(st.auras_of(Some(9)).is_empty(), "an empty list clears");
+        st.set_auras(9, vec![info("dot", 4.0)], 101.0);
+        // Entity 9 leaves the snapshot; 7 (me) stays even if absent.
+        st.radar(&[], Some(7));
+        assert!(st.auras_of(Some(9)).is_empty());
+        assert_eq!(st.auras_of(Some(7)).len(), 1);
+    }
+
+    #[test]
+    fn warning_lines_are_marked_and_stripped() {
+        let tip = format!("Bronze Sword\n{WARN}Requires level 9\nid: x");
+        assert_eq!(
+            tip_lines(&tip),
+            vec![("Bronze Sword".to_string(), false), ("Requires level 9".to_string(), true), ("id: x".to_string(), false)]
+        );
     }
 
     #[test]
