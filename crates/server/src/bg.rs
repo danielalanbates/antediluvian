@@ -103,12 +103,14 @@ fn idle_info(world: &World, conns: &HashMap<u64, Conn>, id: u64, phase: &str, qu
         honor,
         honor_earned,
         rank,
+        slot: 0,
     }
 }
 
 fn match_info(m: &Match, world: &World, conns: &HashMap<u64, Conn>, id: u64) -> BgInfo {
     let mut info = idle_info(world, conns, id, if m.result.is_some() { "ended" } else { "live" }, 0);
     info.score = m.score;
+    info.slot = m.slot;
     info.my_team = m.players.get(&id).map_or(0, |p| p.team);
     let (relic, carrier, pos) = match m.relic {
         Relic::Altar => ("altar", None, bgs::altar(m.slot)),
