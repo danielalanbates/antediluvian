@@ -303,7 +303,7 @@ fn a_dragged_mob_leashes_home_and_resets() {
     }
     w.set_intent(Act::Eden, pid, Vec2::ZERO);
     assert!(evaded, "the mob never gave up the chase");
-    assert!(farthest <= LEASH_RANGE + ENEMY_SPEED * DT + 1.0, "dragged {farthest:.0} units from home");
+    assert!(farthest <= LEASH_RANGE + ENEMY_SPEED * CHASE_SPEED_MULT * DT + 1.0, "dragged {farthest:.0} units from home");
     step_secs(&mut w, 15);
     let e = mob(&w, m);
     assert!(e.state == AiState::Patrol, "still not home");

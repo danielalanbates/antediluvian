@@ -33,6 +33,20 @@ pub enum GameCmd {
     Shutdown { done: tokio::sync::oneshot::Sender<usize> },
 }
 
+/// A guild's roster with who is online right now.
+fn guild_info(conns: &HashMap<u64, Conn>, db: &Db, guild: &str) -> ServerMsg {
+    let members = db.guild_members(guild).unwrap_or_default();
+    let online = members
+        .iter()
+        .map(|m| {
+            conns
+                .values()
+                .any(|c| c.logged_in && c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(m)))
+        })
+        .collect();
+    ServerMsg::GuildInfo { name: guild.to_string(), members, online }
+}
+
 /// Rejected logins allowed on one socket before it is closed.
 const MAX_LOGIN_FAILS: u8 = 5;
 
@@ -249,6 +263,7 @@ fn shutdown_all(
 
 async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::Result<()> {
     let mut world = World::new(0xA17E_D17Eu64);
+    world.rolls = true; // crits and misses (off in unit tests)
     let mut conns: HashMap<u64, Conn> = HashMap::new();
     let mut active_names: HashSet<String> = HashSet::new();
 
@@ -625,6 +640,22 @@ fn handle_client_msg(
             }
             tracing::info!(conn = id, %name, act = act.as_str(), "login (account={})", redact(&apple_id));
         }
+        ClientMsg::Target { id: target } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            world.set_target(act, ent, target);
+        }
+        ClientMsg::GuildRoster => {
+            let guild = conns.get(&id).and_then(|c| c.guild.clone());
+            match guild {
+                Some(g) => {
+                    let msg = guild_info(conns, db, &g);
+                    if let Some(c) = conns.get(&id) {
+                        c.send(msg);
+                    }
+                }
+                None => notice(conns, id, "You are not in a guild.".into()),
+            }
+        }
         ClientMsg::Move { dx, dy } => {
             if let Some(c) = conns.get(&id) {
                 if let Some(ent) = c.entity {
@@ -881,9 +912,8 @@ fn handle_client_msg(
                     if let Some(c) = conns.get_mut(&id) {
                         c.guild = Some(gname.clone());
                     }
-                    let members = db.guild_members(&gname).unwrap_or_default();
                     if let Some(c) = conns.get(&id) {
-                        c.send(ServerMsg::GuildInfo { name: gname, members });
+                        c.send(guild_info(conns, db, &gname));
                     }
                     notice(conns, id, "Guild founded.".into());
                 }
@@ -943,9 +973,8 @@ fn handle_client_msg(
             if let Some(c) = conns.get_mut(&id) {
                 c.guild = Some(guild.clone());
             }
-            let members = db.guild_members(&guild).unwrap_or_default();
             if let Some(c) = conns.get(&id) {
-                c.send(ServerMsg::GuildInfo { name: guild.clone(), members });
+                c.send(guild_info(conns, db, &guild));
             }
             // Tell the guild.
             for c in conns.values() {
@@ -1421,6 +1450,56 @@ fn dispatch_events(
             }
             continue;
         }
+        // Floating combat text goes only to the two owners involved.
+        if let SimEvent::CombatText { src, dst, amount, flags, src_owner, dst_owner, .. } = ev {
+            let mut sent: Option<u64> = None;
+            for o in [src_owner, dst_owner].into_iter().flatten() {
+                if sent == Some(o) {
+                    continue; // a self-heal: once is enough
+                }
+                sent = Some(o);
+                if let Some(c) = conns.get(&o) {
+                    if c.logged_in {
+                        c.send(ServerMsg::CombatText { src, dst, amount, flags });
+                    }
+                }
+            }
+            continue;
+        }
+        // Aura lists: to the entity's owner and to every player who put an
+        // aura on it (so a target frame can show your DoTs).
+        if let SimEvent::AurasChanged { act, entity } = ev {
+            let list = world.auras_of(act, entity);
+            let mut to: Vec<u64> = Vec::new();
+            if let Some(o) = world.owner_of(act, entity) {
+                to.push(o);
+            }
+            for (_, _, _, src) in &list {
+                if let Some(o) = world.owner_of(act, *src) {
+                    if !to.contains(&o) {
+                        to.push(o);
+                    }
+                }
+            }
+            for o in to {
+                let Some(c) = conns.get(&o) else { continue };
+                if !c.logged_in {
+                    continue;
+                }
+                let me = c.entity;
+                let auras = list
+                    .iter()
+                    .map(|(k, ab, secs, src)| antediluvia_protocol::AuraInfo {
+                        kind: k.wire_name().into(),
+                        ability: (*ab).into(),
+                        secs: *secs,
+                        mine: Some(*src) == me,
+                    })
+                    .collect();
+                c.send(ServerMsg::Auras { entity, auras });
+            }
+            continue;
+        }
         // Death → home inn (v0.5.0). The player already respawned at the death
         // act's inn inside the sim; if their home is a different act, migrate
         // them there (same path as Travel) and re-Welcome under the new id.
@@ -1472,7 +1551,7 @@ fn dispatch_events(
             SimEvent::CastStart { owner, .. } => *owner,
             SimEvent::AbilityUsed { owner, .. } => *owner,
             SimEvent::Vitals { owner } => *owner,
-            SimEvent::Combat { .. } => unreachable!(),
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
         };
         let Some(c) = conns.get(&owner) else { continue };
         match ev {
@@ -1498,7 +1577,7 @@ fn dispatch_events(
                 c.send(ServerMsg::AbilityUsed { ability: ability.to_string(), cooldown });
             }
             SimEvent::Vitals { .. } => {} // just the refreshed stat block below
-            SimEvent::Combat { .. } => unreachable!(),
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
         }
         if let Some(ent) = c.entity {
             if let Some(sheet) = world.player_sheet(c.act, ent) {
