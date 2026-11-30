@@ -241,6 +241,27 @@ pub fn inv_cap(sheet: &CharacterSheet) -> usize {
     40 + active_mount(sheet).map_or(0, |sp| mount_tier(sp).1)
 }
 
+/// CL-01: does quest `q`'s item reward fit once its turn-in has consumed
+/// what it consumes (collected items, a delivered parcel)?
+pub fn reward_fits(sheet: &CharacterSheet, q: &crate::quests::QuestDef) -> bool {
+    if q.item.is_none() {
+        return true;
+    }
+    let freed = match q.objective {
+        crate::quests::Objective::Collect { item, count, .. } => {
+            sheet.inventory.iter().filter(|i| i.as_str() == item).count().min(count as usize)
+        }
+        crate::quests::Objective::Deliver { item, .. } => sheet.inventory.iter().any(|i| i == item) as usize,
+        _ => 0,
+    };
+    sheet.inventory.len().saturating_sub(freed) < inv_cap(sheet)
+}
+
+/// CP-07: the notice for loot that found no room.
+fn bags_full_text(item: &str) -> String {
+    format!("Your bags are full: {} was left behind.", crate::questgen::pretty(item))
+}
+
 // ─── World-PvP capital zones (C16) ───────────────────────────────────────────
 
 /// A faction capital's territory: entering it as the ENEMY lineage
@@ -1965,6 +1986,8 @@ impl World {
                                             owner: o,
                                             text: format!("Dungeon loot: {res}!"),
                                         });
+                                    } else {
+                                        events.push(SimEvent::Info { owner: o, text: bags_full_text(res) });
                                     }
                                 }
                             }
@@ -1993,7 +2016,9 @@ impl World {
                                         let hits = etag.as_deref().map(|t| t.starts_with(source)).unwrap_or(false);
                                         if !hits { continue }
                                         let have = s.inventory.iter().filter(|i| i.as_str() == item).count() as u32;
-                                        if have < count && s.inventory.len() < 40 {
+                                        // CL-01: quest items are exempt from the bag
+                                        // limit, so a full bag never stalls a quest.
+                                        if have < count {
                                             s.inventory.push(item.to_string());
                                             s.quests.insert(qid.clone(), have + 1);
                                             events.push(SimEvent::Info {
@@ -2010,12 +2035,19 @@ impl World {
                                 // Cave ore nodes yield double (C09).
                                 let yield_n = if kind == EntityKind::Resource
                                     && etag.as_deref().is_some_and(|t| t.starts_with("ore_")) { 2 } else { 1 };
+                                let mut got = 0;
                                 for _ in 0..yield_n {
                                     if s.inventory.len() < inv_cap(s) {
                                         s.inventory.push(reward_item.clone());
+                                        got += 1;
                                     }
                                 }
-                                events.push(SimEvent::Loot { owner: o, item: reward_item.clone() });
+                                // CP-07: announce only what reached the bags.
+                                if got > 0 {
+                                    events.push(SimEvent::Loot { owner: o, item: reward_item.clone() });
+                                } else {
+                                    events.push(SimEvent::Info { owner: o, text: bags_full_text(&reward_item) });
+                                }
                             }
                         }
                     }
@@ -2323,6 +2355,10 @@ impl World {
             s.quests.get(q.id).is_some_and(|p| *p >= q.objective.count())
         });
         if let Some(q) = turn_in {
+            // CL-01: never consume the deed and then drop the reward.
+            if !reward_fits(s, q) {
+                return Ok(format!("{npc}: Make room in your bags first."));
+            }
             if let Objective::Collect { item, count, .. } = q.objective {
                 // Consume the collected items.
                 for _ in 0..count {
@@ -2383,9 +2419,13 @@ impl World {
         }
         let mut text = format!("(+{} xp, +{}g", q.xp, q.gold);
         if let Some(item) = q.item {
-            if s.inventory.len() < 40 {
+            // Turn-in paths check `reward_fits` first; only the dev
+            // shortcut can still arrive here with full bags.
+            if s.inventory.len() < inv_cap(s) {
                 s.inventory.push(item.to_string());
                 text.push_str(&format!(", {item}"));
+            } else {
+                text.push_str(&format!(", bags full - no {item}"));
             }
         }
         text.push(')');
@@ -2958,7 +2998,7 @@ impl World {
 
     pub fn give_item(&mut self, act: Act, id: EntityId, item: String) -> bool {
         match self.sheet_mut(act, id) {
-            Some(s) if s.inventory.len() < 40 => {
+            Some(s) if s.inventory.len() < inv_cap(s) => {
                 s.inventory.push(item);
                 true
             }
@@ -3533,6 +3573,10 @@ mod ability_tests;
 #[cfg(test)]
 #[path = "sanctuary_tests.rs"]
 mod sanctuary_tests;
+
+#[cfg(test)]
+#[path = "content_tests.rs"]
+mod content_tests;
 
 #[cfg(test)]
 mod tests {
