@@ -1,0 +1,8 @@
+[Unit]
+Description=Antediluvia production DB backup
+
+[Service]
+Type=oneshot
+User=antediluvia
+Group=antediluvia
+ExecStart=/usr/bin/python3 /usr/local/bin/antediluvia-backup

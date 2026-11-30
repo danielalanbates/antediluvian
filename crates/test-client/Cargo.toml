@@ -3,6 +3,7 @@ name = "antediluvia-test-client"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "antediluvia-client"
