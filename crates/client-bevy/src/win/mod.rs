@@ -429,6 +429,16 @@ impl WinState {
         if let Some(id) = arg.strip_prefix("learn ") {
             return vec![ClientMsg::LearnTalent { talent: id.trim().to_string() }];
         }
+        // "ahlist": the List button on the drafted listing.
+        if arg == "ahlist" {
+            return match self.ah_draft.take() {
+                Some((item, price)) => {
+                    self.dirty = true;
+                    vec![ClientMsg::AuctionList { item, price }, ClientMsg::AuctionBrowse]
+                }
+                None => Vec::new(),
+            };
+        }
         // "ahdraft bronze_sword": the right-click that drafts a listing.
         if let Some(item) = arg.strip_prefix("ahdraft ") {
             let item = item.trim().to_string();
@@ -1238,6 +1248,9 @@ mod tests {
         }
         check(scroll_windows);
         check(drag_windows);
+        check(crate::menu::menu_scroll);
+        check(crate::menu::menu_buttons);
+        check(crate::targeting::tab_key);
         check(chattabs::scroll_chat);
         check(clicks);
         check(rebuild);
