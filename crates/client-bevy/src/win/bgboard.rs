@@ -117,6 +117,7 @@ mod tests {
             honor: 40,
             honor_earned: 300,
             rank: "Shieldbearer".into(),
+            slot: 3,
         }
     }
 
