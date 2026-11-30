@@ -259,6 +259,39 @@ pub fn reward_fits(sheet: &CharacterSheet, q: &crate::quests::QuestDef) -> bool 
     sheet.inventory.len().saturating_sub(freed) < inv_cap(sheet)
 }
 
+/// CP-14: players within this distance of a single-target quest kill
+/// (count 1: the Oath-Stone, the Stargazer, a Dweller ...) all get the
+/// credit, party or not, so a lone spawn on a 10-15 minute timer is not a
+/// race that only one of them can win.
+pub const SHARED_CREDIT_RANGE: f32 = 300.0;
+
+fn shared_single_credit(zone: &mut Zone, at: Vec2, tag: &str, skip: &[EntityId], events: &mut Vec<SimEvent>) {
+    for p in zone.entities.values_mut() {
+        if p.kind != EntityKind::Player || p.health <= 0 || skip.contains(&p.id) || p.pos.distance(at) > SHARED_CREDIT_RANGE {
+            continue;
+        }
+        let (Some(o), Some(s)) = (p.owner, p.sheet.as_mut()) else { continue };
+        let active: Vec<String> = s.quests.keys().cloned().collect();
+        for qid in active {
+            let Some(def) = quest(&qid) else { continue };
+            let done = match def.objective {
+                Objective::Kill { target, count: 1 } if tag.starts_with(target) && s.quests[&qid] < 1 => true,
+                Objective::Collect { item, count: 1, source }
+                    if tag.starts_with(source) && !s.inventory.iter().any(|i| i == item) =>
+                {
+                    s.inventory.push(item.to_string()); // quest items ignore the bag limit (CL-01)
+                    true
+                }
+                _ => false,
+            };
+            if done {
+                s.quests.insert(qid.clone(), 1);
+                events.push(SimEvent::Info { owner: o, text: format!("Quest: {} - 1/1 (shared)", crate::questgen::title(&qid)) });
+            }
+        }
+    }
+}
+
 /// CP-07: the notice for loot that found no room.
 fn bags_full_text(item: &str) -> String {
     format!("Your bags are full: {} was left behind.", crate::questgen::pretty(item))
@@ -1989,9 +2022,13 @@ impl World {
             } else {
                 xp
             };
+            let credited: Vec<EntityId> = recipients.iter().map(|(id, _)| *id).collect();
             for (owner_ent, is_killer) in recipients {
                 if let Some(p) = zone.entities.get_mut(&owner_ent) {
                     if let Some(o) = p.owner {
+                        // CP-15: outleveled kills pay less.
+                        let plvl = p.sheet.as_ref().map_or(1, |s| s.level);
+                        let share = crate::progression::outlevel_xp(share, plvl, gone.level);
                         if share > 0 && award_xp(p, share) {
                             let lvl = p.sheet.as_ref().map(|s| s.level).unwrap_or(1);
                             events.push(SimEvent::LevelUp { owner: o, level: lvl });
@@ -2075,7 +2112,7 @@ impl World {
                                             *prog += 1;
                                             events.push(SimEvent::Info {
                                                 owner: o,
-                                                text: format!("Quest: {} - {}/{}", qid, prog, count),
+                                                text: format!("Quest: {} - {}/{}", crate::questgen::title(&qid), prog, count),
                                             });
                                         }
                                     }
@@ -2090,7 +2127,13 @@ impl World {
                                             s.quests.insert(qid.clone(), have + 1);
                                             events.push(SimEvent::Info {
                                                 owner: o,
-                                                text: format!("Quest: {} - {}/{} {}", qid, have + 1, count, item),
+                                                text: format!(
+                                                    "Quest: {} - {}/{} {}",
+                                                    crate::questgen::title(&qid),
+                                                    have + 1,
+                                                    count,
+                                                    crate::questgen::pretty(item)
+                                                ),
                                             });
                                         }
                                     }
@@ -2127,6 +2170,10 @@ impl World {
                         }
                     }
                 }
+            }
+            // CP-14: a single-target objective credits everyone nearby who holds it.
+            if kind == EntityKind::Enemy {
+                shared_single_credit(zone, gone.pos, etag.as_deref().unwrap_or(""), &credited, events);
             }
         }
 
@@ -2502,7 +2549,10 @@ impl World {
             let r = s.reputation.entry(f.to_string()).or_insert(0);
             *r += 250 * rep_mult();
         }
-        let mut text = format!("(+{} xp, +{}g", q.xp, q.gold);
+        // CP-15: outleveled quests pay less XP (gold and items in full).
+        let content = crate::questgen::gen_quest(q.id).map_or(q.min_level, |g| g.level);
+        let xp = crate::progression::outlevel_xp(q.xp, s.level, content);
+        let mut text = format!("(+{} xp, +{}g", xp, q.gold);
         if let Some(item) = q.item {
             // Turn-in paths check `reward_fits` first; only the dev
             // shortcut can still arrive here with full bags.
@@ -2524,7 +2574,7 @@ impl World {
                 crate::travel::act_title(next)
             ));
         }
-        award_xp(e, q.xp);
+        award_xp(e, xp);
         text
     }
 
