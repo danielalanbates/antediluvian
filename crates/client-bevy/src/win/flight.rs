@@ -39,7 +39,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     }
     if !dest.is_empty() {
       card(p, |c| {
-        for n in dest.iter().take(14) {
+        for n in dest.iter() {
             row(c, |r| {
                 text(r, format!("{} ({})", n.name, pretty(n.act.as_str())), 12.0, TEXT);
                 if here.is_none() {

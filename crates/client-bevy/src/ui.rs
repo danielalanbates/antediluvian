@@ -7,8 +7,9 @@
 
 use bevy::prelude::*;
 
-
 use super::{class_bar, Session};
+use crate::win::Blocks;
+use antediluvia_protocol::{Class, ClientMsg};
 use antediluvia_sim::abilities::{class_resource, Resource, BAR_SLOTS};
 
 /// Action-bar tiles: slot 0 is the left-click attack, 1..=10 the class kit.
@@ -17,9 +18,22 @@ const TILE_PX: f32 = 50.0;
 /// Taller than wide: three-line names ("Fires of Hermon") must fit under the key hint.
 const TILE_H: f32 = 60.0;
 const TILE_GAP: f32 = 4.0;
-/// Half the bar's width, to centre it under a 50%-anchored parent.
-const BAR_HALF: f32 = (BAR_TILES as f32 * TILE_PX + (BAR_TILES as f32 - 1.0) * TILE_GAP + 12.0) / 2.0;
 const STAMINA_COLOR: Color = Color::srgb(0.85, 0.70, 0.18);
+/// Bottom of the bar on a screen wide enough for bar and chat side by side.
+const BAR_BOTTOM: f32 = 16.0;
+/// The bar's height including its padding.
+const BAR_OUTER_H: f32 = TILE_H + 12.0;
+/// Chat column: left edge and width range (`hud_fit` picks the width).
+const CHAT_LEFT: f32 = 14.0;
+const CHAT_MAX: f32 = 340.0;
+const CHAT_MIN: f32 = 240.0;
+/// Clear space between the chat column and the bar.
+const CHAT_GAP: f32 = 8.0;
+/// Top of the chat stack (log, input and the tab strip above it) measured
+/// from the bottom: where a bar that cannot sit beside the chat goes.
+const CHAT_STACK_TOP: f32 = 240.0;
+/// Most quests the HUD tracker lists before "+N more" (UI-10).
+pub const TRACKER_SHOWN: usize = 5;
 
 /// Every ability has a Blender-rendered icon at `sprites/icons/<id>.png`
 /// (`scripts/render/icons.py`), plus the plain "attack"; a test checks that
@@ -45,7 +59,15 @@ const XP_COLOR: Color = Color::srgb(0.58, 0.30, 0.82);
 const TEXT_COLOR: Color = Color::srgb(0.92, 0.90, 0.85);
 const TEXT_DIM: Color = Color::srgb(0.62, 0.60, 0.55);
 const GOLD_ACCENT: Color = Color::srgb(0.98, 0.90, 0.55);
-const COOLDOWN_OVERLAY: Color = Color::srgba(0.10, 0.10, 0.10, 0.65);
+// Dark enough that a recovering ability reads at a glance (UI-12).
+const COOLDOWN_OVERLAY: Color = Color::srgba(0.06, 0.06, 0.08, 0.78);
+/// The sweep's leading edge.
+const COOLDOWN_EDGE: Color = Color::srgb(1.0, 0.93, 0.62);
+/// Tile border while the ability is not learned yet.
+const LOCKED_BORDER: Color = Color::srgb(0.24, 0.24, 0.27);
+/// Tile border while there is not enough mana / stamina for it.
+const NO_MANA_BORDER: Color = Color::srgb(0.30, 0.50, 1.0);
+const NO_STAMINA_BORDER: Color = Color::srgb(0.95, 0.45, 0.15);
 const SLOT_BG: Color = Color::srgb(0.16, 0.16, 0.20);
 const SLOT_BORDER: Color = Color::srgb(0.45, 0.40, 0.28);
 
@@ -91,6 +113,12 @@ pub struct ActionBarLabel(pub u8);
 pub struct ActionBarIcon(pub u8);
 #[derive(Component)]
 pub struct ActionBarCooldown(pub u8);
+/// Bright top edge of a tile's cooldown sweep.
+#[derive(Component)]
+pub struct ActionBarCdEdge(pub u8);
+/// Full-width row that centres the bar (moved up by `fit_hud`).
+#[derive(Component)]
+pub struct ActionBarAnchor;
 /// Action-bar tile whose hover tooltip describes its ability.
 #[derive(Component)]
 pub struct ActionBarTip(pub u8);
@@ -106,6 +134,12 @@ pub struct QuestTrackerText;
 // Chat.
 #[derive(Component)]
 pub struct ChatLogText;
+/// The chat column (log + input); `fit_hud` narrows it on small screens.
+#[derive(Component)]
+pub struct ChatRoot;
+/// The log panel: the mouse wheel over it scrolls the chat (UI-03).
+#[derive(Component)]
+pub struct ChatLogPanel;
 #[derive(Component)]
 pub struct ChatInputText;
 #[derive(Component)]
@@ -134,11 +168,6 @@ impl Cooldowns {
         if (slot as usize) < self.slot_until.len() {
             self.slot_until[slot as usize] = now + 1.0;
         }
-    }
-
-    /// Is a specific slot on cooldown right now?
-    pub fn on_cd(&self, slot: u8, now: f32) -> bool {
-        now < self.gcd_until || now < self.slot_until.get(slot as usize).copied().unwrap_or(0.0)
     }
 }
 
@@ -188,6 +217,9 @@ fn spawn_target_frame(commands: &mut Commands) {
             },
             Visibility::Hidden,
             TargetFrameRoot,
+            // A click on the HUD is not a swing at the world (UI-05).
+            Interaction::default(),
+            Blocks,
         ))
         .insert(BackgroundColor(PANEL))
         .with_children(|frame| {
@@ -223,7 +255,7 @@ fn spawn_player_frame(commands: &mut Commands) {
             width: Val::Px(236.0),
             ..default()
         })
-        .insert(BackgroundColor(PANEL))
+        .insert((BackgroundColor(PANEL), Interaction::default(), Blocks))
         .with_children(|frame| {
             // ─ Name + Level row ─
             frame
@@ -324,28 +356,31 @@ fn spawn_stat_bar(
 
 fn spawn_action_bar(commands: &mut Commands) {
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(16.0),
-            left: Val::Percent(50.0),
-            // Shift left by half its own width so it's truly centred.
-            // Bevy 0.15 doesn't have `translate`, so we use a wrapper:
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            ..default()
-        })
+        .spawn((
+            // A full-width column that centres its children: the bar stays
+            // centred whatever its width (it sizes to the class kit, UI-10).
+            // It has no `Interaction`, so the empty space either side is
+            // still the world.
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(BAR_BOTTOM),
+                left: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ActionBarAnchor,
+        ))
         .with_children(|anchor| {
-            // Inner row that we offset via negative margin.
             anchor
                 .spawn(Node {
                     flex_direction: FlexDirection::Row,
                     column_gap: Val::Px(TILE_GAP),
                     padding: UiRect::all(Val::Px(6.0)),
-                    // Pull back by half the bar's width so it centres.
-                    margin: UiRect::left(Val::Px(-BAR_HALF)),
                     ..default()
                 })
-                .insert(BackgroundColor(PANEL))
+                .insert((BackgroundColor(PANEL), Interaction::default(), Blocks))
                 .with_children(|bar| {
                     for slot in 0..BAR_TILES as u8 {
                         let key_label = match slot {
@@ -362,14 +397,7 @@ fn spawn_action_bar(commands: &mut Commands) {
                 Text::new(""),
                 TextFont { font_size: FONT_LABEL, ..default() },
                 TextColor(GOLD_ACCENT),
-                Node {
-                    margin: UiRect {
-                        top: Val::Px(6.0),
-                        left: Val::Px(-BAR_HALF),
-                        ..default()
-                    },
-                    ..default()
-                },
+                Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
                 ClassSelectText,
             ));
         });
@@ -397,6 +425,8 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
             Interaction::default(),
             crate::win::Tip(String::new()),
             ActionBarTip(slot),
+            // Clicking a tile uses it (`bar_clicks`), never a world swing.
+            Blocks,
         ))
         .with_children(|s| {
             // Rendered icon fills the slot behind the text layers.
@@ -413,6 +443,38 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
                 Visibility::Hidden,
                 ActionBarIcon(slot),
             ));
+            // Cooldown sweep (hidden by default): anchored to the bottom, its
+            // height is the fraction of the cooldown still to run. Spawned
+            // before the key and name so they draw on top of it (UI-12).
+            s.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    bottom: Val::Px(0.0),
+                    ..default()
+                },
+                BackgroundColor(COOLDOWN_OVERLAY),
+                Visibility::Hidden,
+                ActionBarCooldown(slot),
+            ))
+            .with_children(|o| {
+                // The sweep's leading edge, so the remaining time reads.
+                o.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(2.0),
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        ..default()
+                    },
+                    BackgroundColor(COOLDOWN_EDGE),
+                    Visibility::Hidden,
+                    ActionBarCdEdge(slot),
+                ));
+            });
             // Key hint (top).
             s.spawn((
                 Text::new(key),
@@ -428,21 +490,6 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
                 TextLayout::new_with_justify(JustifyText::Center),
                 Node { max_width: Val::Px(TILE_PX - 4.0), ..default() },
                 ActionBarLabel(slot),
-            ));
-            // Cooldown sweep (hidden by default): anchored to the bottom, its
-            // height is the fraction of the cooldown still to run.
-            s.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    bottom: Val::Px(0.0),
-                    ..default()
-                },
-                BackgroundColor(COOLDOWN_OVERLAY),
-                Visibility::Hidden,
-                ActionBarCooldown(slot),
             ));
         });
 }
@@ -462,11 +509,15 @@ fn spawn_quest_tracker(commands: &mut Commands) {
                 row_gap: Val::Px(2.0),
                 min_width: Val::Px(180.0),
                 max_width: Val::Px(240.0),
+                // `fit_hud` caps the height to the screen; long logs clip.
+                overflow: Overflow::clip(),
                 ..default()
             },
             BackgroundColor(PANEL),
             Visibility::Hidden,
             QuestTrackerRoot,
+            Interaction::default(),
+            Blocks,
         ))
         .with_children(|panel| {
             // Title.
@@ -489,15 +540,18 @@ fn spawn_quest_tracker(commands: &mut Commands) {
 
 fn spawn_chat(commands: &mut Commands) {
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(16.0),
-            left: Val::Px(14.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(2.0),
-            width: Val::Px(340.0),
-            ..default()
-        })
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(16.0),
+                left: Val::Px(CHAT_LEFT),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                width: Val::Px(CHAT_MAX),
+                ..default()
+            },
+            ChatRoot,
+        ))
         .with_children(|chat| {
             // Log area.
             chat.spawn((
@@ -512,6 +566,9 @@ fn spawn_chat(commands: &mut Commands) {
                     ..default()
                 },
                 BackgroundColor(PANEL),
+                Interaction::default(),
+                Blocks,
+                ChatLogPanel,
             ))
             .with_children(|log_panel| {
                 log_panel.spawn((
@@ -533,6 +590,8 @@ fn spawn_chat(commands: &mut Commands) {
                 BorderColor(SLOT_BORDER),
                 Visibility::Hidden,
                 ChatInputBar,
+                Interaction::default(),
+                Blocks,
             ))
             .with_children(|input_bg| {
                 input_bg.spawn((
@@ -587,6 +646,224 @@ pub fn update_action_tips(session: Res<Session>, mut q: Query<(&ActionBarTip, &m
             tip.0 = text;
         }
     }
+}
+
+// ─── Action bar state (UI-05, UI-10, UI-12) ──────────────────────────────────
+
+/// Fraction of a (start, end) window still to run at `now`.
+fn remaining(now: f32, (start, end): (f32, f32)) -> f32 {
+    if now >= end || end <= start { 0.0 } else { ((end - now) / (end - start)).clamp(0.0, 1.0) }
+}
+
+/// What one bar tile shows right now.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TileState {
+    /// The tile is on the bar at all: the attack, or a slot the kit fills.
+    pub shown: bool,
+    /// Fraction of its cooldown still to run (1.0 while locked).
+    pub frac: f32,
+    /// Not learned yet at this level.
+    pub locked: bool,
+    /// Not enough mana / stamina for it right now.
+    pub short: bool,
+}
+
+/// State of bar tile `slot` (0 = attack, 1..=10 = the class kit).
+pub fn tile_state(slot: u8, session: &Session, cooldowns: &Cooldowns, now: f32) -> TileState {
+    if slot == 0 {
+        let frac = (cooldowns.gcd_until - now).clamp(0.0, 1.0);
+        return TileState { shown: true, frac, locked: false, short: false };
+    }
+    let bar = session.class.map(class_bar).unwrap_or_default();
+    let Some(ab) = bar.get(slot as usize - 1) else { return TileState::default() };
+    let sheet = session.sheet.as_ref();
+    let level = sheet.map_or(1, |c| c.level);
+    if level < ab.min_level {
+        return TileState { shown: true, frac: 1.0, locked: true, short: false };
+    }
+    let have = sheet.map_or(0, |c| match class_resource(ab.class) {
+        Resource::Stamina => c.stamina,
+        Resource::Mana => c.mana,
+    });
+    let frac = session
+        .ability_cd
+        .get(ab.id)
+        .map_or(0.0, |w| remaining(now, *w))
+        .max(remaining(now, session.gcd));
+    TileState { shown: true, frac, locked: false, short: ab.cost > 0 && have < ab.cost }
+}
+
+/// What clicking bar tile `slot` sends: the same message as its key.
+/// Locked and empty tiles send nothing.
+pub fn tile_msg(slot: u8, class: Option<Class>, level: u32) -> Option<ClientMsg> {
+    if slot == 0 {
+        return Some(ClientMsg::Attack);
+    }
+    let bar = class.map(class_bar).unwrap_or_default();
+    bar.get(slot as usize - 1)
+        .filter(|ab| level >= ab.min_level)
+        .map(|ab| ClientMsg::Cast { ability: ab.id.into() })
+}
+
+/// Number of tiles on the bar: the attack plus the class kit.
+pub fn bar_tiles(class: Option<Class>) -> usize {
+    1 + class.map_or(0, |c| class_bar(c).len().min(BAR_SLOTS))
+}
+
+/// Click-to-cast (UI-05): pressing a tile does what its key does.
+pub fn bar_clicks(
+    q: Query<(&Interaction, &ActionBarTip), Changed<Interaction>>,
+    session: Res<Session>,
+    menu_open: Res<crate::menu::MenuOpen>,
+    tx: Res<crate::net::NetTx>,
+    time: Res<Time>,
+    mut cooldowns: ResMut<Cooldowns>,
+) {
+    if menu_open.0 || session.builder.is_some() || session.sheet.is_none() {
+        return;
+    }
+    let level = session.sheet.as_ref().map_or(1, |c| c.level);
+    for (i, tile) in &q {
+        if *i != Interaction::Pressed {
+            continue;
+        }
+        if let Some(msg) = tile_msg(tile.0, session.class, level) {
+            if tile.0 == 0 {
+                cooldowns.trigger(0, time.elapsed_secs());
+            }
+            tx.send(msg);
+        }
+    }
+}
+
+/// Hide the tiles the kit leaves empty, tint the border of locked tiles and
+/// of those the player cannot pay for, and draw the sweep's leading edge.
+#[allow(clippy::type_complexity)]
+pub fn update_bar_state(
+    session: Res<Session>,
+    time: Res<Time>,
+    cooldowns: Res<Cooldowns>,
+    mut tiles: Query<(&ActionBarTip, &mut Node, &mut BorderColor)>,
+    mut edges: Query<(&ActionBarCdEdge, &mut Visibility)>,
+) {
+    let now = time.elapsed_secs();
+    let stamina = session.class.is_some_and(|c| class_resource(c) == Resource::Stamina);
+    for (tile, mut node, mut border) in &mut tiles {
+        let st = tile_state(tile.0, &session, &cooldowns, now);
+        let display = if st.shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        let want = if st.locked {
+            LOCKED_BORDER
+        } else if st.short {
+            if stamina { NO_STAMINA_BORDER } else { NO_MANA_BORDER }
+        } else {
+            SLOT_BORDER
+        };
+        if border.0 != want {
+            border.0 = want;
+        }
+    }
+    for (edge, mut vis) in &mut edges {
+        let st = tile_state(edge.0, &session, &cooldowns, now);
+        set_vis(&mut vis, !st.locked && st.frac > 0.0 && st.frac < 1.0);
+    }
+}
+
+/// Where the bottom HUD goes on a given screen (UI-10).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudFit {
+    /// Width of the chat column.
+    pub chat_w: f32,
+    /// Bottom of the action bar; the cast bar and hint ride above it.
+    pub bar_bottom: f32,
+    /// Tallest the quest tracker may grow.
+    pub tracker_max_h: f32,
+}
+
+/// Width of a bar of `tiles` tiles, padding included.
+pub fn bar_width(tiles: usize) -> f32 {
+    let n = tiles.max(1) as f32;
+    n * TILE_PX + (n - 1.0) * TILE_GAP + 12.0
+}
+
+/// Chat and bar never overlap: below ~1100 px the chat narrows to the room
+/// left of the (centred) bar; when even the narrowest chat does not fit, the
+/// bar moves up above the chat stack instead.
+pub fn hud_fit(sw: f32, sh: f32, tiles: usize) -> HudFit {
+    let bar_left = (sw - bar_width(tiles)) / 2.0;
+    let room = bar_left - CHAT_LEFT - CHAT_GAP;
+    let (chat_w, bar_bottom) = if room >= CHAT_MIN {
+        (room.min(CHAT_MAX), BAR_BOTTOM)
+    } else {
+        (CHAT_MAX.min(sw - 2.0 * CHAT_LEFT).max(120.0), CHAT_STACK_TOP)
+    };
+    // The tracker starts under the minimap (top 220) and stops clear of the
+    // bottom HUD.
+    let tracker_max_h = (sh - 220.0 - BAR_OUTER_H - 24.0).max(120.0);
+    HudFit { chat_w, bar_bottom, tracker_max_h }
+}
+
+/// Apply [`hud_fit`] for the current screen and kit.
+#[allow(clippy::type_complexity)]
+pub fn fit_hud(
+    windows: Query<&Window>,
+    session: Res<Session>,
+    mut nodes: ParamSet<(
+        Query<&mut Node, With<ChatRoot>>,
+        Query<&mut Node, With<ActionBarAnchor>>,
+        Query<&mut Node, With<crate::castbar::CastBarRoot>>,
+        Query<&mut Node, With<crate::win::markers::HintRow>>,
+        Query<&mut Node, With<QuestTrackerRoot>>,
+    )>,
+    mut last: Local<Option<HudFit>>,
+) {
+    let (sw, sh) = crate::shots::screen_size(windows.iter().next());
+    let fit = hud_fit(sw, sh, bar_tiles(session.class));
+    if *last == Some(fit) {
+        return;
+    }
+    *last = Some(fit);
+    for mut n in nodes.p0().iter_mut() {
+        n.width = Val::Px(fit.chat_w);
+    }
+    for mut n in nodes.p1().iter_mut() {
+        n.bottom = Val::Px(fit.bar_bottom);
+    }
+    // Cast bar and the "press F" hint sit above the bar wherever it is.
+    for mut n in nodes.p2().iter_mut() {
+        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 24.0);
+    }
+    for mut n in nodes.p3().iter_mut() {
+        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 52.0);
+    }
+    for mut n in nodes.p4().iter_mut() {
+        n.max_height = Val::Px(fit.tracker_max_h);
+    }
+}
+
+/// Quest tracker lines: at most [`TRACKER_SHOWN`] quests, then "+N more".
+pub fn tracker_text(party: &[String], cs: &antediluvia_protocol::CharacterSheet) -> String {
+    let mut lines = String::new();
+    // Party roster (P1) rides at the top of the tracker panel.
+    if !party.is_empty() {
+        lines.push_str(&format!("! Party: {}\n", party.join(", ")));
+    }
+    for name in cs.quests.keys().take(TRACKER_SHOWN) {
+        if !lines.is_empty() {
+            lines.push('\n');
+        }
+        // Theme-pillar quests (C08) carry their pillar as a prefix.
+        let theme = if name.starts_with("fa_") { "[Forbidden Arts] " } else { "" };
+        // Title, objective and real progress (win/questlog.rs).
+        lines.push_str(&format!("* {theme}{}", crate::win::questlog::tracker_line(name, cs)));
+    }
+    let more = cs.quests.len().saturating_sub(TRACKER_SHOWN);
+    if more > 0 {
+        lines.push_str(&format!("\n+{more} more (L opens the quest log)"));
+    }
+    lines
 }
 
 /// Drive player frame + action bar elements from `Session` each frame.
@@ -680,10 +957,6 @@ pub fn update_ui_frames(
     // ── Action bar (B03): 10 class slots after the attack tile ────────────
     let bar = session.class.map(class_bar).unwrap_or_default();
     let level = sheet.map_or(1, |c| c.level);
-    // Fraction of a (start, end) window still to run.
-    let left = |(start, end): (f32, f32)| -> f32 {
-        if now >= end || end <= start { 0.0 } else { ((end - now) / (end - start)).clamp(0.0, 1.0) }
-    };
     for (label, mut text) in q_action_labels.iter_mut() {
         let pretty = match label.0 {
             0 if has_ability_icon("attack") => String::new(),
@@ -734,18 +1007,7 @@ pub fn update_ui_frames(
     // Cooldown sweeps: the dark overlay drains downward as the ability (or
     // the global cooldown) recovers. Level-locked slots stay fully dark.
     for (cd, mut vis, mut node) in q_cd_overlay.iter_mut() {
-        let frac = match cd.0 {
-            0 => if cooldowns.on_cd(0, now) { 1.0 } else { 0.0 },
-            n => match bar.get(n as usize - 1) {
-                None => 0.0,
-                Some(ab) if level < ab.min_level => 1.0,
-                Some(ab) => session
-                    .ability_cd
-                    .get(ab.id)
-                    .map_or(0.0, |w| left(*w))
-                    .max(left(session.gcd)),
-            },
-        };
+        let frac = tile_state(cd.0, &session, &cooldowns, now).frac;
         let want = Val::Percent(frac * 100.0);
         if node.height != want {
             node.height = want;
@@ -789,30 +1051,21 @@ pub fn update_ui_panels(
         }
         if has_quests {
             if let Ok(mut t) = q_quest_text.get_single_mut() {
-                let mut lines = String::new();
-                // Party roster (P1) rides at the top of the tracker panel.
-                if !session.party.is_empty() {
-                    lines.push_str(&format!("! Party: {}\n", session.party.join(", ")));
-                }
-                for name in cs.quests.keys() {
-                    if !lines.is_empty() {
-                        lines.push('\n');
-                    }
-                    // Theme-pillar quests (C08) carry their pillar as a prefix.
-                    let theme = if name.starts_with("fa_") { "[Forbidden Arts] " } else { "" };
-                    // Title, objective and real progress (win/questlog.rs).
-                    lines.push_str(&format!("* {theme}{}", crate::win::questlog::tracker_line(name, cs)));
-                }
-                set_text(&mut t, &lines);
+                set_text(&mut t, &tracker_text(&session.party, cs));
             }
         }
     }
 
     // ── Chat log ─────────────────────────────────────────────────────────
     if let Ok(mut t) = q_chat_log.get_single_mut() {
-        // Show the last 8 lines of the selected chat tab (win/chattabs.rs).
-        let visible = crate::win::chattabs::visible(&session.chat_log, wins.chat_tab, 8);
-        let joined = visible.join("\n");
+        // Eight lines of the selected chat tab (win/chattabs.rs), scrolled
+        // back by the wheel or PageUp (UI-03).
+        use crate::win::chattabs::{visible_window, CHAT_LINES};
+        let (visible, below) = visible_window(&session.chat_log, wins.chat_tab, CHAT_LINES, wins.chat_scroll);
+        let mut joined = visible.join("\n");
+        if below > 0 {
+            joined.push_str(&format!("\n-- {below} newer below (PageDown) --"));
+        }
         if **t != joined {
             **t = joined;
         }
@@ -878,6 +1131,95 @@ mod change_tests {
         assert!(!ability_tip(ab, 60).contains("Learned at level"));
         let rend = antediluvia_sim::abilities::ability("rend").unwrap();
         assert!(ability_tip(rend, 60).contains("stamina"));
+    }
+
+    fn warden(level: u32) -> Session {
+        let mut sheet = antediluvia_sim::world::new_character("Tester");
+        sheet.class = Some(Class::Warden);
+        sheet.level = level;
+        sheet.mana = 0;
+        Session { class: Some(Class::Warden), sheet: Some(sheet), ..Session::default() }
+    }
+
+    /// UI-05: a tile click sends what its key sends; locked or empty tiles
+    /// send nothing.
+    #[test]
+    fn tile_clicks_send_the_key_message() {
+        assert!(matches!(tile_msg(0, None, 1), Some(ClientMsg::Attack)));
+        assert!(tile_msg(1, None, 1).is_none(), "classless: only the attack tile");
+        let kit = class_bar(Class::Warden);
+        assert!(matches!(tile_msg(1, Some(Class::Warden), 60), Some(ClientMsg::Cast { ability }) if ability == kit[0].id));
+        let last = kit.len() as u8;
+        let gate = kit[last as usize - 1].min_level;
+        assert!(gate > 1, "the last warden ability is gated");
+        assert!(tile_msg(last, Some(Class::Warden), gate - 1).is_none(), "locked");
+        assert!(tile_msg(last, Some(Class::Warden), gate).is_some());
+        assert!(tile_msg(last + 1, Some(Class::Warden), 60).is_none(), "past the kit");
+    }
+
+    /// UI-10/12: empty tiles hide, locked ones stay dark, a tile the player
+    /// cannot pay for says so, and the sweep runs from 1 to 0.
+    #[test]
+    fn tile_state_tracks_kit_lock_resource_and_cooldown() {
+        let cd = Cooldowns::default();
+        let s = warden(1);
+        let kit = class_bar(Class::Warden);
+        assert_eq!(bar_tiles(Some(Class::Warden)), 1 + kit.len());
+        assert_eq!(bar_tiles(None), 1);
+        assert!(tile_state(0, &s, &cd, 0.0).shown);
+        assert!(!tile_state(kit.len() as u8 + 1, &s, &cd, 0.0).shown, "empty slot is hidden");
+        let last = tile_state(kit.len() as u8, &s, &cd, 0.0);
+        assert!(last.locked && last.frac == 1.0);
+        let first = tile_state(1, &s, &cd, 0.0);
+        assert!(!first.locked);
+        assert_eq!(first.short, kit[0].cost > 0, "no mana: anything with a cost is short");
+        let mut s = warden(60);
+        s.ability_cd.insert(kit[0].id.to_string(), (10.0, 20.0));
+        assert!((tile_state(1, &s, &cd, 15.0).frac - 0.5).abs() < 1e-5);
+        assert_eq!(tile_state(1, &s, &cd, 25.0).frac, 0.0);
+        let mut cd = Cooldowns::default();
+        cd.trigger(0, 5.0);
+        assert!(tile_state(0, &s, &cd, 5.5).frac > 0.0);
+        assert_eq!(tile_state(0, &s, &cd, 6.5).frac, 0.0);
+    }
+
+    /// UI-10: chat and bar never overlap, at the sizes players use.
+    #[test]
+    fn chat_and_bar_never_overlap() {
+        let tiles = bar_tiles(Some(Class::Warrior));
+        for (sw, sh) in [(1600.0, 900.0), (1280.0, 720.0), (1100.0, 700.0), (1024.0, 768.0), (800.0, 600.0), (640.0, 480.0), (2560.0, 1440.0)] {
+            let f = hud_fit(sw, sh, tiles);
+            let bar_left = (sw - bar_width(tiles)) / 2.0;
+            let side_by_side = CHAT_LEFT + f.chat_w + CHAT_GAP <= bar_left + 0.01;
+            let stacked = f.bar_bottom >= CHAT_STACK_TOP;
+            assert!(side_by_side || stacked, "{sw}x{sh}: {f:?}");
+            assert!(f.chat_w >= 120.0 && CHAT_LEFT + f.chat_w <= sw, "{sw}x{sh}: {f:?}");
+            assert!(f.tracker_max_h >= 120.0);
+        }
+        // Wide screens keep the full chat with the bar at the bottom.
+        assert_eq!(hud_fit(1600.0, 900.0, tiles), HudFit { chat_w: CHAT_MAX, bar_bottom: BAR_BOTTOM, tracker_max_h: 900.0 - 220.0 - BAR_OUTER_H - 24.0 });
+        assert_eq!(hud_fit(1280.0, 720.0, tiles).chat_w, CHAT_MAX);
+        // 1024 wide: the chat narrows, the bar stays at the bottom.
+        let f = hud_fit(1024.0, 768.0, tiles);
+        assert!(f.chat_w < CHAT_MAX && f.bar_bottom == BAR_BOTTOM, "{f:?}");
+        // 800 wide: no room beside the bar, so it moves up.
+        assert_eq!(hud_fit(800.0, 600.0, tiles).bar_bottom, CHAT_STACK_TOP);
+    }
+
+    /// UI-10: the tracker lists five quests, then says how many more.
+    #[test]
+    fn tracker_caps_at_five_quests() {
+        let mut cs = antediluvia_sim::world::new_character("Tester");
+        cs.quests.clear();
+        for q in antediluvia_sim::quests::QUESTS.iter().take(8) {
+            cs.quests.insert(q.id.to_string(), 0);
+        }
+        let t = tracker_text(&[], &cs);
+        assert_eq!(t.matches("* ").count(), TRACKER_SHOWN, "{t}");
+        assert!(t.ends_with("+3 more (L opens the quest log)"), "{t}");
+        cs.quests = cs.quests.into_iter().take(2).collect();
+        assert!(!tracker_text(&["Abel".into()], &cs).contains("more"));
+        assert!(tracker_text(&["Abel".into()], &cs).starts_with("! Party: Abel"));
     }
 
     /// Every ability (and the plain attack) has its rendered icon on disk.

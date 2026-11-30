@@ -17,6 +17,32 @@ pub fn enabled() -> bool {
     std::env::var("ANTEDILUVIA_SHOTS").is_ok()
 }
 
+/// Capture size: `ANTEDILUVIA_SHOT_SIZE=1024x768` (default 1600x900), so the
+/// HUD fit can be checked at the small screens players have.
+pub fn shot_size() -> (u32, u32) {
+    std::env::var("ANTEDILUVIA_SHOT_SIZE").ok().and_then(|v| parse_size(&v)).unwrap_or((1600, 900))
+}
+
+/// "1280x720" -> (1280, 720); sizes under 320x240 are refused.
+pub fn parse_size(v: &str) -> Option<(u32, u32)> {
+    let (w, h) = v.trim().split_once(['x', 'X'])?;
+    let (w, h) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    (w >= 320 && h >= 240 && w <= 8192 && h <= 8192).then_some((w, h))
+}
+
+/// Logical size of the screen the UI is laid out on: the window's, or in
+/// the windowless shot mode (no window at all) the capture's.
+pub fn screen_size(window: Option<&Window>) -> (f32, f32) {
+    match window {
+        Some(w) => (w.width(), w.height()),
+        None if enabled() => {
+            let (w, h) = shot_size();
+            (w as f32, h as f32)
+        }
+        None => (1600.0, 900.0),
+    }
+}
+
 #[derive(Resource)]
 struct Shots {
     dir: std::path::PathBuf,
@@ -51,7 +77,8 @@ struct ShotsInit {
 }
 
 fn init_target(mut commands: Commands, init: Res<ShotsInit>, mut images: ResMut<Assets<Image>>) {
-    let size = Extent3d { width: 1600, height: 900, ..default() };
+    let (width, height) = shot_size();
+    let size = Extent3d { width, height, ..default() };
     let mut img = Image::new_fill(
         size,
         TextureDimension::D2,
@@ -125,5 +152,16 @@ fn take_shots(
         }
     } else if t >= shots.times.last().copied().unwrap_or(0.0) + 3.0 {
         exit.send(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shot_sizes_parse() {
+        assert_eq!(super::parse_size("1280x720"), Some((1280, 720)));
+        assert_eq!(super::parse_size(" 1024 X 768 "), Some((1024, 768)));
+        assert_eq!(super::parse_size("100x100"), None);
+        assert_eq!(super::parse_size("wide"), None);
     }
 }

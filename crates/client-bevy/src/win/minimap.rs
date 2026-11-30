@@ -100,6 +100,9 @@ pub(crate) fn spawn(mut commands: Commands) {
             },
             Visibility::Hidden,
             MiniRoot,
+            // The pointer over the minimap is not aiming at the world.
+            Interaction::default(),
+            super::Blocks,
         ))
         .with_children(|root| {
             root.spawn((
