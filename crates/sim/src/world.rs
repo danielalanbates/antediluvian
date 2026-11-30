@@ -310,6 +310,17 @@ pub const LEASH_RANGE: f32 = 900.0;
 /// back at once at a random point anywhere in the zone, so every camp a
 /// player cleared, the Eden chain camps included, was gone for good.)
 pub const RESPAWN_DELAY_SECS: (f32, f32) = (25.0, 40.0);
+/// CL-17: bosses (act alphas, cave Dwellers, named elites of 900+ health)
+/// come back after 10-15 minutes, not half a minute, so a boss stays a
+/// boss and its guaranteed drop cannot be farmed every 30 s.
+pub const BOSS_RESPAWN_SECS: (f32, f32) = (600.0, 900.0);
+
+/// Is this mob a boss for respawn purposes (CL-17)?
+pub fn is_boss(e: &Entity) -> bool {
+    e.kind == EntityKind::Enemy
+        && (e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
+            || (e.name.is_some() && e.max_health >= 900))
+}
 
 /// Sanctuaries of an act as (centre, radius): the inn ring (its shrine is
 /// the inn graveyard), the four outlying graveyards and, in Eden, the Gate
@@ -1868,7 +1879,8 @@ impl World {
             // It used to appear at once at a random point anywhere in the
             // zone, which emptied every camp players cleared for good.
             let nid = self_next_id(&mut next_id);
-            let delay = rng.range(RESPAWN_DELAY_SECS.0, RESPAWN_DELAY_SECS.1);
+            let (d0, d1) = if is_boss(&gone) { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
+            let delay = rng.range(d0, d1);
             zone.queue_respawn(&gone, nid, delay);
             let (reward_item, xp) = match kind {
                 EntityKind::Enemy => {
