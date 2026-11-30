@@ -789,6 +789,8 @@ mod tests {
                 pending_party_invite: None,
                 wire: 0,
                 resync: false,
+                account: String::new(),
+                login_fails: 0,
             });
             self.rx.insert(id, rx);
         }
