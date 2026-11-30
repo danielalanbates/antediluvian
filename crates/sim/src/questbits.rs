@@ -89,7 +89,7 @@ mod tests {
         for g in generated() {
             assert!(seen.insert(id_hash(g.def.id)), "hash collision at {}", g.def.id);
         }
-        for q in crate::quests::QUESTS {
+        for q in crate::quests::all_quests() {
             assert!(!by_hash().contains_key(&id_hash(q.id)) || q.id.starts_with("gq_"), "authored {} collides", q.id);
         }
     }

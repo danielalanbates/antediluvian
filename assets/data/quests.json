@@ -1,0 +1,547 @@
+[
+ {
+  "id": "eden_sons_of_nod",
+  "act": "eden",
+  "giver": "wanderer",
+  "title": "The Sons of Nod",
+  "offer": "The LORD set a mark upon Cain, that none finding him should slay him - but no mark guards his sons. Raiders out of the land of Nod, east of Eden, burn the Sethite tillage. Drive off 10 Cainite raiders.",
+  "objective": {
+   "kind": "kill",
+   "target": "cainite",
+   "count": 10
+  },
+  "xp": 250,
+  "gold": 13,
+  "item": null,
+  "requires": "the_flaming_sword",
+  "min_level": 4,
+  "side": false
+ },
+ {
+  "id": "eden_the_voice_of_the_blood",
+  "act": "eden",
+  "giver": "seer",
+  "title": "The Voice of the Blood",
+  "offer": "'The voice of thy brother's blood crieth unto me from the ground.' Walk out to the Corrupted Lone Baobab, in the field where Cain rose up against Abel, and hear what the ground still says. Then come back to me.",
+  "objective": {
+   "kind": "explore",
+   "place": "poi:252"
+  },
+  "xp": 270,
+  "gold": 15,
+  "item": null,
+  "requires": "eden_sons_of_nod",
+  "min_level": 5,
+  "side": false
+ },
+ {
+  "id": "eden_calling_upon_the_name",
+  "act": "eden",
+  "giver": "elder",
+  "title": "Calling Upon the Name",
+  "offer": "In the days of Enosh, son of Seth, men began to call upon the name of the LORD. Now cultists of Azazel break the prayer-cairns and mock those who kneel. Scatter 8 of them.",
+  "objective": {
+   "kind": "kill",
+   "target": "azazel_cultist",
+   "count": 8
+  },
+  "xp": 300,
+  "gold": 17,
+  "item": null,
+  "requires": "eden_the_voice_of_the_blood",
+  "min_level": 6,
+  "side": false
+ },
+ {
+  "id": "eden_the_boast_of_lamech",
+  "act": "eden",
+  "giver": "wanderer",
+  "title": "The Boast of Lamech",
+  "offer": "Lamech of Cain's line sings to Adah and Zillah: 'If Cain shall be avenged sevenfold, truly Lamech seventy and sevenfold.' Sethite zealots have sworn to answer him blood for blood, and the feud will swallow both lines. Humble 8 zealots before they ride on Nod.",
+  "objective": {
+   "kind": "kill",
+   "target": "sethite_zealot",
+   "count": 8
+  },
+  "xp": 320,
+  "gold": 19,
+  "item": null,
+  "requires": "eden_calling_upon_the_name",
+  "min_level": 7,
+  "side": false
+ },
+ {
+  "id": "eden_ashes_of_the_cherubim",
+  "act": "eden",
+  "giver": "elder",
+  "title": "Ashes of the Cherubim",
+  "offer": "Where the turning sword scorched the ground, the earth itself stands up in anger. The ash in those elementals is the cherubim's own fire. Break them and bring me 6 measures - we will mark the boundary no mortal may cross.",
+  "objective": {
+   "kind": "collect",
+   "item": "cherub_ash",
+   "count": 6,
+   "source": "elemental"
+  },
+  "xp": 360,
+  "gold": 21,
+  "item": null,
+  "requires": "eden_the_boast_of_lamech",
+  "min_level": 8,
+  "side": false
+ },
+ {
+  "id": "eden_watchers_at_the_gate",
+  "act": "eden",
+  "giver": "seer",
+  "title": "Watchers at the Gate",
+  "offer": "In the days of Jared the Watchers came down upon Mount Hermon. Their heralds already stand at the cave mouths near the Gate of the garden, whispering secrets to any who pass. Drive back 5 Watchers - then carry word to Jared's people on Hermon.",
+  "objective": {
+   "kind": "kill",
+   "target": "watcher",
+   "count": 5
+  },
+  "xp": 640,
+  "gold": 35,
+  "item": null,
+  "requires": "eden_ashes_of_the_cherubim",
+  "min_level": 10,
+  "side": false
+ },
+ {
+  "id": "hermon_the_teachers_of_secrets",
+  "act": "hermon",
+  "giver": "wanderer",
+  "title": "The Teachers of Secrets",
+  "offer": "Semjaza taught enchantments and the cutting of roots, and his cultists carry the teaching down the mountain on tablets of clay. Take 6 tablets from them before the valleys learn to read them.",
+  "objective": {
+   "kind": "collect",
+   "item": "forbidden_tablet",
+   "count": 6,
+   "source": "cultist"
+  },
+  "xp": 650,
+  "gold": 35,
+  "item": null,
+  "requires": "stargazers_fall",
+  "min_level": 15,
+  "side": false
+ },
+ {
+  "id": "hermon_the_cry_of_the_earth",
+  "act": "hermon",
+  "giver": "elder",
+  "title": "The Cry of the Earth",
+  "offer": "'Then the earth laid accusation against the lawless ones.' Every Watcher on these slopes is a witness against heaven's order. Fell 10 of them, and let the mountain be quiet for a night.",
+  "objective": {
+   "kind": "kill",
+   "target": "watcher",
+   "count": 10
+  },
+  "xp": 700,
+  "gold": 37,
+  "item": null,
+  "requires": "hermon_the_teachers_of_secrets",
+  "min_level": 16,
+  "side": false
+ },
+ {
+  "id": "hermon_the_vigil_of_enoch",
+  "act": "hermon",
+  "giver": "seer",
+  "title": "The Vigil of Enoch",
+  "offer": "Enoch read the Watchers' petition by the waters, and slept, and saw visions of their chastisement. Walk to the Desolate Celestial Impact Crater, where a star fell to earth, and keep his vigil there. Then come back and tell me what you saw.",
+  "objective": {
+   "kind": "explore",
+   "place": "poi:223"
+  },
+  "xp": 810,
+  "gold": 41,
+  "item": null,
+  "requires": "hermon_the_cry_of_the_earth",
+  "min_level": 18,
+  "side": false
+ },
+ {
+  "id": "hermon_the_petition_torn",
+  "act": "hermon",
+  "giver": "seer",
+  "title": "The Petition Torn",
+  "offer": "The two hundred begged Enoch to write a petition for their forgiveness, and heaven refused it. In their fury the fiends of the chasm tore the scroll apart. Recover 5 fragments - the patriarchs must keep a record of what was asked, and what was answered.",
+  "objective": {
+   "kind": "collect",
+   "item": "petition_fragment",
+   "count": 5,
+   "source": "chasm_fiend"
+  },
+  "xp": 880,
+  "gold": 43,
+  "item": null,
+  "requires": "hermon_the_vigil_of_enoch",
+  "min_level": 19,
+  "side": false
+ },
+ {
+  "id": "hermon_the_mourners_of_abel_main",
+  "act": "hermon",
+  "giver": "wanderer",
+  "title": "The Mourners of Abel-Main",
+  "offer": "At Abel-Main the Watchers sit weeping with their faces covered. Their cultists guard the mourning place against anyone who would bring the verdict. Clear 10 cultists from the road.",
+  "objective": {
+   "kind": "kill",
+   "target": "cultist",
+   "count": 10
+  },
+  "xp": 1000,
+  "gold": 47,
+  "item": null,
+  "requires": "hermon_the_petition_torn",
+  "min_level": 21,
+  "side": false
+ },
+ {
+  "id": "hermon_no_peace_for_the_two_hundred",
+  "act": "hermon",
+  "giver": "elder",
+  "title": "No Peace for the Two Hundred",
+  "offer": "The verdict is given: 'You shall have no peace.' Each of the two hundred wears the sigil of the oath sworn on this summit. Bring me 6 - we will bury them where none will swear by them again. Their sons, the giants, are already rising in the Wastes below.",
+  "objective": {
+   "kind": "collect",
+   "item": "oath_sigil",
+   "count": 6,
+   "source": "watcher"
+  },
+  "xp": 1610,
+  "gold": 59,
+  "item": null,
+  "requires": "hermon_the_mourners_of_abel_main",
+  "min_level": 22,
+  "side": false
+ },
+ {
+  "id": "nephilim_they_devoured_the_labour",
+  "act": "nephilim",
+  "giver": "elder",
+  "title": "They Devoured the Labour",
+  "offer": "When men could no longer sustain them, the giants turned against men and devoured them. The refugee road is a feeding ground. Bring down 10 giants so the families can pass.",
+  "objective": {
+   "kind": "kill",
+   "target": "giant",
+   "count": 10
+  },
+  "xp": 1460,
+  "gold": 59,
+  "item": null,
+  "requires": "ohyahs_dream",
+  "min_level": 27,
+  "side": false
+ },
+ {
+  "id": "nephilim_the_blood_of_beasts",
+  "act": "nephilim",
+  "giver": "wanderer",
+  "title": "The Blood of Beasts",
+  "offer": "They sinned against birds and beasts and creeping things, and drank the blood. The blood-drinkers carry their stolen vials into the canyons. Take 6 from them and pour them into the ground, where blood belongs.",
+  "objective": {
+   "kind": "collect",
+   "item": "blood_vial",
+   "count": 6,
+   "source": "blood_drinker"
+  },
+  "xp": 1540,
+  "gold": 61,
+  "item": null,
+  "requires": "nephilim_they_devoured_the_labour",
+  "min_level": 28,
+  "side": false
+ },
+ {
+  "id": "nephilim_the_flight_of_mahaway",
+  "act": "nephilim",
+  "giver": "seer",
+  "title": "The Flight of Mahaway",
+  "offer": "Mahaway rose on great wings to find Enoch and have the dreams read. He came down first at the Pristine Giant's Footprint Lake. Walk there and find the trail of his landing, then return to me.",
+  "objective": {
+   "kind": "explore",
+   "place": "poi:1814"
+  },
+  "xp": 1720,
+  "gold": 65,
+  "item": null,
+  "requires": "nephilim_the_blood_of_beasts",
+  "min_level": 30,
+  "side": false
+ },
+ {
+  "id": "nephilim_the_uprooted_garden",
+  "act": "nephilim",
+  "giver": "seer",
+  "title": "The Uprooted Garden",
+  "offer": "Hahyah's second dream: a garden of trees, all uprooted but one root with three shoots. The giants carry shards of the dream-stones without knowing what they hold. Bring me 4, and Enoch shall read the rest.",
+  "objective": {
+   "kind": "collect",
+   "item": "dream_fragment",
+   "count": 4,
+   "source": "giant"
+  },
+  "xp": 1820,
+  "gold": 67,
+  "item": null,
+  "requires": "nephilim_the_flight_of_mahaway",
+  "min_level": 31,
+  "side": false
+ },
+ {
+  "id": "nephilim_the_war_bands_of_gilgamesh",
+  "act": "nephilim",
+  "giver": "wanderer",
+  "title": "The War-Bands of Gilgamesh",
+  "offer": "Gilgamesh, mightiest of the giants, boasts that no blade can stand before him, and he arms the war-bands from caches of Azazel's iron. Burn 6 caches and see how far the boast carries him.",
+  "objective": {
+   "kind": "kill",
+   "target": "weapon_cache",
+   "count": 6
+  },
+  "xp": 1910,
+  "gold": 69,
+  "item": null,
+  "requires": "nephilim_the_uprooted_garden",
+  "min_level": 32,
+  "side": false
+ },
+ {
+  "id": "nephilim_they_shall_destroy_one_another",
+  "act": "nephilim",
+  "giver": "elder",
+  "title": "They Shall Destroy One Another",
+  "offer": "Gabriel is sent against the children of the Watchers: they shall destroy one another. Their war has spilled onto the refugee road. Cut down 10 blood-drinkers, then go on to the city of Enoch, where men have learned all that the Watchers taught.",
+  "objective": {
+   "kind": "kill",
+   "target": "blood_drinker",
+   "count": 10
+  },
+  "xp": 3010,
+  "gold": 81,
+  "item": null,
+  "requires": "nephilim_the_war_bands_of_gilgamesh",
+  "min_level": 33,
+  "side": false
+ },
+ {
+  "id": "enoch_the_city_of_cain",
+  "act": "enoch",
+  "giver": "elder",
+  "title": "The City of Cain",
+  "offer": "Cain builded a city and called it after the name of his son, Enoch. Its foundations are laid in blood, and the shades of its builders still walk the smog. Lay 10 of them to rest.",
+  "objective": {
+   "kind": "kill",
+   "target": "shade",
+   "count": 10
+  },
+  "xp": 2660,
+  "gold": 83,
+  "item": null,
+  "requires": "smog_of_industry",
+  "min_level": 39,
+  "side": false
+ },
+ {
+  "id": "enoch_the_ink_of_penemue",
+  "act": "enoch",
+  "giver": "wanderer",
+  "title": "The Ink of Penemue",
+  "offer": "Penemue taught men to write with ink and paper, and the citadel writes debts that bind the poor for life. The guards carry the tablets from door to door. Take 6 and break them.",
+  "objective": {
+   "kind": "collect",
+   "item": "debt_tablet",
+   "count": 6,
+   "source": "citadel_guard"
+  },
+  "xp": 2770,
+  "gold": 85,
+  "item": null,
+  "requires": "enoch_the_city_of_cain",
+  "min_level": 40,
+  "side": false
+ },
+ {
+  "id": "enoch_he_was_not",
+  "act": "enoch",
+  "giver": "seer",
+  "title": "He Was Not",
+  "offer": "Enoch walked with God, and he was not, for God took him. The people say he was last seen on the Smoldering Ziggurat Tier. Walk there and see what remains of him, then come back to me.",
+  "objective": {
+   "kind": "explore",
+   "place": "poi:1553"
+  },
+  "xp": 3020,
+  "gold": 89,
+  "item": null,
+  "requires": "enoch_the_ink_of_penemue",
+  "min_level": 42,
+  "side": false
+ },
+ {
+  "id": "enoch_the_books_of_methuselah",
+  "act": "enoch",
+  "giver": "seer",
+  "title": "The Books of Methuselah",
+  "offer": "Methuselah gathers his father's books, to hand them on to the generations of the world. The shades of the city clutch the scattered pages. Recover 5.",
+  "objective": {
+   "kind": "collect",
+   "item": "enochs_page",
+   "count": 5,
+   "source": "shade"
+  },
+  "xp": 3140,
+  "gold": 91,
+  "item": null,
+  "requires": "enoch_he_was_not",
+  "min_level": 43,
+  "side": false
+ },
+ {
+  "id": "enoch_the_forges_of_tubal_cain",
+  "act": "enoch",
+  "giver": "wanderer",
+  "title": "The Forges of Tubal-Cain",
+  "offer": "Tubal-cain was the instructor of every artificer in brass and iron, and his heirs now sing curses into the metal. Stop 8 enchanter smiths before the next war is forged.",
+  "objective": {
+   "kind": "kill",
+   "target": "enchanter_smith",
+   "count": 8
+  },
+  "xp": 3270,
+  "gold": 93,
+  "item": null,
+  "requires": "enoch_the_books_of_methuselah",
+  "min_level": 44,
+  "side": false
+ },
+ {
+  "id": "enoch_a_hundred_and_twenty_years",
+  "act": "enoch",
+  "giver": "elder",
+  "title": "A Hundred and Twenty Years",
+  "offer": "'My spirit shall not always strive with man; yet his days shall be an hundred and twenty years.' The time is short, and Lamech's guards seal the city gates so none may leave the doomed city. Open the road through 10 of them, then go to Noah in the drowning basins.",
+  "objective": {
+   "kind": "kill",
+   "target": "citadel_guard",
+   "count": 10
+  },
+  "xp": 5100,
+  "gold": 105,
+  "item": null,
+  "requires": "enoch_the_forges_of_tubal_cain",
+  "min_level": 45,
+  "side": false
+ },
+ {
+  "id": "flood_the_earth_filled_with_violence",
+  "act": "flood",
+  "giver": "elder",
+  "title": "The Earth Filled with Violence",
+  "offer": "The earth was corrupt before God, and filled with violence. Raiders from Lamech's Hold loot the last granaries. Fell 10 of them so the builders can eat.",
+  "objective": {
+   "kind": "kill",
+   "target": "nephilim_raider",
+   "count": 10
+  },
+  "xp": 4240,
+  "gold": 107,
+  "item": null,
+  "requires": "boarding_the_ark",
+  "min_level": 51,
+  "side": false
+ },
+ {
+  "id": "flood_pitch_within_and_without",
+  "act": "flood",
+  "giver": "wanderer",
+  "title": "Pitch Within and Without",
+  "offer": "'Make thee an ark of gopher wood; rooms shalt thou make, and pitch it within and without.' The drowned beasts wallow in the tar and carry it on their hides. Bring 6 measures of pitch.",
+  "objective": {
+   "kind": "collect",
+   "item": "ark_pitch",
+   "count": 6,
+   "source": "drowned_beast"
+  },
+  "xp": 4390,
+  "gold": 109,
+  "item": null,
+  "requires": "flood_the_earth_filled_with_violence",
+  "min_level": 52,
+  "side": false
+ },
+ {
+  "id": "flood_two_of_every_sort",
+  "act": "flood",
+  "giver": "seer",
+  "title": "Two of Every Sort",
+  "offer": "'Of every living thing, two of every sort shalt thou bring into the ark.' The herds are gathering at the Desolate Ark Construction Yard. Walk there and lead them up, then come back to me.",
+  "objective": {
+   "kind": "explore",
+   "place": "poi:580"
+  },
+  "xp": 4700,
+  "gold": 113,
+  "item": null,
+  "requires": "flood_pitch_within_and_without",
+  "min_level": 54,
+  "side": false
+ },
+ {
+  "id": "flood_gopher_wood",
+  "act": "flood",
+  "giver": "elder",
+  "title": "Gopher Wood",
+  "offer": "The last ribs of the ark still want timber. Fell 5 trees of the high ground and bring me the wood, before the water takes the forest.",
+  "objective": {
+   "kind": "collect",
+   "item": "gopher_timber",
+   "count": 5,
+   "source": "tree"
+  },
+  "xp": 4860,
+  "gold": 115,
+  "item": null,
+  "requires": "flood_two_of_every_sort",
+  "min_level": 55,
+  "side": false
+ },
+ {
+  "id": "flood_the_waters_prevailed",
+  "act": "flood",
+  "giver": "wanderer",
+  "title": "The Waters Prevailed",
+  "offer": "The waters prevailed exceedingly upon the earth. The drowned beasts crowd the ramp road. Clear 12 of them so the last families can reach the door.",
+  "objective": {
+   "kind": "kill",
+   "target": "drowned_beast",
+   "count": 12
+  },
+  "xp": 5020,
+  "gold": 117,
+  "item": null,
+  "requires": "flood_gopher_wood",
+  "min_level": 56,
+  "side": false
+ },
+ {
+  "id": "flood_the_lord_shut_him_in",
+  "act": "flood",
+  "giver": "elder",
+  "title": "The LORD Shut Him In",
+  "offer": "The door of the ark is shut, and the LORD shut him in. The leviathans rise against the hull with the swell. Hold them off - 10 leviathans - while the rain falls forty days and forty nights.",
+  "objective": {
+   "kind": "kill",
+   "target": "leviathan",
+   "count": 10
+  },
+  "xp": 7780,
+  "gold": 129,
+  "item": null,
+  "requires": "flood_the_waters_prevailed",
+  "min_level": 57,
+  "side": false
+ }
+]

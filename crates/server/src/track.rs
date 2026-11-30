@@ -1225,7 +1225,7 @@ mod tests {
         // With the story and level gates open, accept / abandon round-trips.
         {
             let s = r.world.zones.get_mut(&Act::Hermon).unwrap().entities.get_mut(&ent).unwrap().sheet.as_mut().unwrap();
-            s.quests_done.push(antediluvia_sim::questgen::act_finale(Act::Hermon).to_string());
+            s.quests_done.push(antediluvia_sim::questgen::board_gate(Act::Hermon).to_string());
             s.level = 24; // Hermon board gates are 13/17/21 (B10 curve)
         }
         r.send(1, ClientMsg::QuestAccept { id: quests[0].id.clone() });

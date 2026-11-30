@@ -175,3 +175,62 @@ fn board_turn_in_waits_for_room_too() {
     w.board_turn_in(Act::Eden, pid, g.def.id).unwrap();
     assert!(w.player_sheet(Act::Eden, pid).unwrap().inventory.iter().any(|i| Some(i.as_str()) == g.def.item));
 }
+
+/// CP-06: after the opening chain the Wanderer offers the next story step
+/// before his side quests; the turn-in names him; the explore step works
+/// through talk() like any other authored quest.
+#[test]
+fn the_story_continues_past_the_opening_chain() {
+    let mut w = World::new(46);
+    // Wanderer at entry + (-70, 110).
+    let pid = hero(&mut w, 10, Act::Eden, Vec2::new(-70.0, 140.0), 4);
+    {
+        let s = sheet_mut(&mut w, Act::Eden, pid);
+        for d in ["serpents_in_the_garden", "altar_of_the_firstborn", "the_flaming_sword", "fruit_of_the_thorns", "fa_first_blade"] {
+            s.quests_done.push(d.into());
+        }
+    }
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("land of Nod"), "story before side quests: {line}");
+    assert!(w.player_sheet(Act::Eden, pid).unwrap().quests.contains_key("eden_sons_of_nod"));
+    sheet_mut(&mut w, Act::Eden, pid).quests.insert("eden_sons_of_nod".into(), 10);
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("It is done") && line.contains("Next: the Seer at the Inn of Eden"), "{line}");
+    // The Seer (entry + (260, -170)) sends us to a place; arriving counts.
+    teleport_to(&mut w, pid, Vec2::new(260.0, -140.0));
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("Corrupted Lone Baobab"), "{line}");
+    let place = crate::questgen::anchor_by_key("poi:252").unwrap().pos;
+    teleport_to(&mut w, pid, place);
+    let mut told = false;
+    for _ in 0..25 {
+        told |= infos(&w.step(), 10).iter().any(|t| t.contains("The Voice of the Blood") && t.contains("return to the Seer"));
+    }
+    assert!(told, "the arrival is announced with the quest title");
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().quests["eden_the_voice_of_the_blood"], 1);
+    teleport_to(&mut w, pid, Vec2::new(260.0, -140.0));
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("It is done"), "{line}");
+}
+
+/// CP-04: a story step that waits on level says so instead of "peace".
+#[test]
+fn givers_say_when_to_come_back() {
+    let mut w = World::new(47);
+    let pid = hero(&mut w, 11, Act::Eden, Vec2::new(-70.0, 140.0), 3);
+    {
+        let s = sheet_mut(&mut w, Act::Eden, pid);
+        for d in ["serpents_in_the_garden", "altar_of_the_firstborn", "the_flaming_sword", "fruit_of_the_thorns", "fa_first_blade", "zealots_at_the_gate"] {
+            s.quests_done.push(d.into());
+        }
+    }
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("Come back at level 4"), "{line}");
+    assert!(w.player_sheet(Act::Eden, pid).unwrap().quests.is_empty());
+}
+
+fn teleport_to(w: &mut World, pid: EntityId, pos: Vec2) {
+    let act = Act::Eden;
+    w.zones.get_mut(&act).unwrap().entities.get_mut(&pid).unwrap().pos = pos;
+    w.zones.get_mut(&act).unwrap().refile_entity(pid);
+}
