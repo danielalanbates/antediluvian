@@ -234,3 +234,53 @@ fn teleport_to(w: &mut World, pid: EntityId, pos: Vec2) {
     w.zones.get_mut(&act).unwrap().entities.get_mut(&pid).unwrap().pos = pos;
     w.zones.get_mut(&act).unwrap().refile_entity(pid);
 }
+
+/// CP-05: every single-spawn quest target (and each act's alpha) lives at a
+/// fixed, named POI outside the starting shelter, whatever the seed, and
+/// the quest text says where.
+#[test]
+fn single_spawn_targets_have_fixed_named_homes() {
+    use crate::questgen::{quest_home, sheltered, single_spawn_tags};
+    let worlds = [World::new(1), World::new(0xA17E_D17E)];
+    for act in Act::ALL {
+        let tags = single_spawn_tags(act);
+        assert!(tags.iter().any(|t| t.ends_with("_alpha")));
+        let mut names = Vec::new();
+        for tag in &tags {
+            let (name, home) = quest_home(act, tag).unwrap_or_else(|| panic!("{act:?} {tag}: no home"));
+            assert!(!sheltered(act, home), "{tag} lives in the starting shelter");
+            assert!(!in_sanctuary(act, home));
+            assert!(pvp_zones(act).all(|z| Vec2::new(z.x, z.y).distance(home) > z.radius), "{tag} in a capital");
+            assert_eq!(crate::pois::pois_for_act(act).filter(|p| p.name == name).count(), 1, "{name} is ambiguous");
+            assert!(!names.contains(&name), "{act:?}: two targets share {name}");
+            names.push(name);
+            for w in &worlds {
+                let e = w.zones[&act].entities.values().find(|e| e.tag.as_deref() == Some(tag.as_str())).unwrap_or_else(|| panic!("{tag} missing"));
+                assert!(e.pos.distance(home) < 120.0, "{act:?} {tag} at {:?}, home {:?}", e.pos, home);
+            }
+        }
+    }
+    // The quest text names the place.
+    let mut w = World::new(48);
+    let pid = hero(&mut w, 12, Act::Hermon, Vec2::new(260.0, -140.0), 14);
+    {
+        let s = sheet_mut(&mut w, Act::Hermon, pid);
+        s.quests_done.push("oath_of_imprecation".into());
+    }
+    let line = w.talk(Act::Hermon, pid).unwrap();
+    let (name, _) = quest_home(Act::Hermon, "stargazer").unwrap();
+    assert!(line.contains("Stargazer") && line.contains(&format!("Look near {name}.")), "{line}");
+    // (The Seer's unchained side quest would be offered first otherwise.)
+    sheet_mut(&mut w, Act::Hermon, pid).quests_done.push("visions_of_the_gateway".into());
+    let line = w.talk(Act::Hermon, pid).unwrap();
+    assert!(line.contains("Not done yet") && line.contains(name), "{line}");
+}
+
+/// CP-12: only the mount questline hands out the Horn of the Dire-Wolf.
+#[test]
+fn only_the_mount_chain_rewards_the_horn() {
+    let horn: Vec<&str> = crate::quests::all_quests().iter().filter(|q| q.item == Some("dire_wolf_horn")).map(|q| q.id).collect();
+    assert_eq!(horn, vec!["mount_alphas_den"]);
+    assert!(crate::quests::quest("mount_alphas_den").unwrap().min_level >= 40);
+    assert!(crate::questgen::generated().iter().all(|g| g.def.item != Some("dire_wolf_horn")));
+}
