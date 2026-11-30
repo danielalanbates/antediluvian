@@ -4458,7 +4458,8 @@ mod tests {
                 .expect("a hostile bestiary mob spawned in Eden");
             (e.id, e.pos, e.tag.clone().unwrap())
         };
-        let def = crate::mobs::mob_by_tag(&tag).unwrap();
+        // CP-02: an Eden mob drops from the Eden entry of its tag.
+        let def = crate::mobs::mob_in(Act::Eden, &tag).unwrap();
         let mut sheet = new_character("Tracker");
         sheet.x = epos.x - 12.0;
         sheet.y = epos.y;

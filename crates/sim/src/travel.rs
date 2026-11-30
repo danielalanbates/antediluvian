@@ -603,9 +603,10 @@ mod tests {
         assert!(!node_known(&s, flight_node("inn_nephilim").unwrap()), "only the next land opens");
         // Below level 11: refused, free.
         w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 10;
+        let gold = sheet(&w, Act::Eden, id).gold;
         let err = w.flight_take(Act::Eden, id, "inn_hermon").unwrap_err();
         assert!(err.contains("level 11"), "{err}");
-        assert_eq!(sheet(&w, Act::Eden, id).gold, 500);
+        assert_eq!(sheet(&w, Act::Eden, id).gold, gold);
         w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 11;
         let f = w.flight_take(Act::Eden, id, "inn_hermon").unwrap();
         assert_eq!(f.act, Act::Hermon);
