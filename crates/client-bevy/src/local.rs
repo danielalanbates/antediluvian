@@ -37,6 +37,7 @@ pub fn start_local(
         .name("antediluvia-local".into())
         .spawn(move || {
             let mut world = World::new(0xA17E_D17Eu64);
+            world.rolls = true; // crits and misses, as on the server
 
             // Build the character from the builder payload (or a default so the
             // world is always playable), spawn it, and welcome the client.
@@ -109,6 +110,22 @@ pub fn start_local(
                         SimEvent::Vitals { .. } => dirty = true,
                         SimEvent::Combat { act: a, kind, src, dst } => {
                             send(ServerMsg::Event { act: a, kind, src, dst });
+                        }
+                        SimEvent::CombatText { src, dst, amount, flags, .. } => {
+                            send(ServerMsg::CombatText { src, dst, amount, flags });
+                        }
+                        SimEvent::AurasChanged { act: a, entity } => {
+                            let auras = world
+                                .auras_of(a, entity)
+                                .into_iter()
+                                .map(|(k, ab, secs, src)| antediluvia_protocol::AuraInfo {
+                                    kind: k.wire_name().into(),
+                                    ability: ab.into(),
+                                    secs,
+                                    mine: src == me,
+                                })
+                                .collect();
+                            send(ServerMsg::Auras { entity, auras });
                         }
                     }
                 }
@@ -226,6 +243,8 @@ fn apply(
         }
         ClientMsg::Chat { text } => { send(ServerMsg::Chat { from: "you".into(), text }); false }
         ClientMsg::Ping => { send(ServerMsg::Pong); false }
+        ClientMsg::Target { id } => { world.set_target(a, me, id); false }
+        ClientMsg::GuildRoster => { notice("Not available in solo play.".into()); false }
         // Multiplayer-only in solo play.
         ClientMsg::GuildCreate { .. } | ClientMsg::GuildInvite { .. } | ClientMsg::GuildAccept
         | ClientMsg::GuildLeave | ClientMsg::GuildChat { .. }
