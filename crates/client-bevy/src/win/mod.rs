@@ -362,6 +362,19 @@ impl WinState {
             }
             _ => {}
         }
+        // "scroll 200": scroll the top window's body (wheel stand-in);
+        // "chatscroll 12": scroll the chat back 12 lines.
+        if let Some(n) = arg.strip_prefix("scroll ").and_then(|n| n.trim().parse::<f32>().ok()) {
+            if let Some(top) = self.open.last().copied() {
+                self.scroll.insert(top, n.max(0.0));
+                self.dirty = true;
+            }
+            return Vec::new();
+        }
+        if let Some(n) = arg.strip_prefix("chatscroll ").and_then(|n| n.trim().parse::<usize>().ok()) {
+            self.chat_scroll = n;
+            return Vec::new();
+        }
         if let Some(tab) = arg.strip_prefix("chat:") {
             if let Some(t) = chattabs::ChatTab::from_name(tab) {
                 self.chat_tab = t;
@@ -983,6 +996,10 @@ mod tests {
         assert_eq!(st.chat_tab, chattabs::ChatTab::Trade);
         st.autocmd("menu", a);
         assert!(st.want_menu);
+        st.autocmd("scroll 120", a);
+        assert_eq!(st.scroll.get(&Win::Board), Some(&120.0), "scrolls the top window");
+        st.autocmd("chatscroll 9", a);
+        assert_eq!(st.chat_scroll, 9);
         st.autocmd("close", a);
         assert!(st.open.is_empty());
         // Stand-ins for E, F and the first Accept button.
