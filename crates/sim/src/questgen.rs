@@ -185,6 +185,83 @@ pub(crate) fn sheltered(act: Act, pos: Vec2) -> bool {
     }
 }
 
+/// CP-05: tags a quest hunts that exist ONCE per act (spawn-table count 1)
+/// plus the act's alpha. They used to stand at a random point of the map,
+/// so quest text could not say where to look.
+pub fn single_spawn_tags(act: Act) -> Vec<String> {
+    let mut v: Vec<String> = act_spawn_table(act).iter().filter(|(_, n)| *n == 1).map(|(t, _)| t.to_string()).collect();
+    v.push(format!("{}_alpha", act_spawn_table(act)[0].0));
+    v
+}
+
+/// The level a single-spawn target's home should sit at.
+fn home_level(act: Act, tag: &str) -> u32 {
+    let (lo, hi) = crate::mobs::act_band(act);
+    let want = match tag {
+        "oathstone" => lo + 3,
+        "stargazer" => lo + 5,
+        "hahyah" => lo + 6,
+        "forge_giant" => lo + 8,
+        "azazel_herald" => lo + 10,
+        "swift_claw" => 40,
+        t if t.ends_with("_alpha") => hi - 1,
+        _ => (lo + hi) / 2,
+    };
+    want.clamp(lo, hi)
+}
+
+/// CP-05: the fixed home of a single-spawn quest target: a POI outside the
+/// starting shelter, the capitals and the sanctuaries, clear of caves,
+/// with a name unique in its act, at about the target's level. Returns
+/// (POI name, spawn point). Deterministic: no seed moves it.
+pub fn quest_home(act: Act, tag: &str) -> Option<(&'static str, Vec2)> {
+    static HOMES: OnceLock<HashMap<(Act, String), (&'static str, Vec2)>> = OnceLock::new();
+    HOMES
+        .get_or_init(|| {
+            let mut out = HashMap::new();
+            for act in Act::ALL {
+                let pois: Vec<_> = crate::pois::pois_for_act(act).collect();
+                let mut used: Vec<u32> = Vec::new();
+                for tag in single_spawn_tags(act) {
+                    let want = home_level(act, &tag);
+                    let pick = pois
+                        .iter()
+                        .filter(|p| !used.contains(&p.id))
+                        .filter(|p| pois.iter().filter(|o| o.name == p.name).count() == 1)
+                        .filter(|p| {
+                            let pos = Vec2::new(p.x, p.y);
+                            !sheltered(act, pos)
+                                && crate::world::sanctuaries(act).iter().all(|(c, r)| *r <= 0.0 || c.distance(pos) > r + 300.0)
+                                && crate::world::pvp_zones(act).all(|z| Vec2::new(z.x, z.y).distance(pos) > z.radius + 150.0)
+                                && crate::caves::caves_for_act(act).all(|c| Vec2::new(c.x, c.y).distance(pos) > 450.0)
+                        })
+                        .min_by_key(|p| {
+                            let lvl = crate::progression::zone_level(act, Vec2::new(p.x, p.y));
+                            (lvl.abs_diff(want), crate::questbits::id_hash(&format!("{tag}:{}", p.id)))
+                        });
+                    if let Some(p) = pick {
+                        used.push(p.id);
+                        out.insert((act, tag.clone()), (p.name.as_str(), Vec2::new(p.x, p.y) + Vec2::new(40.0, -40.0)));
+                    }
+                }
+            }
+            out
+        })
+        .get(&(act, tag.to_string()))
+        .copied()
+}
+
+/// " Look near <POI>." for a quest whose kill or collect target has a fixed
+/// home (CP-05), else "".
+pub fn where_to_look(q: &QuestDef) -> String {
+    let tag = match q.objective {
+        Objective::Kill { target, .. } => target,
+        Objective::Collect { source, .. } => source,
+        _ => return String::new(),
+    };
+    quest_home(q.act, tag).map(|(name, _)| format!(" Look near {name}.")).unwrap_or_default()
+}
+
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(build)
