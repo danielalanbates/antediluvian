@@ -36,6 +36,7 @@ fn pref(win: Win) -> (f32, f32, u8) {
         Win::Social => (380.0, 520.0, 3),
         Win::Bags => (336.0, 420.0, 3),
         Win::Auction => (440.0, 560.0, 1),
+        Win::Keybinds => (560.0, 620.0, 2),
     }
 }
 
@@ -71,6 +72,16 @@ pub fn rect(win: Win, sw: f32, sh: f32) -> Rect {
     };
     let x = x.min(sw - w - MARGIN).max(MARGIN.min((sw - w) / 2.0));
     Rect { x, y, w, h }
+}
+
+/// Top-left corner of window `r` moved by the player's drag `offset`,
+/// kept on screen: wholly inside horizontally, and the title row (the drag
+/// handle) always reachable vertically.
+pub fn place(r: Rect, offset: (f32, f32), sw: f32, sh: f32) -> (f32, f32) {
+    const TITLE_H: f32 = 40.0;
+    let x = (r.x + offset.0).clamp(0.0, (sw - r.w).max(0.0));
+    let y = (r.y + offset.1).clamp(0.0, (sh - TITLE_H).max(0.0));
+    (x, y)
 }
 
 /// Parse `#rrggbb` into linear-free sRGB components in 0..=1.
@@ -158,6 +169,22 @@ mod tests {
         // ...and the spellbook beside the quest log, clear of the bags.
         let p = rect(Win::Spellbook, 1600.0, 900.0);
         assert!(q.x + q.w <= p.x && p.x + p.w <= b.x, "{q:?} {p:?} {b:?}");
+    }
+
+    /// UI-11: a dragged window never leaves the screen, and no drag means
+    /// the home spot.
+    #[test]
+    fn dragged_windows_stay_reachable() {
+        let r = rect(Win::Bags, 1600.0, 900.0);
+        assert_eq!(place(r, (0.0, 0.0), 1600.0, 900.0), (r.x, r.y));
+        assert_eq!(place(r, (-100.0, -50.0), 1600.0, 900.0), (r.x - 100.0, r.y - 50.0));
+        let (x, y) = place(r, (5000.0, 5000.0), 1600.0, 900.0);
+        assert_eq!((x, y), (1600.0 - r.w, 900.0 - 40.0));
+        assert_eq!(place(r, (-5000.0, -5000.0), 1600.0, 900.0), (0.0, 0.0));
+        // A drag kept from a big screen still lands on a small one.
+        let small = rect(Win::Bags, 800.0, 600.0);
+        let (x, y) = place(small, (700.0, 500.0), 800.0, 600.0);
+        assert!(x + small.w <= 800.0 && y <= 560.0);
     }
 
     #[test]

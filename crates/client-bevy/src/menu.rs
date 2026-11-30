@@ -31,6 +31,8 @@ pub(crate) enum MenuCmd {
     Bg(bool),
     /// Open the auction house (UI-01): the server's lot list opens it.
     Auction,
+    /// Open one of the classic windows (the keybinds list, UI-08).
+    Open(crate::win::Win),
 }
 
 // ─── Design tokens (match ui.rs) ─────────────────────────────────────────────
@@ -88,6 +90,7 @@ pub(crate) fn menu_buttons(
     mut menu_open: ResMut<MenuOpen>,
     tx: Res<NetTx>,
     roots: Query<Entity, With<MenuRoot>>,
+    mut wins: ResMut<crate::win::WinState>,
 ) {
     for (interaction, action) in &mut q {
         if *interaction != Interaction::Pressed {
@@ -105,6 +108,10 @@ pub(crate) fn menu_buttons(
             }
             MenuCmd::Travel(act) => {
                 tx.send(ClientMsg::Travel { act: *act });
+                close_menu(&mut commands, &mut menu_open, &roots);
+            }
+            MenuCmd::Open(w) => {
+                wins.open(*w);
                 close_menu(&mut commands, &mut menu_open, &roots);
             }
             MenuCmd::Auction => {
@@ -171,7 +178,10 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                     row_gap: Val::Px(8.0),
                     padding: UiRect::all(Val::Px(22.0)),
                     min_width: Val::Px(380.0),
-                    max_width: Val::Px(640.0),
+                    max_width: Val::Px(700.0),
+                    // Never taller than the screen; the bottom clips first.
+                    max_height: Val::Percent(96.0),
+                    overflow: Overflow::clip(),
                     ..default()
                 },
                 BackgroundColor(PANEL),
@@ -229,19 +239,13 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                     TextFont { font_size: 14.0, ..default() },
                     TextColor(GOLD),
                 ));
+                // Built from the same table as the K window and /help (UI-08).
                 panel.spawn((
-                    Text::new(
-                        "WASD move | click attack | 1-0 abilities | E talk | H mount\n\
-                         F notice board or flight master where you stand\n\
-                         B bags | C character | L quest log | P spellbook\n\
-                         M map | O social | Esc closes the top window\n\
-                         /pvp | /duel NAME | /lineage sethite|cainite (10+)\n\
-                         /party NAME shares XP nearby | /ginvite NAME\n\
-                         /bg queue | /bg leave | /bgbuy ITEM (honor, at an inn)",
-                    ),
-                    TextFont { font_size: 12.0, ..default() },
+                    Text::new(crate::win::keybinds::menu_help()),
+                    TextFont { font_size: 11.0, ..default() },
                     TextColor(TEXT),
                 ));
+                menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Keybinds), "Keys and commands (K)", GOLD, false);
 
                 menu_button(&mut *panel, MenuCmd::Close, "Return to the world", GOLD, false);
             });
