@@ -3,6 +3,7 @@ name = "antediluvia-client-bevy"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
+publish.workspace = true
 
 # Networked Bevy 2D client for the Antediluvia MMORPG. Connects to the
 # authoritative server (crates/server) over WebSocket, sends input intents, and

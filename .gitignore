@@ -18,3 +18,16 @@ web/dist/
 assets/textures/terrain_src/
 assets/models/quaternius/
 assets/models/kaykit/
+
+# Personal data and secrets (OPS-18): account ids, dev allowlists, keys.
+dev_accounts.txt
+server_url
+local_account_id
+apple_user_id
+*.sqlite-journal
+*.db
+*.pem
+*.key
+*.p8
+.env
+.env.*
