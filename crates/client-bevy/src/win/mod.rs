@@ -24,6 +24,7 @@ pub mod chattabs;
 pub mod death;
 pub mod devpanel;
 pub mod flight;
+pub mod keybinds;
 pub mod layout;
 pub mod loot;
 pub mod markers;
@@ -37,15 +38,16 @@ pub mod worldmap;
 pub mod zonebanner;
 pub mod bgboard;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use antediluvia_protocol::{
     Act, BoardQuest, CharacterSheet, ClientMsg, EntityKind, EntityState, FlightNode, FriendEntry,
     ServerMsg, WhoEntry,
 };
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::ui::FocusPolicy;
+use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
 use crate::net::NetTx;
 use crate::Session;
@@ -239,6 +241,10 @@ pub struct WinState {
     pub buffs: Vec<Buff>,
     pub chat_tab: chattabs::ChatTab,
     pub social_tab: SocialTab,
+    /// How far each window's body is scrolled, kept across rebuilds (UI-03).
+    pub scroll: HashMap<Win, f32>,
+    /// Chat scrollback: lines of the current tab below the view (0 = newest).
+    pub chat_scroll: usize,
 }
 
 impl Default for WinState {
@@ -270,6 +276,8 @@ impl Default for WinState {
             buffs: Vec::new(),
             chat_tab: chattabs::ChatTab::All,
             social_tab: SocialTab::Friends,
+            scroll: HashMap::new(),
+            chat_scroll: 0,
         }
     }
 }
@@ -497,7 +505,10 @@ pub struct RightAction(pub Action);
 pub struct Tip(pub String);
 /// Root node of a window.
 #[derive(Component)]
-pub struct WinRoot;
+pub struct WinRoot(pub Win);
+/// A window's scrolling body (everything under the title row).
+#[derive(Component)]
+pub struct WinBody(pub Win);
 /// The pointer over this node belongs to the UI, not the world.
 #[derive(Component)]
 pub struct Blocks;
@@ -600,7 +611,7 @@ pub fn pretty(id: &str) -> String {
         .join(" ")
 }
 
-fn spawn_window(commands: &mut Commands, win: Win, screen: (f32, f32), body: impl FnOnce(&mut ChildBuilder)) {
+fn spawn_window(commands: &mut Commands, win: Win, screen: (f32, f32), scroll: f32, body: impl FnOnce(&mut ChildBuilder)) {
     let r = layout::rect(win, screen.0, screen.1);
     commands
         .spawn((
@@ -622,14 +633,31 @@ fn spawn_window(commands: &mut Commands, win: Win, screen: (f32, f32), body: imp
             Interaction::default(),
             FocusPolicy::Block,
             Blocks,
-            WinRoot,
+            WinRoot(win),
+            // Which window the wheel is over, even while a button inside it
+            // holds the hover (`scroll_windows`).
+            RelativeCursorPosition::default(),
         ))
         .with_children(|p| {
             row(p, |r| {
                 text(r, win.title(), 17.0, GOLD);
                 button(r, "X", Action::Close(win), TEXT_DIM);
             });
-            body(p);
+            // The body scrolls; the title row stays put (UI-03). It may
+            // shrink below its content (min height 0) to fit the window.
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(5.0),
+                    min_height: Val::Px(0.0),
+                    flex_shrink: 1.0,
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                ScrollPosition { offset_x: 0.0, offset_y: scroll },
+                WinBody(win),
+            ))
+            .with_children(body);
         });
 }
 
@@ -709,7 +737,7 @@ fn rebuild(
     mut last: Local<(u64, f32, f32, bool)>,
     mut map_bg: Local<Option<(Act, Handle<Image>)>>,
 ) {
-    let screen = windows.iter().next().map_or((1600.0, 900.0), |w| (w.width(), w.height()));
+    let screen = crate::shots::screen_size(windows.iter().next());
     let Some(sheet) = session.sheet.as_ref().filter(|_| session.builder.is_none()) else {
         for e in &roots {
             commands.entity(e).despawn_recursive();
@@ -731,7 +759,8 @@ fn rebuild(
     }
     let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()) };
     for w in st.open.clone() {
-        spawn_window(&mut commands, w, screen, |p| match w {
+        let scroll = st.scroll.get(&w).copied().unwrap_or(0.0);
+        spawn_window(&mut commands, w, screen, scroll, |p| match w {
             Win::Bags => bags::build(p, &ctx),
             Win::Character => charsheet::build(p, &ctx),
             Win::QuestLog => questlog::build(p, &ctx),
@@ -768,6 +797,48 @@ fn clicks(
     let busy = blockers.iter().any(|i| *i != Interaction::None);
     if st.pointer_busy != busy {
         st.pointer_busy = busy;
+    }
+}
+
+/// Pixels a wheel event scrolls a window by.
+pub fn wheel_px(unit: MouseScrollUnit, y: f32) -> f32 {
+    match unit {
+        MouseScrollUnit::Line => y * 40.0,
+        MouseScrollUnit::Pixel => y,
+    }
+}
+
+/// The window the wheel scrolls: the topmost open one under the pointer.
+pub fn scroll_target(open: &[Win], under_pointer: &[Win]) -> Option<Win> {
+    open.iter().rev().find(|w| under_pointer.contains(w)).copied()
+}
+
+/// Mouse wheel over a window scrolls its body (the camera ignores it, see
+/// `orbit_camera`). Offsets survive the window's rebuilds.
+fn scroll_windows(
+    mut wheel: EventReader<MouseWheel>,
+    mut st: ResMut<WinState>,
+    roots: Query<(&WinRoot, &RelativeCursorPosition)>,
+    mut bodies: Query<(&WinBody, &mut ScrollPosition)>,
+) {
+    // Keep the offsets the layout clamped (a list got shorter, say).
+    for (b, sp) in &bodies {
+        if st.scroll.get(&b.0).copied().unwrap_or(0.0) != sp.offset_y {
+            st.scroll.insert(b.0, sp.offset_y);
+        }
+    }
+    let dy: f32 = wheel.read().map(|w| wheel_px(w.unit, w.y)).sum();
+    if dy == 0.0 {
+        return;
+    }
+    let under: Vec<Win> = roots.iter().filter(|(_, rc)| rc.mouse_over()).map(|(r, _)| r.0).collect();
+    let Some(target) = scroll_target(&st.open, &under) else { return };
+    for (b, mut sp) in &mut bodies {
+        if b.0 == target {
+            // Wheel up (positive) moves towards the top of the list.
+            sp.offset_y = (sp.offset_y - dy).max(0.0);
+            st.scroll.insert(target, sp.offset_y);
+        }
     }
 }
 
@@ -849,6 +920,7 @@ impl Plugin for WinPlugin {
             )
             .add_systems(Update, hotkeys.before(crate::menu::menu_toggle))
             .add_systems(Update, (clicks, rebuild, hover, tooltip).chain().after(hotkeys))
+            .add_systems(Update, (scroll_windows, chattabs::scroll_chat))
             .add_systems(
                 Update,
                 (
@@ -933,6 +1005,18 @@ mod tests {
             st.on_notice(&format!("You collected thing_{i}."));
         }
         assert_eq!(st.loot.len(), loot::KEEP);
+    }
+
+    /// UI-03: the wheel scrolls the topmost window under the pointer.
+    #[test]
+    fn wheel_goes_to_the_top_window_under_the_pointer() {
+        let open = [Win::Bags, Win::Social, Win::Map];
+        assert_eq!(scroll_target(&open, &[Win::Bags, Win::Social]), Some(Win::Social));
+        assert_eq!(scroll_target(&open, &[Win::Bags]), Some(Win::Bags));
+        assert_eq!(scroll_target(&open, &[]), None);
+        assert_eq!(scroll_target(&[], &[Win::Bags]), None, "a closing window does not scroll");
+        assert_eq!(wheel_px(MouseScrollUnit::Line, 1.0), 40.0);
+        assert_eq!(wheel_px(MouseScrollUnit::Pixel, -12.0), -12.0);
     }
 
     #[test]

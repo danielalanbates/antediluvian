@@ -9,8 +9,9 @@ use bevy::prelude::*;
 
 use super::{button, card, pretty, row, text, Action, Ctx, BAD, GOLD, GOOD, TEXT, TEXT_DIM};
 
-/// Most quests listed at once (the window clips beyond that).
-pub const SHOWN: usize = 7;
+/// Most quests listed at once. The body scrolls (UI-03), so this is only a
+/// guard against a runaway list.
+pub const SHOWN: usize = 60;
 
 /// Display order: hand-ins first, then in progress, on offer, locked, done.
 pub fn order(status: &str) -> u8 {

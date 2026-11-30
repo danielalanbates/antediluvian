@@ -103,6 +103,7 @@ pub(crate) fn spawn(mut commands: Commands) {
                     Interaction::default(),
                     Tip(String::new()),
                     Visibility::Hidden,
+                    super::Blocks,
                 ));
                 icon.with_children(|b| {
                     label = b

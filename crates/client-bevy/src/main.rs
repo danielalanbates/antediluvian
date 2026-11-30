@@ -20,6 +20,7 @@
 mod atmosphere;
 mod beta;
 mod castbar;
+mod chatcmd;
 mod crowd;
 mod track_ui;
 mod audio;
@@ -469,6 +470,8 @@ fn main() {
         .add_event::<CombatEvt>()
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
+        // Action bar (UI-05/10/12) and the HUD fit for small screens.
+        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud))
         .add_systems(Update, crowd::log_crowd)
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
         .add_systems(
@@ -623,8 +626,11 @@ pub struct Session {
     pub act: Act,
     /// Full character sheet from the server (replaces old `hud` string).
     pub sheet: Option<CharacterSheet>,
-    /// Rolling chat / notice log (last ~24 lines kept).
+    /// Rolling chat / notice log (last `CHAT_KEEP` lines kept).
     pub chat_log: VecDeque<String>,
+    /// Lines ever pushed into `chat_log`: lets the scrolled-back chat stay
+    /// put while new lines arrive (the log itself drops its oldest).
+    pub chat_total: u64,
     /// Current text being typed (Enter-to-chat).
     pub chat_input: String,
     /// True while the chat input bar is focused.
@@ -663,6 +669,18 @@ pub struct Session {
 pub use look::builder::Builder;
 
 impl Session {
+    /// Login accepted: adopt the character the server sent. Until now `name`
+    /// held whatever the launcher passed (usually the account id); own
+    /// whispers are recognised by it, so it must become the real name.
+    pub fn on_welcome(&mut self, entity_id: u64, character: &CharacterSheet, is_dev: bool) {
+        self.is_dev = is_dev;
+        self.my_id = Some(entity_id);
+        self.class = character.class;
+        self.builder = None;
+        self.login_error = None;
+        self.name = character.name.clone();
+    }
+
     /// A text field owns the keyboard: chat line, dev console or the
     /// character builder's name. Game keys (move, talk, mount, tame, bar)
     /// must not fire while this is true.
@@ -680,6 +698,7 @@ impl Default for Session {
             act: Act::Eden,
             sheet: None,
             chat_log: VecDeque::with_capacity(24),
+            chat_total: 0,
             chat_input: String::new(),
             chat_active: false,
             time_of_day: 0.5,
@@ -1035,11 +1054,6 @@ const BAR_KEYS: [KeyCode; antediluvia_sim::abilities::BAR_SLOTS] = [
     KeyCode::Digit9,
     KeyCode::Digit0,
 ];
-
-/// Parse a class name as typed (`/class warden`).
-fn class_from_str(s: &str) -> Option<Class> {
-    Class::ALL.into_iter().find(|c| c.as_str() == s.trim().to_lowercase())
-}
 
 // ─── Props / scenery ─────────────────────────────────────────────────────────
 
@@ -2088,11 +2102,12 @@ fn prettify_tag(tag: &str) -> String {
 pub(crate) const CHAT_KEEP: usize = 200;
 
 /// Push a line into the rolling chat log, keeping at most `CHAT_KEEP` entries.
-fn push_chat(session: &mut Session, line: String) {
+pub(crate) fn push_chat(session: &mut Session, line: String) {
     if session.chat_log.len() >= CHAT_KEEP {
         session.chat_log.pop_front();
     }
     session.chat_log.push_back(line);
+    session.chat_total += 1;
 }
 
 /// Drain server messages, reconcile the entity set, update the HUD.
@@ -2132,11 +2147,7 @@ fn receive_from_server(
     while let Ok(msg) = rx.0.try_recv() {
         match msg {
             ServerMsg::Welcome { entity_id, character, is_dev } => {
-                session.is_dev = is_dev;
-                session.my_id = Some(entity_id);
-                session.class = character.class;
-                session.builder = None;
-                session.login_error = None;
+                session.on_welcome(entity_id, &character, is_dev);
                 // The browser gate (scripts/web_gate.py) reads this line.
                 info!("[beta] in world as {}", character.name);
                 set_act(&mut commands, &mut session, &mut meshes, &mut materials, character.act);
@@ -2650,7 +2661,8 @@ fn dev_autocmd(
                 tx.send(m);
             }
         } else if line.starts_with('/') {
-            dispatch_chat_line(&line, &tx);
+            let feedback = dispatch_chat_line(&line, &tx);
+            push_local(&mut session, feedback);
         } else {
             dispatch_dev_line(&line, &tx);
         }
@@ -2675,7 +2687,8 @@ fn chat_input(
             let text = session.chat_input.trim().to_string();
             if !text.is_empty() {
                 // On a channel tab, plain text goes to that channel.
-                dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx);
+                let feedback = dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx);
+                push_local(&mut session, feedback);
             }
             session.chat_input.clear();
             session.chat_active = false;
@@ -2715,122 +2728,40 @@ fn chat_input(
     }
 }
 
-/// Parse one chat line and emit the matching `ClientMsg`. Split out of
-/// `chat_input` so the scripted driver (`ANTEDILUVIA_AUTOCMD`) can exercise
-/// every slash command without synthesising keystrokes — GUI keystroke
-/// injection is unsafe here, it lands in whatever window happens to be focused.
-pub fn dispatch_chat_line(text: &str, tx: &NetTx) {
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
+/// Parse one chat line, send what it sends, and return the local feedback to
+/// print (usage, "Unknown command", `/help`). Split out of `chat_input` so the
+/// scripted driver (`ANTEDILUVIA_AUTOCMD`) can exercise every slash command
+/// without synthesising keystrokes — GUI keystroke injection is unsafe here,
+/// it lands in whatever window happens to be focused. The parsing itself is
+/// `chatcmd::parse` (pure, unit-tested).
+pub fn dispatch_chat_line(text: &str, tx: &NetTx) -> Option<String> {
+    let out = chatcmd::parse(text);
+    for m in out.send {
+        tx.send(m);
     }
-    {
-        {
-                // Slash commands (P1): party management from the chat box.
-                if track_ui::slash(&text, tx) {
-                    // beta-server-track commands (boards, raid, channels, ...).
-                } else if let Some(id) = text.strip_prefix("/cast ") {
-                    // /cast <ability_id> - same as pressing its bar key (B03).
-                    tx.send(ClientMsg::Cast { ability: id.trim().to_string() });
-                } else if let Some(name) = text.strip_prefix("/class ") {
-                    // /class <name> - one-time pick for a classless character.
-                    if let Some(class) = class_from_str(name) {
-                        tx.send(ClientMsg::SelectClass { class });
-                    }
-                } else if let Some(name) = text.strip_prefix("/party ") {
-                    tx.send(ClientMsg::PartyInvite { player: name.trim().to_string() });
-                } else if text == "/paccept" {
-                    tx.send(ClientMsg::PartyAccept);
-                } else if text == "/pleave" {
-                    tx.send(ClientMsg::PartyLeave);
-                } else if let Some(it) = text.strip_prefix("/bank ") {
-                    tx.send(ClientMsg::BankDeposit { item: it.trim().to_string() });
-                } else if let Some(it) = text.strip_prefix("/unbank ") {
-                    tx.send(ClientMsg::BankWithdraw { item: it.trim().to_string() });
-                } else if let Some(n) = text.strip_prefix("/bankgold ") {
-                    if let Ok(a) = n.trim().parse::<i64>() {
-                        tx.send(ClientMsg::BankGold { amount: a });
-                    }
-                } else if let Some(n) = text.strip_prefix("/unbankgold ") {
-                    if let Ok(a) = n.trim().parse::<i64>() {
-                        tx.send(ClientMsg::BankGold { amount: -a });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/give ") {
-                    // /give <player> <item>
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(it)) = (parts.next(), parts.next()) {
-                        tx.send(ClientMsg::TradeGive { player: p2.to_string(), item: it.trim().to_string() });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/givegold ") {
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(Ok(a))) = (parts.next(), parts.next().map(|n| n.trim().parse::<u32>())) {
-                        tx.send(ClientMsg::TradeGold { player: p2.to_string(), amount: a });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/mail ") {
-                    // /mail <player> <item>  |  /mailgold <player> <n>
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(it)) = (parts.next(), parts.next()) {
-                        tx.send(ClientMsg::MailSend { to: p2.to_string(), item: Some(it.trim().to_string()), gold: 0 });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/mailgold ") {
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(Ok(a))) = (parts.next(), parts.next().map(|n| n.trim().parse::<u32>())) {
-                        tx.send(ClientMsg::MailSend { to: p2.to_string(), item: None, gold: a });
-                    }
-                } else if text == "/mailcheck" {
-                    tx.send(ClientMsg::MailCheck);
-                } else if text == "/sethome" {
-                    tx.send(ClientMsg::SetHome);
-                // ── Guild ────────────────────────────────────────────────
-                // These existed in the protocol but had no chat binding, so
-                // no player could reach guilds, the auction house, duels,
-                // lineage choice or the PvP opt-in at all.
-                } else if let Some(n) = text.strip_prefix("/guild ") {
-                    tx.send(ClientMsg::GuildCreate { name: n.trim().to_string() });
-                } else if let Some(p2) = text.strip_prefix("/ginvite ") {
-                    tx.send(ClientMsg::GuildInvite { player: p2.trim().to_string() });
-                } else if text == "/gaccept" {
-                    tx.send(ClientMsg::GuildAccept);
-                } else if text == "/gleave" {
-                    tx.send(ClientMsg::GuildLeave);
-                } else if let Some(m) = text.strip_prefix("/g ") {
-                    tx.send(ClientMsg::GuildChat { text: m.trim().to_string() });
-                // ── Auction house ────────────────────────────────────────
-                } else if text == "/ah" {
-                    tx.send(ClientMsg::AuctionBrowse);
-                } else if let Some(rest) = text.strip_prefix("/ahsell ") {
-                    // /ahsell <item> <price>
-                    let mut parts = rest.trim().rsplitn(2, ' ');
-                    if let (Some(Ok(price)), Some(item)) =
-                        (parts.next().map(|p| p.trim().parse::<u32>()), parts.next())
-                    {
-                        tx.send(ClientMsg::AuctionList {
-                            item: item.trim().to_string(),
-                            price,
-                        });
-                    }
-                } else if let Some(id) = text.strip_prefix("/ahbuy ") {
-                    if let Ok(id) = id.trim().parse::<i64>() {
-                        tx.send(ClientMsg::AuctionBuy { id });
-                    }
-                // ── PvP opt-in, duels, lineage ───────────────────────────
-                } else if text == "/pvp" {
-                    tx.send(ClientMsg::TogglePvp);
-                } else if let Some(p2) = text.strip_prefix("/duel ") {
-                    tx.send(ClientMsg::Duel { player: p2.trim().to_string() });
-                } else if text == "/duelaccept" {
-                    tx.send(ClientMsg::DuelAccept);
-                } else if let Some(f) = text.strip_prefix("/lineage ") {
-                    tx.send(ClientMsg::ChooseFaction { faction: f.trim().to_string() });
-                } else {
-                    tx.send(ClientMsg::Chat { text });
-                }
-        }
+    out.local
+}
+
+/// Print `dispatch_chat_line` feedback into the chat log, one entry per line,
+/// marked as local so every chat tab shows it.
+fn push_local(session: &mut Session, feedback: Option<String>) {
+    for line in feedback.iter().flat_map(|f| f.lines()) {
+        push_chat(session, format!("{}{line}", chatcmd::LOCAL));
     }
+}
+
+/// Does the camera get this mouse input? A drag that began over the UI
+/// (a window, the HUD, the menu) belongs to the UI for its whole length, and
+/// the wheel belongs to whatever UI is under the pointer (UI-06).
+fn camera_owns_mouse(drag_started_on_ui: bool, pointer_on_ui: bool, menu_open: bool) -> (bool, bool) {
+    let drag = !drag_started_on_ui && !menu_open;
+    let wheel = !pointer_on_ui && !menu_open;
+    (drag, wheel)
 }
 
 /// WoW-style third-person camera: right-drag orbits, wheel zooms, always
 /// looking at the player.
+#[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<MouseMotion>,
@@ -2838,14 +2769,22 @@ fn orbit_camera(
     mut orbit: ResMut<Orbit>,
     mut cam: Query<&mut Transform, (With<MainCamera>, Without<PlayerTag>)>,
     player: Query<&Transform, With<PlayerTag>>,
+    wins: Res<win::WinState>,
+    menu_open: Res<menu::MenuOpen>,
+    mut drag_on_ui: Local<bool>,
 ) {
+    if buttons.get_just_pressed().next().is_some() {
+        *drag_on_ui = wins.pointer_busy || menu_open.0;
+    }
+    let (drag_ok, wheel_ok) = camera_owns_mouse(*drag_on_ui, wins.pointer_busy, menu_open.0);
     // Press-and-drag with ANY button orbits both axes — WoW-style. Left is
     // included because on a trackpad a plain press-drag is the natural gesture
     // and right-drag is awkward; a left press that doesn't travel far is
     // treated as a click (attack) by `mouse_click_attack` instead.
-    if buttons.pressed(MouseButton::Left)
-        || buttons.pressed(MouseButton::Right)
-        || buttons.pressed(MouseButton::Middle)
+    if drag_ok
+        && (buttons.pressed(MouseButton::Left)
+            || buttons.pressed(MouseButton::Right)
+            || buttons.pressed(MouseButton::Middle))
     {
         for m in motion.read() {
             orbit.yaw -= m.delta.x * 0.005;
@@ -2857,6 +2796,9 @@ fn orbit_camera(
     // Trackpad: two-finger swipe. Horizontal turns the camera (standard),
     // vertical zooms. Pixel-unit scrolls (trackpad) are small, so scale up.
     for w in wheel.read() {
+        if !wheel_ok {
+            continue; // scrolls the window / chat under the pointer instead
+        }
         let k = match w.unit {
             bevy::input::mouse::MouseScrollUnit::Line => (1.0, 30.0),
             bevy::input::mouse::MouseScrollUnit::Pixel => (0.02, 1.2),
@@ -3366,6 +3308,32 @@ mod keyboard_owner_tests {
         assert!(s.typing());
         s.builder = None;
         assert!(!s.typing());
+    }
+
+    /// UI-06: dragging a window or scrolling a list must not move the camera.
+    #[test]
+    fn ui_keeps_the_mouse_from_the_camera() {
+        assert_eq!(camera_owns_mouse(false, false, false), (true, true));
+        assert_eq!(camera_owns_mouse(true, true, false), (false, false), "drag began on a window");
+        // A drag that began on the world keeps orbiting when it passes over UI,
+        // but the wheel over a window scrolls the window.
+        assert_eq!(camera_owns_mouse(false, true, false), (true, false));
+        assert_eq!(camera_owns_mouse(false, false, true), (false, false), "menu open");
+    }
+
+    /// OPS-14: the session name was the account id, so the echo of our own
+    /// whisper printed as "web_... whispers: hi" instead of "To Bob: hi".
+    #[test]
+    fn welcome_adopts_the_character_name_for_whisper_echoes() {
+        let mut s = Session { name: "web_0123456789abcdef0123456789abcdef".into(), ..Session::default() };
+        let sheet = antediluvia_sim::world::new_character("Abel");
+        s.on_welcome(7, &sheet, false);
+        assert_eq!(s.name, "Abel");
+        assert_eq!(s.my_id, Some(7));
+        track_ui::on_server_msg(ServerMsg::Whisper { from: "Abel".into(), to: "Bob".into(), text: "hi".into() }, &mut s);
+        assert_eq!(s.chat_log.back().map(String::as_str), Some("To Bob: hi"));
+        track_ui::on_server_msg(ServerMsg::Whisper { from: "Bob".into(), to: "Abel".into(), text: "yo".into() }, &mut s);
+        assert_eq!(s.chat_log.back().map(String::as_str), Some("Bob whispers: yo"));
     }
 }
 

@@ -76,6 +76,8 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, vendor_open: bool) -> String
         None if vendor_open => lines.push("The innkeeper will not buy this".into()),
         None => {}
     }
+    // The id chat commands take (they also accept the name as shown).
+    lines.push(format!("id: {item}"));
     lines.join("\n")
 }
 
@@ -176,6 +178,7 @@ mod tests {
         assert!(tip.starts_with("Bronze Sword\n"), "{tip}");
         assert!(tip.contains("Weapon slot") && tip.contains("+8 melee"), "{tip}");
         assert!(tip.contains("Durability") && tip.contains("Right-click to equip"), "{tip}");
+        assert!(tip.ends_with("\nid: bronze_sword"), "{tip}");
         s.durability.insert("bronze_sword".into(), 0);
         assert!(item_tip(&s, "bronze_sword", false).contains("BROKEN"));
     }
