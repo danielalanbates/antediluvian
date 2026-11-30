@@ -2192,9 +2192,10 @@ fn receive_from_server(
                 if !was_cast {
                     session.gcd = (now, now + 1.0);
                 }
-                wins.on_ability(&ability, now); // buff icons
                 session.ability_cd.insert(ability, (now, now + cooldown));
             }
+            // Auras on us or on what we hit (B2-3).
+            ServerMsg::Auras { entity, auras } => wins.set_auras(entity, auras, time.elapsed_secs()),
             // Floating combat text (B2-2).
             ServerMsg::CombatText { src, dst, amount, flags } => {
                 fct_q.0.push(fct::Pending { src, dst, amount, flags });
