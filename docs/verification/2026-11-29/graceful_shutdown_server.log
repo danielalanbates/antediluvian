@@ -1,0 +1,12 @@
+2026-11-30T04:20:23.360996Z  INFO antediluvia_server: persistence: /private/tmp/claude-501/-Users-daniel/f33ed0d2-5b14-40ff-9c47-8f3b38f3e612/scratchpad/gs/db.sqlite
+2026-11-30T04:20:23.361139Z  INFO antediluvia_server: Antediluvia server listening on ws://127.0.0.1:8797  (proto v17)
+2026-11-30T04:20:23.365046Z  INFO antediluvia_server: AH seed: Alulim lists bread at 1g
+2026-11-30T04:20:23.365160Z  INFO antediluvia_server: AH seed: Enmenluana lists bread at 2g
+2026-11-30T04:20:23.365252Z  INFO antediluvia_server: AH seed: Alulim lists taming_lasso at 37g
+2026-11-30T04:20:23.365345Z  INFO antediluvia_server: AH seed: Enmenluana lists healing_potion at 27g
+2026-11-30T04:20:23.365729Z  INFO antediluvia_server: AH seed: Ensipadzidana lists bread at 2g
+2026-11-30T04:20:25.362789Z  INFO antediluvia_server::net: client connected conn=1 peer=Some(127.0.0.1:58307)
+2026-11-30T04:20:25.364714Z  INFO antediluvia_server: login (account=test_graceful_01) conn=1 name=Shutdowntest act="eden"
+2026-11-30T04:20:34.021292Z  INFO antediluvia_server: shutdown requested: saving online characters
+2026-11-30T04:20:34.023844Z  INFO antediluvia_server: shutdown: saved 1 characters
+2026-11-30T04:20:34.030135Z  INFO antediluvia_server::net: client disconnected conn=1

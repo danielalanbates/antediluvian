@@ -27,7 +27,14 @@ pub enum GameCmd {
     Connect { id: u64, out: mpsc::UnboundedSender<Out> },
     Client { id: u64, msg: ClientMsg },
     Disconnect { id: u64 },
+    /// SIGTERM/SIGINT: save and log out every connection (the same path as a
+    /// disconnect, so battleground return and `last_logout` apply), then
+    /// report how many characters were saved and stop the game loop.
+    Shutdown { done: tokio::sync::oneshot::Sender<usize> },
 }
+
+/// What online players read when the server stops (a deploy or restart).
+const SHUTDOWN_NOTICE: &str = "The server is restarting. Your progress is saved; refresh in a minute to play on.";
 
 /// Game-loop-side record of a connected client.
 /// Message to a client's writer task: typed (serialized per-client) or a
@@ -110,13 +117,18 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(&bind).await?;
     tracing::info!("Antediluvia server listening on ws://{bind}  (proto v{PROTOCOL_VERSION})");
     let mut next_conn: u64 = 1;
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
     loop {
-        let (stream, _addr) = match listener.accept().await {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!("accept error: {e}");
-                continue;
-            }
+        let (stream, _addr) = tokio::select! {
+            _ = &mut shutdown => break,
+            r = listener.accept() => match r {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!("accept error: {e}");
+                    continue;
+                }
+            },
         };
         let id = next_conn;
         next_conn += 1;
@@ -124,7 +136,67 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(net::handle_connection(id, stream, tx2));
     }
 
-    // (loop above never returns; the game task runs for the process lifetime)
+    // Graceful stop (systemd sends SIGTERM on every deploy/restart): without
+    // this, players lost up to one save period (10 s) of progress.
+    tracing::info!("shutdown requested: saving online characters");
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    if tx.send(GameCmd::Shutdown { done: done_tx }).is_ok() {
+        match tokio::time::timeout(Duration::from_secs(20), done_rx).await {
+            Ok(Ok(n)) => tracing::info!("shutdown: saved {n} characters"),
+            _ => tracing::error!("shutdown: the game loop did not confirm the final save"),
+        }
+    }
+    // Let the connection writers flush the restart notice.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    Ok(())
+}
+
+/// Resolves on Ctrl-C, or on SIGTERM where there is one.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(e) => {
+                tracing::warn!("no SIGTERM handler ({e}); Ctrl-C only");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// Log out every connection the way a disconnect does (battleground return,
+/// `last_logout`, party cleanup, save) after telling them why. Returns how
+/// many logged-in characters were saved.
+fn shutdown_all(
+    world: &mut World,
+    conns: &mut HashMap<u64, Conn>,
+    active_names: &mut HashSet<String>,
+    db: &Db,
+) -> usize {
+    let mut ids: Vec<u64> = conns.keys().copied().collect();
+    ids.sort_unstable();
+    let mut saved = 0;
+    for id in ids {
+        if let Some(c) = conns.get(&id) {
+            if c.logged_in && c.entity.is_some() {
+                saved += 1;
+            }
+            c.send(ServerMsg::Notice { text: SHUTDOWN_NOTICE.into() });
+        }
+        handle_cmd(GameCmd::Disconnect { id }, world, conns, active_names, db);
+    }
+    saved
 }
 
 async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::Result<()> {
@@ -211,6 +283,11 @@ async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::
             }
             maybe = rx.recv() => {
                 let Some(cmd) = maybe else { break };
+                if let GameCmd::Shutdown { done } = cmd {
+                    let n = shutdown_all(&mut world, &mut conns, &mut active_names, &db);
+                    let _ = done.send(n);
+                    break;
+                }
                 handle_cmd(cmd, &mut world, &mut conns, &mut active_names, &db);
             }
         }
@@ -288,6 +365,10 @@ fn handle_cmd(
             }
         }
         GameCmd::Client { id, msg } => handle_client_msg(id, msg, world, conns, active_names, db),
+        // Handled in the game loop before dispatch (it ends the loop).
+        GameCmd::Shutdown { done } => {
+            let _ = done.send(0);
+        }
     }
 }
 
