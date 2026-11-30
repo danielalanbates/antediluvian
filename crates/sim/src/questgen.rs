@@ -219,7 +219,7 @@ fn build() -> Table {
         let ai = act_index(act);
         let (people, menace, closing) = flavour(act);
         let finale = act_finale(act);
-        let (lo, hi) = crate::mobs::act_band(act);
+        let (_lo, hi) = crate::mobs::act_band(act);
         let idx: Vec<usize> = (0..anchors.len()).filter(|i| anchors[*i].act == act).collect();
         let camps: Vec<usize> = idx.iter().copied().filter(|i| anchors[*i].camp.is_some()).collect();
         let cave_idx: Vec<usize> = idx.iter().copied().filter(|i| anchors[*i].cave).collect();
@@ -374,10 +374,21 @@ fn build() -> Table {
             let (src, src_place) = if near.is_empty() {
                 (own, a)
             } else {
-                let lvl_of = |i: usize| crate::progression::zone_level(act, anchors[i].pos);
+                let lvl_of = |i: usize| {
+                    anchors[i].camp.and_then(|t| crate::mobs::mob_in(act, t)).map_or_else(
+                        || crate::progression::zone_level(act, anchors[i].pos),
+                        |d| crate::mobs::level_in(d, act),
+                    )
+                };
                 let fit: Vec<usize> = near.iter().copied().filter(|c| lvl_of(*c).abs_diff(level) <= 3).take(3).collect();
-                let pick = if fit.is_empty() { near[0] } else { fit[n % fit.len()] };
-                (anchors[pick].camp.unwrap_or(own), pick)
+                if fit.is_empty() {
+                    // No camp of this level nearby (a board by the inn):
+                    // proofs from this board's own quarry instead.
+                    (own, a)
+                } else {
+                    let pick = fit[n % fit.len()];
+                    (anchors[pick].camp.unwrap_or(own), pick)
+                }
             };
             let src_name = crate::mobs::mob_in(act, src).map(|m| m.name.clone()).unwrap_or_else(|| pretty(src));
             let collect_text = match variant {
@@ -959,8 +970,12 @@ mod tests {
                 assert!(!members.is_empty());
                 for e in members {
                     assert_eq!(e.level, lvl, "{}: {tag}", a.key);
-                    assert_eq!(e.max_health, 30 + 8 * lvl as i32, "{}: {tag} stats", a.key);
-                    assert_eq!(e.damage, 4 + lvl as i32);
+                    // A guard that stands in Eden's mercy region fights at half.
+                    let mercy = act == Act::Eden && sheltered(act, e.pos);
+                    let (hp, dmg) = (30 + 8 * lvl as i32, 4 + lvl as i32);
+                    let (hp, dmg) = if mercy { ((hp / 2).max(20), (dmg / 2).max(2)) } else { (hp, dmg) };
+                    assert_eq!(e.max_health, hp, "{}: {tag} stats", a.key);
+                    assert_eq!(e.damage, dmg);
                     assert_eq!(e.name.as_deref(), Some(def.name.as_str()));
                 }
                 for g in generated().iter().filter(|g| g.anchor == i) {
