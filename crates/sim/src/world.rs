@@ -128,9 +128,16 @@ fn cast_check(e: &Entity, ab_id: &str) -> Result<&'static Ability, &'static str>
 }
 
 /// Talent ids are `<class>_<branch>`; each has `TALENT_MAX_RANK` ranks.
-/// power: +4% damage/rank · toughness: +12 max HP/rank · spirit: +6% healing/rank.
+/// power: +1% damage/rank · toughness: +3 max HP/rank · spirit: +1.5% healing/rank.
+/// Beta 0.8 (CP-09): 20 ranks a branch (60 in all) at a quarter of the old
+/// per-rank effect, so every level-up's point can be spent up to level 60
+/// while a maxed branch gives what rank 5 used to (+20%, +60 HP, +30%).
 pub const TALENT_BRANCHES: [&str; 3] = ["power", "toughness", "spirit"];
-pub const TALENT_MAX_RANK: u32 = 5;
+pub const TALENT_MAX_RANK: u32 = 20;
+/// Per-rank effects (see above).
+pub const TALENT_POWER_PER_RANK: f32 = 0.01;
+pub const TALENT_SPIRIT_PER_RANK: f32 = 0.015;
+pub const TALENT_TOUGHNESS_HP: i32 = 3;
 
 fn damage_mult(sheet: &CharacterSheet) -> f32 {
     let rank = sheet
@@ -138,7 +145,7 @@ fn damage_mult(sheet: &CharacterSheet) -> f32 {
         .and_then(|c| sheet.talents.get(&format!("{}_power", c.as_str())))
         .copied()
         .unwrap_or(0);
-    1.0 + 0.04 * rank as f32
+    1.0 + TALENT_POWER_PER_RANK * rank as f32
 }
 
 fn heal_mult(sheet: &CharacterSheet) -> f32 {
@@ -147,7 +154,7 @@ fn heal_mult(sheet: &CharacterSheet) -> f32 {
         .and_then(|c| sheet.talents.get(&format!("{}_spirit", c.as_str())))
         .copied()
         .unwrap_or(0);
-    1.0 + 0.06 * rank as f32
+    1.0 + TALENT_SPIRIT_PER_RANK * rank as f32
 }
 
 /// Crafting recipes: (id, required (profession, skill), inputs, output).
@@ -460,7 +467,7 @@ pub fn base_max_health(s: &CharacterSheet) -> i32 {
         .filter_map(|i| item_def(i))
         .map(|d| d.hp)
         .sum();
-    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + 12 * tough as i32 + gear
+    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + TALENT_TOUGHNESS_HP * tough as i32 + gear
 }
 
 /// Set a player's maximum health to `base_max_health` (current health
@@ -2597,8 +2604,8 @@ impl World {
         let rank = *rank;
         s.talent_points -= 1;
         if talent.ends_with("_toughness") {
-            s.max_health += 12;
-            s.health = s.max_health.min(s.health + 12);
+            s.max_health += TALENT_TOUGHNESS_HP;
+            s.health = s.max_health.min(s.health + TALENT_TOUGHNESS_HP);
             e.max_health = s.max_health;
             e.health = e.health.max(s.health);
         }
@@ -4700,7 +4707,7 @@ mod tests {
         let hp_before = w.player_sheet(Act::Eden, pid).unwrap().max_health;
         w.learn_talent(Act::Eden, pid, "warrior_toughness").unwrap();
         let s = w.player_sheet(Act::Eden, pid).unwrap();
-        assert_eq!(s.max_health, hp_before + 12);
+        assert_eq!(s.max_health, hp_before + TALENT_TOUGHNESS_HP);
         assert_eq!(s.talent_points, 0);
         assert!(w.learn_talent(Act::Eden, pid, "mage_power").is_err(), "wrong class talent");
     }
