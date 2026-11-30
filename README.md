@@ -1,99 +1,72 @@
-# Antediluvia — Rust MMORPG Server
+# Antediluvia
 
-A full-fledged, **headless authoritative MMORPG backend** written in Rust. The
-server owns the entire game world; clients send *intents* and receive
-*snapshots*. Built as a Cargo workspace.
+A classic-style (pre-2010) MMORPG written in Rust: an authoritative game server,
+a Bevy client that runs natively on macOS and in the browser (WebAssembly), and
+a shared simulation crate.
 
-> Antediluvia's world is the antediluvian (pre-Flood) age, told across five acts:
-> **Eden → Hermon → Nephilim → Enoch → Flood**. Each act is an independent,
-> continuously-simulated zone.
+> The world is the antediluvian (pre-Flood) age, told across five acts:
+> **Eden (1-12) → Hermon (13-24) → Nephilim (25-36) → Enoch (37-48) → Flood (49-60)**.
 
-## Workspace layout
+**Play the open beta in your browser: https://batesai.org/play/**
+(progress may be reset during the beta; bugs to help@batesai.org)
+
+## What is in the game
+
+| Area | Systems |
+|------|---------|
+| Characters | Character builder (8 classes, 2 lineages, 200+ look options), levels 1-60, talents, rested XP |
+| Combat | 64 class abilities with icons, cast bars, cooldowns, auras (DoTs, HoTs, stuns, roots, shields), threat tables, targeting, crits and misses, floating combat text |
+| World | 5 acts with POIs, caves and dungeon bosses, day/night, flight masters, graveyards, sanctuaries |
+| Quests | Hand-authored story chains per act plus about 950 generated board quests |
+| Items | Rarity, durability and repair, vendors, crafting, bank, mail, trade, auction house |
+| Social | Parties, raids (40), guilds, chat channels, whispers, friends and ignore, /who, emotes, duels |
+| PvP | Opt-in flag, auto-flag near enemy capitals, honor, the Relic of Seth battleground |
+| Scale | Binary delta snapshots; 1,000 players on one screen measured at about 50 fps and 22 KB/s per client (loopback) |
+| Ops | Dev console and dev panel for allow-listed accounts, graceful shutdown, daily DB backups, safe deploy script |
+
+## Workspace
 
 | Crate | What it is |
 |-------|------------|
-| `crates/protocol` | Shared wire types (`ClientMsg` / `ServerMsg`, `Act`, `EntityState`, `CharacterSheet`). The message contract between server and any client. |
-| `crates/server` | The authoritative server: TCP/WebSocket acceptor, one task per connection, and a single fixed-tick **game loop** that owns the `World` and simulates every zone. SQLite persistence. |
-| `crates/test-client` | A thin headless bot client that logs in, hunts the nearest enemy, and prints world summaries — proves the loop end-to-end. |
+| `crates/protocol` | Wire types shared by server and clients (`ClientMsg`, `ServerMsg`, `PROTOCOL_VERSION`), binary snapshot codec |
+| `crates/sim` | The pure-Rust game simulation (world, AI, combat, quests, economy, travel). Compiles for wasm too |
+| `crates/server` | Authoritative server: WebSocket acceptor, one fixed-tick game loop that owns the `World`, SQLite persistence |
+| `crates/client-bevy` | The game client (native + wasm), including an embedded single-player mode |
+| `crates/test-client` | Headless tools: quest bot (`ANTEDILUVIA_QUEST=1`), 1,000-bot swarm, account checks |
 
-## Architecture
-
-```
- client ──ws──▶ connection task ──mpsc(GameCmd)──▶  ┌─────────────┐
- client ◀─ws── connection task ◀─mpsc(ServerMsg)──  │  game loop  │
-                                                    │  owns World │  ── 20 Hz tick
-                                                    │  (no locks) │  ── SQLite save
-                                                    └─────────────┘
-```
-
-- **Authoritative**: clients never set position. They send `Move{dx,dy}` /
-  `Attack`; the server integrates movement, runs enemy & wildlife AI, resolves
-  combat, awards XP, handles death/respawn, and broadcasts a full zone snapshot
-  each tick.
-- **Single-threaded sim**: the whole `World` lives in one task, reached only via
-  channels — no `Mutex` in the hot path, and the tick is deterministic given a
-  seed (`World::new(seed)` uses an internal xorshift RNG).
-- **Zones**: the five acts each run their own entity set; `Travel { act }` moves
-  a character between them.
-- **Persistence**: characters (position, level, XP, HP/MP, inventory) are stored
-  in SQLite on login, every ~10s, and on disconnect.
-
-## Public alpha shard
-
-A hosted shard runs the world continuously, so you don't have to run a server to
-play with other people:
-
-```
-ws://159.54.191.177:8787
-```
-
-Point the macOS client at it (the bundled `.app` otherwise spawns its own local
-server):
+## Run locally
 
 ```sh
-echo 'ws://159.54.191.177:8787' > ~/Library/Application\ Support/Antediluvia/server_url
-# or, per-launch:  ANTEDILUVIA_SERVER=ws://159.54.191.177:8787 open -a Antediluvia
+# server on ws://127.0.0.1:8787 (temp DB, allow bot names)
+ANTEDILUVIA_DB=/tmp/antediluvia.sqlite ANTEDILUVIA_ALLOW_RAW_NAMES=1 \
+  cargo run --release -p antediluvia-server
+
+# the game client against it (account id, character name, server URL)
+cargo run --release -p antediluvia-client-bevy -- local-0123456789abcdef0123456789abcdef Tester ws://127.0.0.1:8787
+
+# or fully offline, single player
+ANTEDILUVIA_LOCAL=1 cargo run --release -p antediluvia-client-bevy -- local-0123456789abcdef0123456789abcdef Tester local
+
+# a headless bot that plays the opening quest chain
+ANTEDILUVIA_QUEST=1 cargo run --release -p antediluvia-test-client --bin antediluvia-client -- Questbot ws://127.0.0.1:8787
 ```
 
-It's a 1-core / 1 GB Oracle Always Free box — sized for a handful of alpha
-players, not the 1,000-player load the server is benchmarked at. Characters
-persist across restarts. Plain `ws://` for now: browser clients need `wss://`,
-which is waiting on a DNS name and a TLS cert.
+Tests: `cargo test --release -p antediluvia-sim -- --test-threads=1`, and the same for
+`antediluvia-server`, `antediluvia-protocol` and `antediluvia-client-bevy --bins`.
 
-## Run (locally)
+## Builds and releases
 
-```sh
-# terminal 1 — server
-cargo run -p antediluvia-server            # listens ws://127.0.0.1:8787
-#   ANTEDILUVIA_BIND=0.0.0.0:8787  ANTEDILUVIA_DB=world.sqlite  to override
+| Build | How |
+|-------|-----|
+| Browser client | `scripts/build_web.sh` then `scripts/package_web.sh --upload <tag>`; the website pins the bundle in its `play.lock.json` |
+| macOS app | `scripts/make_app.sh` (defaults to the public world at `wss://batesai.org/ws`; the first launch needs right-click > Open because the app is ad-hoc signed) |
+| Game server | `deploy/deploy_prod.sh <git-ref>` (backup, `--check-db`, rollback); `--dev` for staging |
 
-# terminal 2 — a bot
-cargo run -p antediluvia-client -- Adam    # logs in, hunts enemies
-cargo run -p antediluvia-client -- Eve     # a second concurrent player
-```
+The full release runbook is `docs/beta/RELEASE.md`. Current status and next steps
+are in the newest `docs/beta/HANDOFF_*.md`.
 
-## Protocol (JSON over WebSocket, one message per frame)
-
-Client → Server: `login`, `move`, `attack`, `travel`, `chat`, `ping`
-Server → Client: `welcome`, `login_rejected`, `snapshot`, `stats`, `chat`, `notice`, `pong`
-
-Binary framing / delta-compressed snapshots are the next optimization; the enum
-contract in `crates/protocol` stays the same.
-
-## Status
-
-Playable networked MMORPG (MVP). Done & verified: authoritative server (auth +
-persistence, 5 zones, AI, combat, XP, death/respawn, travel, chat),
-**area-of-interest snapshots**, **resource harvesting**, and a **networked Bevy
-client** (`crates/client-bevy`) that renders the server world. Server has unit
-tests (`cargo test -p antediluvia-server`).
-
-Deliberately deferred: real password auth (name-only today), binary/delta
-snapshot compression (AoI bounds bandwidth for now), NPC quests, client sprite
-polish (draws colored circles). See `PROJECT.md` for the full breakdown.
-
-## Licence & contact
+## Licence and contact
 
 Copyright (c) 2026 Daniel Bates / Bates LLC. All rights reserved.
-Licensed under PolyForm Noncommercial 1.0.0 with a 10% commercial-revenue
-rider — see `LICENSE`. Commercial use: help@batesai.org · https://batesai.org
+Source-available under PolyForm Noncommercial 1.0.0 with a 10% commercial-revenue
+rider (see `LICENSE`). Commercial use: help@batesai.org · https://batesai.org

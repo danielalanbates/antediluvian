@@ -15,7 +15,36 @@ pub const WORLD_BOUNDS: f32 = 3600.0;
 
 /// Protocol version. Bump on any breaking change to the enums below; the server
 /// rejects a `Login` whose `proto` does not match.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
+
+/// One aura in `ServerMsg::Auras`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuraInfo {
+    /// "dot", "hot", "stun", "root", "slow", "taunt", "weaken", "expose",
+    /// "might", "guard", "haste" or "shield".
+    pub kind: String,
+    /// Ability id that applied it (its icon).
+    pub ability: String,
+    /// Seconds left.
+    pub secs: f32,
+    /// Put there by the receiving player.
+    #[serde(default)]
+    pub mine: bool,
+}
+
+/// Flags on `ServerMsg::CombatText` (floating combat text).
+pub mod fct {
+    /// A critical strike (x1.5).
+    pub const CRIT: u8 = 1;
+    /// The blow missed (or was dodged): amount is 0.
+    pub const MISS: u8 = 2;
+    /// A heal, not damage.
+    pub const HEAL: u8 = 4;
+    /// A shield soaked the whole blow.
+    pub const ABSORB: u8 = 8;
+    /// A damage-over-time tick.
+    pub const DOT: u8 = 16;
+}
 
 /// A broadcast combat event, for client-side animation of *remote* entities
 /// (swings, casts, hits, deaths). Purely cosmetic — carries no game state.
@@ -487,6 +516,13 @@ pub enum ClientMsg {
     BgLeave,
     /// Buy a battlemaster ware for honor (at an inn).
     BgBuy { item: String },
+    // ── beta 0.8 (protocol 18) ──────────────────────────────────────────
+    /// Select a target (or clear it with `None`): abilities aimed at a foe
+    /// use it when it is in range, melee turns to it, heals land on it when
+    /// it is a party or battleground teammate.
+    Target { id: Option<EntityId> },
+    /// Ask for your guild's roster (answered with `GuildInfo`).
+    GuildRoster,
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -518,7 +554,13 @@ pub enum ServerMsg {
     /// Current auction-house listings (reply to `AuctionBrowse`).
     Auctions { listings: Vec<AuctionListing> },
     /// Guild roster (on join/create/query).
-    GuildInfo { name: String, members: Vec<String> },
+    GuildInfo {
+        name: String,
+        members: Vec<String>,
+        /// Per member: online now (beta 0.8; empty from older servers).
+        #[serde(default)]
+        online: Vec<bool>,
+    },
     /// Current party roster (empty = left/disbanded) (P1).
     PartyInfo { members: Vec<String> },
     /// A combat event in the player's zone: `src` swung/cast/was hit/died.
@@ -530,6 +572,11 @@ pub enum ServerMsg {
     /// One of the player's abilities fired (B03): start its `cooldown` sweep
     /// (and the global cooldown) on the action bar.
     AbilityUsed { ability: String, cooldown: f32 },
+    /// Floating combat text: a blow or heal you dealt or took (beta 0.8).
+    /// `flags` are `fct::*`; a miss has amount 0.
+    CombatText { src: EntityId, dst: EntityId, amount: i32, flags: u8 },
+    /// Current auras on `entity` (you, or something you put an aura on).
+    Auras { entity: EntityId, auras: Vec<AuraInfo> },
     Pong,
     // ── beta-server-track (B05/B06/B07/B08) ─────────────────────────────
     /// Generated quests posted at the POI/cave the player stands in.

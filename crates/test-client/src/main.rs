@@ -272,7 +272,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     break;
                 }
             }
-            ServerMsg::GuildInfo { name, members } => {
+            ServerMsg::GuildInfo { name, members, .. } => {
                 println!("[guild] <{name}> members: {}", members.join(", "));
             }
             ServerMsg::PartyInfo { members } => {
