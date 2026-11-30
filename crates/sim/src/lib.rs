@@ -4,6 +4,7 @@ pub mod abilities;
 pub mod aoi;
 pub mod caves;
 pub mod economy;
+pub mod gear;
 pub mod mobs;
 pub mod names;
 pub mod pois;

@@ -33,6 +33,50 @@ pub enum GameCmd {
     Shutdown { done: tokio::sync::oneshot::Sender<usize> },
 }
 
+/// A guild's roster with who is online right now.
+fn guild_info(conns: &HashMap<u64, Conn>, db: &Db, guild: &str) -> ServerMsg {
+    let members = db.guild_members(guild).unwrap_or_default();
+    let online = members
+        .iter()
+        .map(|m| {
+            conns
+                .values()
+                .any(|c| c.logged_in && c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(m)))
+        })
+        .collect();
+    ServerMsg::GuildInfo { name: guild.to_string(), members, online }
+}
+
+/// Rejected logins allowed on one socket before it is closed.
+const MAX_LOGIN_FAILS: u8 = 5;
+
+/// Account ids a NEW account may use: `web_` + 8 or 32 lowercase hex (the
+/// browser), `local-` + a UUID (the macOS launcher), or tooling ids
+/// (`test_`/`swarm_`/`track_`/`probe_` prefixes) of 6-64 safe characters.
+fn account_id_ok(id: &str) -> bool {
+    let hex = |s: &str| s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    if let Some(h) = id.strip_prefix("web_") {
+        return (h.len() == 8 || h.len() == 32) && hex(h);
+    }
+    if let Some(u) = id.strip_prefix("local-") {
+        // uuidgen output (36 with dashes) or the launcher's od fallback (32 hex).
+        return (u.len() == 36 || u.len() == 32) && u.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    }
+    let tooling = ["test_", "swarm_", "track_", "probe_"].iter().any(|p| id.starts_with(p));
+    tooling && (6..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Test servers (bots, swarms, gates) may create characters with raw names.
+fn raw_names_allowed() -> bool {
+    std::env::var("ANTEDILUVIA_ALLOW_RAW_NAMES").map(|v| v == "1").unwrap_or(false)
+}
+
+/// The account id is the player's only credential: logs keep a short prefix.
+fn redact(id: &str) -> String {
+    let head: String = id.chars().take(8).collect();
+    format!("{head}..({} chars)", id.chars().count())
+}
+
 /// What online players read when the server stops (a deploy or restart).
 const SHUTDOWN_NOTICE: &str = "The server is restarting. Your progress is saved; refresh in a minute to play on.";
 
@@ -71,6 +115,11 @@ struct Conn {
     wire: u8,
     /// Binary wire: the client asked for a keyframe (`Resync`).
     resync: bool,
+    /// Account id this connection logged in with (empty before login).
+    account: String,
+    /// Rejected login attempts on this socket; the socket is closed at
+    /// `MAX_LOGIN_FAILS` (each attempt costs a DB read on the game loop).
+    login_fails: u8,
 }
 
 impl Conn {
@@ -110,8 +159,17 @@ async fn main() -> anyhow::Result<()> {
 
     let (tx, rx) = mpsc::unbounded_channel::<GameCmd>();
 
-    // Game loop task.
-    let _game = tokio::spawn(game_loop(rx, db));
+    // A panic anywhere is logged through tracing (journald) first.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("panic: {info}");
+        default_hook(info);
+    }));
+
+    // Game loop task. If it ever ends (a panic), the process exits so
+    // systemd restarts it; a server that accepts sockets with no game loop
+    // behind them would otherwise look alive forever.
+    let mut game = tokio::spawn(game_loop(rx, db));
 
     // Acceptor.
     let listener = TcpListener::bind(&bind).await?;
@@ -122,6 +180,10 @@ async fn main() -> anyhow::Result<()> {
     loop {
         let (stream, _addr) = tokio::select! {
             _ = &mut shutdown => break,
+            r = &mut game => {
+                tracing::error!("game loop ended unexpectedly: {r:?}; exiting for a restart");
+                std::process::exit(1);
+            }
             r = listener.accept() => match r {
                 Ok(p) => p,
                 Err(e) => {
@@ -201,6 +263,7 @@ fn shutdown_all(
 
 async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::Result<()> {
     let mut world = World::new(0xA17E_D17Eu64);
+    world.rolls = true; // crits and misses (off in unit tests)
     let mut conns: HashMap<u64, Conn> = HashMap::new();
     let mut active_names: HashSet<String> = HashSet::new();
 
@@ -340,6 +403,8 @@ fn handle_cmd(
                 pending_party_invite: None,
                 wire: antediluvia_protocol::wire::WIRE_JSON,
                 resync: false,
+                account: String::new(),
+                login_fails: 0,
             });
         }
         GameCmd::Disconnect { id } => {
@@ -408,9 +473,14 @@ fn handle_client_msg(
     match msg {
         ClientMsg::Login { proto, apple_id, character_name, create, wire } => {
             let apple_id = apple_id.trim().to_string();
-            let reject = |conns: &HashMap<u64, Conn>, reason: &str| {
-                if let Some(c) = conns.get(&id) {
+            let reject = |conns: &mut HashMap<u64, Conn>, reason: &str| {
+                if let Some(c) = conns.get_mut(&id) {
                     c.send(ServerMsg::LoginRejected { reason: reason.into() });
+                    c.login_fails = c.login_fails.saturating_add(1);
+                    if c.login_fails >= MAX_LOGIN_FAILS {
+                        // Dropping the sender closes the socket.
+                        conns.remove(&id);
+                    }
                 }
             };
             if proto != PROTOCOL_VERSION {
@@ -420,6 +490,25 @@ fn handle_client_msg(
             }
             if conns.get(&id).map(|c| c.logged_in).unwrap_or(false) {
                 return reject(conns, "already logged in");
+            }
+
+            // Same account already online on another socket (a second tab, or
+            // a reconnect before the dead socket timed out): that session
+            // ends, saving through the normal disconnect path, and this one
+            // takes over with the freshly saved character.
+            if !apple_id.is_empty() {
+                let old: Vec<u64> = conns
+                    .iter()
+                    .filter(|(cid, c)| **cid != id && c.logged_in && c.account == apple_id)
+                    .map(|(cid, _)| *cid)
+                    .collect();
+                for old_id in old {
+                    if let Some(c) = conns.get(&old_id) {
+                        c.send(ServerMsg::Notice { text: "You logged in from another window; this one is now disconnected.".into() });
+                    }
+                    tracing::info!(conn = old_id, new_conn = id, "session taken over by a new login");
+                    handle_cmd(GameCmd::Disconnect { id: old_id }, world, conns, active_names, db);
+                }
             }
 
             // Load or create the character via the account id (the
@@ -446,6 +535,13 @@ fn handle_client_msg(
                     s
                 },
                 Ok(None) => {
+                    // A NEW account must carry a real id: the browser makes
+                    // web_<32 hex> (older builds web_<8 hex>), the launcher
+                    // local-<uuid>. Existing rows keep logging in whatever
+                    // they look like.
+                    if !account_id_ok(&apple_id) && !dev_accounts().contains(&apple_id) {
+                        return reject(conns, "invalid account id - refresh the page");
+                    }
                     // No character on this account: the builder must create
                     // one (C13). The legacy character_name path still works
                     // for headless test tooling.
@@ -473,6 +569,16 @@ fn handle_client_msg(
                         // tooling) get a stable look from their name, so a
                         // crowd of them is not a crowd of clones.
                         (None, Some(n)) => {
+                            // Raw names (no builder) follow the same rules
+                            // unless this is a dev account or a test server.
+                            let n = if dev_accounts().contains(&apple_id) || raw_names_allowed() {
+                                n
+                            } else {
+                                match antediluvia_sim::names::validate_name(&n) {
+                                    Ok(v) => v,
+                                    Err(why) => return reject(conns, why),
+                                }
+                            };
                             let seed = antediluvia_protocol::Look::seed_for_name(&n);
                             let look = antediluvia_protocol::Look::random(seed).pack();
                             (n, None, None, [(seed % 4) as u32, 0, 0], look)
@@ -523,6 +629,8 @@ fn handle_client_msg(
                 c.is_dev = is_dev;
                 c.wire = wire.min(antediluvia_protocol::wire::WIRE_BINARY);
                 c.resync = true;
+                c.account = apple_id.clone();
+                c.login_fails = 0;
                 c.send(ServerMsg::Welcome { entity_id, character: sheet, is_dev });
                 if newborn {
                     // Prologue (Gen 3): every mortal's story starts at the
@@ -530,7 +638,23 @@ fn handle_client_msg(
                     c.send(ServerMsg::Notice { text: "The gate of the garden closes behind you, and the flaming sword turns every way. You are clothed in skins - mercy's first gift. A Sentinel waits by the gate; the road runs west.".into() });
                 }
             }
-            tracing::info!(conn = id, %name, act = act.as_str(), "login (account={apple_id})");
+            tracing::info!(conn = id, %name, act = act.as_str(), "login (account={})", redact(&apple_id));
+        }
+        ClientMsg::Target { id: target } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            world.set_target(act, ent, target);
+        }
+        ClientMsg::GuildRoster => {
+            let guild = conns.get(&id).and_then(|c| c.guild.clone());
+            match guild {
+                Some(g) => {
+                    let msg = guild_info(conns, db, &g);
+                    if let Some(c) = conns.get(&id) {
+                        c.send(msg);
+                    }
+                }
+                None => notice(conns, id, "You are not in a guild.".into()),
+            }
         }
         ClientMsg::Move { dx, dy } => {
             if let Some(c) = conns.get(&id) {
@@ -548,8 +672,15 @@ fn handle_client_msg(
         }
         ClientMsg::Travel { act } => {
             // Move the player's persistent sheet to the new zone entry point.
+            // CP-01: a free jump to any act is a developer tool; everyone
+            // else flies from the flight master (`FlightTake`), which checks
+            // the act unlock and the level gate.
             let (old_act, ent) = match conns.get(&id) {
-                Some(c) if c.logged_in => (c.act, c.entity),
+                Some(c) if c.logged_in && c.is_dev => (c.act, c.entity),
+                Some(c) if c.logged_in => {
+                    tracing::warn!(conn = id, "non-dev Travel ignored");
+                    return notice(conns, id, "Lands are reached by the flight master at the inn.".into());
+                }
                 _ => return,
             };
             let Some(ent) = ent else { return };
@@ -788,9 +919,8 @@ fn handle_client_msg(
                     if let Some(c) = conns.get_mut(&id) {
                         c.guild = Some(gname.clone());
                     }
-                    let members = db.guild_members(&gname).unwrap_or_default();
                     if let Some(c) = conns.get(&id) {
-                        c.send(ServerMsg::GuildInfo { name: gname, members });
+                        c.send(guild_info(conns, db, &gname));
                     }
                     notice(conns, id, "Guild founded.".into());
                 }
@@ -850,9 +980,8 @@ fn handle_client_msg(
             if let Some(c) = conns.get_mut(&id) {
                 c.guild = Some(guild.clone());
             }
-            let members = db.guild_members(&guild).unwrap_or_default();
             if let Some(c) = conns.get(&id) {
-                c.send(ServerMsg::GuildInfo { name: guild.clone(), members });
+                c.send(guild_info(conns, db, &guild));
             }
             // Tell the guild.
             for c in conns.values() {
@@ -1014,6 +1143,9 @@ fn handle_client_msg(
                 Ok((gm, rm, rowner)) => {
                     notice(conns, id, gm);
                     notice(conns, rowner, rm);
+                    // Both sides at once, so a crash cannot duplicate or lose it.
+                    save_now(world, conns, db, id);
+                    save_now(world, conns, db, rowner);
                     send_stats(world, conns, rowner);
                 }
                 Err(t) => notice(conns, id, t),
@@ -1029,6 +1161,9 @@ fn handle_client_msg(
                 Ok((gm, rm, rowner)) => {
                     notice(conns, id, gm);
                     notice(conns, rowner, rm);
+                    // Both sides at once, so a crash cannot duplicate or lose it.
+                    save_now(world, conns, db, id);
+                    save_now(world, conns, db, rowner);
                     send_stats(world, conns, rowner);
                 }
                 Err(t) => notice(conns, id, t),
@@ -1065,8 +1200,13 @@ fn handle_client_msg(
             world.mail_debit(act, ent, item.as_deref(), gold);
             if let Err(e) = db.mail_send(&to, &from, item.as_deref(), gold) {
                 tracing::error!("mail_send: {e}");
+                // Put it back: nothing was sent.
+                let _ = world.mail_credit(act, ent, item.as_deref(), gold);
                 return notice(conns, id, "Server error sending mail.".into());
             }
+            // The letter is committed: save the sender now, or a crash in the
+            // next 10 s would leave the item both in the mail and the bags.
+            save_now(world, conns, db, id);
             notice(conns, id, format!("Mail sent to {to}."));
             send_stats(world, conns, id);
             // Instant delivery ping if they're online.
@@ -1085,11 +1225,17 @@ fn handle_client_msg(
             match db.mail_take(&me, 10) {
                 Ok(mails) if mails.is_empty() => notice(conns, id, "No mail.".into()),
                 Ok(mails) => {
-                    for (from, item, gold) in mails {
+                    let mut it = mails.into_iter();
+                    while let Some((from, item, gold)) = it.next() {
                         let ok = world.mail_credit(act, ent, item.as_deref(), gold);
                         if !ok {
-                            // Bags full: return to sender's mailbox.
+                            // Bags full: this letter and every one after it
+                            // (already taken from the DB) go back into the
+                            // player's own mailbox.
                             let _ = db.mail_send(&me, &from, item.as_deref(), gold);
+                            for (f, i, g) in it.by_ref() {
+                                let _ = db.mail_send(&me, &f, i.as_deref(), g);
+                            }
                             notice(conns, id, "Bags full - remaining mail kept at the inn.".into());
                             break;
                         }
@@ -1100,6 +1246,9 @@ fn handle_client_msg(
                         };
                         notice(conns, id, format!("Mail from {from}: {what}."));
                     }
+                    // The mail rows are gone from the DB: save the sheet now
+                    // so a crash cannot lose what was just delivered.
+                    save_now(world, conns, db, id);
                     send_stats(world, conns, id);
                 }
                 Err(e) => {
@@ -1308,6 +1457,56 @@ fn dispatch_events(
             }
             continue;
         }
+        // Floating combat text goes only to the two owners involved.
+        if let SimEvent::CombatText { src, dst, amount, flags, src_owner, dst_owner, .. } = ev {
+            let mut sent: Option<u64> = None;
+            for o in [src_owner, dst_owner].into_iter().flatten() {
+                if sent == Some(o) {
+                    continue; // a self-heal: once is enough
+                }
+                sent = Some(o);
+                if let Some(c) = conns.get(&o) {
+                    if c.logged_in {
+                        c.send(ServerMsg::CombatText { src, dst, amount, flags });
+                    }
+                }
+            }
+            continue;
+        }
+        // Aura lists: to the entity's owner and to every player who put an
+        // aura on it (so a target frame can show your DoTs).
+        if let SimEvent::AurasChanged { act, entity } = ev {
+            let list = world.auras_of(act, entity);
+            let mut to: Vec<u64> = Vec::new();
+            if let Some(o) = world.owner_of(act, entity) {
+                to.push(o);
+            }
+            for (_, _, _, src) in &list {
+                if let Some(o) = world.owner_of(act, *src) {
+                    if !to.contains(&o) {
+                        to.push(o);
+                    }
+                }
+            }
+            for o in to {
+                let Some(c) = conns.get(&o) else { continue };
+                if !c.logged_in {
+                    continue;
+                }
+                let me = c.entity;
+                let auras = list
+                    .iter()
+                    .map(|(k, ab, secs, src)| antediluvia_protocol::AuraInfo {
+                        kind: k.wire_name().into(),
+                        ability: (*ab).into(),
+                        secs: *secs,
+                        mine: Some(*src) == me,
+                    })
+                    .collect();
+                c.send(ServerMsg::Auras { entity, auras });
+            }
+            continue;
+        }
         // Death → home inn (v0.5.0). The player already respawned at the death
         // act's inn inside the sim; if their home is a different act, migrate
         // them there (same path as Travel) and re-Welcome under the new id.
@@ -1359,7 +1558,7 @@ fn dispatch_events(
             SimEvent::CastStart { owner, .. } => *owner,
             SimEvent::AbilityUsed { owner, .. } => *owner,
             SimEvent::Vitals { owner } => *owner,
-            SimEvent::Combat { .. } => unreachable!(),
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
         };
         let Some(c) = conns.get(&owner) else { continue };
         match ev {
@@ -1385,7 +1584,7 @@ fn dispatch_events(
                 c.send(ServerMsg::AbilityUsed { ability: ability.to_string(), cooldown });
             }
             SimEvent::Vitals { .. } => {} // just the refreshed stat block below
-            SimEvent::Combat { .. } => unreachable!(),
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
         }
         if let Some(ent) = c.entity {
             if let Some(sheet) = world.player_sheet(c.act, ent) {
@@ -1481,6 +1680,30 @@ fn broadcast_snapshots(world: &World, conns: &mut HashMap<u64, Conn>, hub: &mut 
     }
 }
 
+/// A player on the battleground is saved at their pre-match spot with their
+/// own PvP flag, never at the arena (see `bg::return_of`).
+fn bg_home(sheet: &mut antediluvia_protocol::CharacterSheet, id: u64) {
+    if let Some((act, x, y, pvp)) = bg::return_of(id) {
+        sheet.act = act;
+        sheet.x = x;
+        sheet.y = y;
+        sheet.pvp = pvp;
+    }
+}
+
+/// Save one online character right away (after mail and trades).
+fn save_now(world: &World, conns: &HashMap<u64, Conn>, db: &Db, id: u64) {
+    let Some(c) = conns.get(&id) else { return };
+    if let (true, Some(ent)) = (c.logged_in, c.entity) {
+        if let Some(mut sheet) = world.player_sheet(c.act, ent) {
+            bg_home(&mut sheet, id);
+            if let Err(e) = db.save(&sheet, None) {
+                tracing::error!("save_now: {e}");
+            }
+        }
+    }
+}
+
 /// Ticks between two saves of the same character (10 s).
 const SAVE_PERIOD: u64 = TICK_HZ * 10;
 
@@ -1492,11 +1715,42 @@ fn save_slice(world: &World, conns: &HashMap<u64, Conn>, db: &Db, ticks: u64) {
             continue;
         }
         if let (true, Some(ent)) = (c.logged_in, c.entity) {
-            if let Some(sheet) = world.player_sheet(c.act, ent) {
+            if let Some(mut sheet) = world.player_sheet(c.act, ent) {
+                bg_home(&mut sheet, *id);
                 if let Err(e) = db.save(&sheet, None) {
                     tracing::error!("periodic save: {e}");
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod login_rules_tests {
+    use super::*;
+
+    #[test]
+    fn new_account_ids_must_look_like_a_real_client() {
+        assert!(account_id_ok("web_0123456789abcdef0123456789abcdef"));
+        assert!(account_id_ok("web_deadbeef")); // older browser builds
+        assert!(account_id_ok("local-123e4567-e89b-12d3-a456-426614174000"));
+        assert!(account_id_ok("local-0123456789abcdef0123456789abcdef"));
+        assert!(account_id_ok("test_graceful_01"));
+        assert!(account_id_ok("swarm_12"));
+        assert!(!account_id_ok(""));
+        assert!(!account_id_ok("you"));
+        assert!(!account_id_ok("web_XYZ"));
+        assert!(!account_id_ok("web_0123456789ABCDEF0123456789ABCDEF")); // upper hex is not what clients make
+        assert!(!account_id_ok("local-not-a-uuid"));
+        assert!(!account_id_ok("test_has spaces"));
+    }
+
+    #[test]
+    fn logs_never_carry_the_whole_account_id() {
+        let id = "web_0123456789abcdef0123456789abcdef";
+        let r = redact(id);
+        assert!(!r.contains(id));
+        assert!(r.starts_with("web_0123"));
+        assert!(r.ends_with("(36 chars)"));
     }
 }
