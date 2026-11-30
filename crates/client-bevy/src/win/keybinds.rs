@@ -3,6 +3,10 @@
 //! command. The keybinds window (K), the Escape menu's help and `/help` all
 //! read these tables, so the three can never disagree.
 
+use bevy::prelude::*;
+
+use super::{card, text, Ctx, GOLD, TEXT, TEXT_DIM};
+
 /// (keys, what they do).
 pub const BINDINGS: &[(&str, &str)] = &[
     ("W A S D / arrows", "move (camera-relative)"),
@@ -76,6 +80,35 @@ pub fn menu_help() -> String {
     }
     s.push_str("Type /help in chat for every command; K opens the full list.");
     s
+}
+
+/// One table row: the keys (or usage) on the left, what it does beside it.
+fn entry(c: &mut ChildBuilder, left: &str, right: &str) {
+    c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(10.0), ..default() }).with_children(|r| {
+        r.spawn(Node { width: Val::Px(170.0), flex_shrink: 0.0, ..default() })
+            .with_children(|k| text(k, left, 12.0, GOLD));
+        r.spawn(Node { flex_shrink: 1.0, ..default() }).with_children(|k| text(k, right, 12.0, TEXT));
+    });
+}
+
+/// The keybinds window (K): every key, then every chat command. The body
+/// scrolls; the wheel or a drag on the title moves around.
+pub(crate) fn build(p: &mut ChildBuilder, _ctx: &Ctx) {
+    text(p, "Keys", 14.0, GOLD);
+    card(p, |c| {
+        for (k, what) in BINDINGS {
+            entry(c, k, what);
+        }
+    });
+    text(p, "Chat commands (Enter, then type; items by name or id)", 14.0, GOLD);
+    card(p, |c| {
+        for (usage, what) in COMMANDS {
+            c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|r| {
+                text(r, *usage, 12.0, GOLD);
+                text(r, format!("    {what}"), 11.0, TEXT_DIM);
+            });
+        }
+    });
 }
 
 #[cfg(test)]
