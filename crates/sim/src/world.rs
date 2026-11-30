@@ -412,6 +412,34 @@ pub fn item_def(id: &str) -> Option<&'static ItemDef> {
     ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def))
 }
 
+/// CL-18: a character's maximum health from first principles: 100, the
+/// class kit, 15 a level, 12 a Toughness rank, and the health of every
+/// worn piece that is not broken. (Equip used to add and subtract item
+/// health as pieces changed hands, so the starting skins' +15, put on
+/// without an equip, never counted.)
+pub fn base_max_health(s: &CharacterSheet) -> i32 {
+    let class_hp = s.class.map(|c| class_base(c).0).unwrap_or(0);
+    let tough: u32 = s.talents.iter().filter(|(k, _)| k.ends_with("_toughness")).map(|(_, r)| *r).sum();
+    let gear: i32 = s
+        .equipment
+        .values()
+        .filter(|i| !crate::durability::is_broken(s, i))
+        .filter_map(|i| item_def(i))
+        .map(|d| d.hp)
+        .sum();
+    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + 12 * tough as i32 + gear
+}
+
+/// Set a player's maximum health to `base_max_health` (current health
+/// clamped, never raised) and mirror it on the entity.
+pub(crate) fn sync_max_health(e: &mut Entity) {
+    let Some(s) = e.sheet.as_mut() else { return };
+    s.max_health = base_max_health(s);
+    s.health = s.health.min(s.max_health);
+    e.max_health = s.max_health;
+    e.health = e.health.min(e.max_health);
+}
+
 fn gear_bonus(sheet: &CharacterSheet) -> (i32, i32) {
     let mut melee = 0;
     let mut spell = 0;
@@ -942,6 +970,12 @@ impl World {
         // CP-01: saves that finished an act finale before the unlock rule
         // existed get the next act's inn on their flight map.
         crate::travel::grant_act_unlocks(&mut sheet);
+        // CL-18: saves made while worn health went uncounted (the starting
+        // skins) get it now. Raise-only: a login never takes health away.
+        let owed = base_max_health(&sheet);
+        if sheet.max_health < owed {
+            sheet.max_health = owed;
+        }
         // Saves from before B03 have no stamina pool: start them full.
         if sheet.max_stamina <= 0 {
             sheet.max_stamina = STAMINA_MAX;
@@ -2155,13 +2189,14 @@ impl World {
             return Err("You have already chosen a class.".into());
         }
         s.class = Some(class);
-        let (hp, mana) = class_base(class);
-        s.max_health += hp;
-        s.health = s.max_health;
+        let (_, mana) = class_base(class);
         s.max_mana += mana;
         s.mana = s.max_mana;
-        e.max_health = s.max_health;
-        e.health = s.health;
+        sync_max_health(e);
+        if let Some(s) = e.sheet.as_mut() {
+            s.health = s.max_health;
+        }
+        e.health = e.max_health;
         e.tag = Some(class.as_str().to_string());
         Ok(format!("You are now a {}.", class.as_str()))
     }
@@ -2317,15 +2352,10 @@ impl World {
         }
         s.inventory.remove(idx);
         if let Some(old) = s.equipment.insert(def.slot.to_string(), item.to_string()) {
-            if let Some(old_def) = item_def(&old) {
-                s.max_health -= old_def.hp;
-            }
             s.inventory.push(old);
         }
-        s.max_health += def.hp;
-        s.health = s.health.min(s.max_health);
-        e.max_health = s.max_health;
-        e.health = s.health;
+        // CL-18: recomputed, not added and subtracted.
+        sync_max_health(e);
         Ok(format!("You equip the {item}."))
     }
 
@@ -2952,11 +2982,11 @@ impl World {
         if let Some(e) = self.entity_mut(act, id) {
             if let Some(s) = e.sheet.as_mut() {
                 let level = level.clamp(1, 60);
-                let (hp, mana) = s.class.map(class_base).unwrap_or((0, 0));
+                let (_, mana) = s.class.map(class_base).unwrap_or((0, 0));
                 s.level = level;
                 s.xp = 0;
                 s.max_xp = crate::progression::xp_to_next(level);
-                s.max_health = 100 + hp + (level as i32 - 1) * 15;
+                s.max_health = base_max_health(s); // CL-18: gear and talents count
                 s.health = s.max_health;
                 s.max_mana = 50 + mana + (level as i32 - 1) * 8;
                 s.mana = s.max_mana;
@@ -4319,7 +4349,7 @@ mod tests {
         w.queue_attack(Act::Eden, a);
         w.step();
         let b_hp = w.zones[&Act::Eden].entities[&b].health;
-        assert_eq!(b_hp, 100, "unflagged players must be immune to PvP damage");
+        assert_eq!(b_hp, 115, "unflagged players must be immune to PvP damage");
         // Duel on: damage lands, and the loser ends at 1 HP, never dead.
         assert!(w.start_duel(Act::Eden, a, b));
         let mut b_hp_last = b_hp;
@@ -5085,6 +5115,8 @@ pub fn new_character_with(
     equipment.insert("chest".to_string(), "animal_skins".to_string());
     // A class picked in the builder gets the same base kit as `select_class`.
     let (hp, mana) = class.map(class_base).unwrap_or((0, 0));
+    // CL-18: the skins' health counts from the first breath.
+    let hp = hp + item_def("animal_skins").map_or(0, |d| d.hp);
     CharacterSheet {
         name: name.to_string(),
         class,
