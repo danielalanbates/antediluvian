@@ -29,7 +29,7 @@
   },
   "xp": 270,
   "gold": 15,
-  "item": null,
+  "item": "wool_shepherds_cloak",
   "requires": "eden_sons_of_nod",
   "min_level": 5,
   "side": false
@@ -102,7 +102,7 @@
   },
   "xp": 640,
   "gold": 35,
-  "item": null,
+  "item": "havilah_gold_circlet",
   "requires": "eden_ashes_of_the_cherubim",
   "min_level": 10,
   "side": false
@@ -156,7 +156,7 @@
   },
   "xp": 810,
   "gold": 41,
-  "item": null,
+  "item": "frost_rimed_cap",
   "requires": "hermon_the_cry_of_the_earth",
   "min_level": 18,
   "side": false
@@ -212,7 +212,7 @@
   },
   "xp": 1610,
   "gold": 59,
-  "item": null,
+  "item": "mantle_of_enochs_vigil",
   "requires": "hermon_the_mourners_of_abel_main",
   "min_level": 22,
   "side": false
@@ -266,7 +266,7 @@
   },
   "xp": 1720,
   "gold": 65,
-  "item": null,
+  "item": "red_dust_cloak",
   "requires": "nephilim_the_blood_of_beasts",
   "min_level": 30,
   "side": false
@@ -321,7 +321,7 @@
   },
   "xp": 3010,
   "gold": 81,
-  "item": null,
+  "item": "helm_of_ohyahs_dream",
   "requires": "nephilim_the_war_bands_of_gilgamesh",
   "min_level": 33,
   "side": false
@@ -375,7 +375,7 @@
   },
   "xp": 3020,
   "gold": 89,
-  "item": null,
+  "item": "ash_filter_mask",
   "requires": "enoch_the_ink_of_penemue",
   "min_level": 42,
   "side": false
@@ -430,7 +430,7 @@
   },
   "xp": 5100,
   "gold": 105,
-  "item": null,
+  "item": "mantle_of_methuselah",
   "requires": "enoch_the_forges_of_tubal_cain",
   "min_level": 45,
   "side": false
@@ -484,7 +484,7 @@
   },
   "xp": 4700,
   "gold": 113,
-  "item": null,
+  "item": "oilskin_mantle",
   "requires": "flood_pitch_within_and_without",
   "min_level": 54,
   "side": false
@@ -539,7 +539,7 @@
   },
   "xp": 7780,
   "gold": 129,
-  "item": null,
+  "item": "cloak_of_the_dove",
   "requires": "flood_the_waters_prevailed",
   "min_level": 57,
   "side": false
