@@ -2187,7 +2187,7 @@ fn receive_from_server(
                 session.time_of_day = time_of_day;
                 latest = Some(entities);
             }
-            ServerMsg::GuildInfo { name, members } => {
+            ServerMsg::GuildInfo { name, members, .. } => {
                 push_chat(&mut session, format!("<{name}>: {}", members.join(", ")));
             }
             ServerMsg::PartyInfo { members } => {
