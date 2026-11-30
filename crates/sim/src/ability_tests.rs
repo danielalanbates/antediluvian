@@ -934,3 +934,53 @@ fn mobs_ignore_battleground_players_and_evade_their_blows() {
     step_n(&mut w, 2);
     assert_eq!(ent(&w, mob).health, mob_hp, "a blow from the field makes it evade, unhurt");
 }
+
+/// CL-04: the first player to hurt a mob tags it; a stranger who lands the
+/// killing blow gets neither the XP nor the loot.
+#[test]
+fn a_tagged_kill_belongs_to_the_tagger_not_the_last_hitter() {
+    let (mut w, tagger) = arena(Class::Warrior, 5);
+    let thief = add_player(&mut w, 2, "Thief", Class::Warrior, 5, HOME + Vec2::new(80.0, 0.0));
+    let mob = add_mob(&mut w, 40.0, 0);
+    ent_mut(&mut w, mob).health = 30;
+    ent_mut(&mut w, tagger).rot = 0.0;
+    w.queue_attack(A, tagger);
+    step_n(&mut w, 2);
+    assert_eq!(ent(&w, mob).cx.tagger, Some(tagger));
+    ent_mut(&mut w, mob).health = 1;
+    let (xp_t, xp_s) = (sheet(&w, tagger).xp, sheet(&w, thief).xp);
+    let bag_s = sheet(&w, thief).inventory.len();
+    ent_mut(&mut w, thief).rot = std::f32::consts::PI; // facing the mob at +40 from HOME
+    step_n(&mut w, secs(1.0));
+    w.queue_attack(A, thief);
+    step_n(&mut w, 3);
+    assert!(!w.zones[&A].entities.contains_key(&mob), "the mob died");
+    assert!(sheet(&w, tagger).xp > xp_t, "the tagger got the XP");
+    assert_eq!(sheet(&w, thief).xp, xp_s, "the last hitter got none");
+    assert_eq!(sheet(&w, thief).inventory.len(), bag_s, "and no loot");
+}
+
+/// CL-04: in a party the coin is split and exactly one member gets the drop.
+#[test]
+fn party_kills_split_coin_and_give_the_drop_to_one_member() {
+    let (mut w, a) = arena(Class::Warrior, 5);
+    let b = add_player(&mut w, 2, "Mate", Class::Warrior, 5, HOME + Vec2::new(0.0, 60.0));
+    for o in [1, 2] {
+        w.party_of.insert(o, 4);
+    }
+    let mob = add_mob(&mut w, 40.0, 0);
+    ent_mut(&mut w, mob).health = 1;
+    let gold = (sheet(&w, a).gold, sheet(&w, b).gold);
+    let bags = (sheet(&w, a).inventory.len(), sheet(&w, b).inventory.len());
+    ent_mut(&mut w, a).rot = 0.0;
+    w.queue_attack(A, a);
+    step_n(&mut w, 3);
+    let coin = (sheet(&w, a).gold - gold.0) + (sheet(&w, b).gold - gold.1);
+    assert_eq!(coin, 2, "the Eden purse is split, never minted twice");
+    let got = (sheet(&w, a).inventory.len() - bags.0) + (sheet(&w, b).inventory.len() - bags.1);
+    assert!(got >= 1, "the drop went to somebody");
+    assert!(
+        sheet(&w, a).inventory.len() == bags.0 || sheet(&w, b).inventory.len() == bags.1,
+        "only one member looted"
+    );
+}
