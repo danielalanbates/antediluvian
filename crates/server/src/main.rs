@@ -672,8 +672,15 @@ fn handle_client_msg(
         }
         ClientMsg::Travel { act } => {
             // Move the player's persistent sheet to the new zone entry point.
+            // CP-01: a free jump to any act is a developer tool; everyone
+            // else flies from the flight master (`FlightTake`), which checks
+            // the act unlock and the level gate.
             let (old_act, ent) = match conns.get(&id) {
-                Some(c) if c.logged_in => (c.act, c.entity),
+                Some(c) if c.logged_in && c.is_dev => (c.act, c.entity),
+                Some(c) if c.logged_in => {
+                    tracing::warn!(conn = id, "non-dev Travel ignored");
+                    return notice(conns, id, "Lands are reached by the flight master at the inn.".into());
+                }
                 _ => return,
             };
             let Some(ent) = ent else { return };

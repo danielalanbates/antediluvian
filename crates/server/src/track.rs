@@ -1161,6 +1161,24 @@ mod tests {
         assert!(banners(r.drain(1)).is_empty(), "leaving a place for open country is not an arrival");
     }
 
+    /// CP-01: `Travel` is a developer jump; anyone else must fly.
+    #[test]
+    fn travel_is_dev_only() {
+        let _g = serial();
+        let mut r = Rig::new();
+        r.login(1, "Enosh", Act::Eden, Vec2::new(5.0, 5.0));
+        r.tick();
+        r.drain(1);
+        let mut names = std::collections::HashSet::new();
+        crate::handle_client_msg(1, ClientMsg::Travel { act: Act::Flood }, &mut r.world, &mut r.conns, &mut names, &r.db);
+        assert_eq!(r.conns[&1].act, Act::Eden, "a player may not jump acts");
+        assert!(r.notices(1).iter().any(|t| t.contains("flight master")));
+        assert_eq!(r.sheet(1).act, Act::Eden);
+        r.conns.get_mut(&1).unwrap().is_dev = true;
+        crate::handle_client_msg(1, ClientMsg::Travel { act: Act::Flood }, &mut r.world, &mut r.conns, &mut names, &r.db);
+        assert_eq!(r.conns[&1].act, Act::Flood, "developers still can");
+    }
+
     #[test]
     fn flight_across_acts_rewelcomes_and_boards_repair_and_spirit_answer() {
         let _g = serial();
@@ -1183,6 +1201,7 @@ mod tests {
             let s = r.world.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&ent).unwrap().sheet.as_mut().unwrap();
             s.discovered.push(travel::inn_name(Act::Hermon).to_string());
             s.gold = 60;
+            s.level = 11; // CP-01: Hermon opens two levels below its band
         }
         r.send(1, ClientMsg::FlightTake { node: "inn_hermon".into() });
         let got = r.drain(1);
@@ -1214,7 +1233,7 @@ mod tests {
         // With the story and level gates open, accept / abandon round-trips.
         {
             let s = r.world.zones.get_mut(&Act::Hermon).unwrap().entities.get_mut(&ent).unwrap().sheet.as_mut().unwrap();
-            s.quests_done.push(antediluvia_sim::questgen::act_finale(Act::Hermon).to_string());
+            s.quests_done.push(antediluvia_sim::questgen::board_gate(Act::Hermon).to_string());
             s.level = 24; // Hermon board gates are 13/17/21 (B10 curve)
         }
         r.send(1, ClientMsg::QuestAccept { id: quests[0].id.clone() });
