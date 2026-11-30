@@ -39,6 +39,10 @@ impl MobDef {
 
 static MOBS: OnceLock<Vec<MobDef>> = OnceLock::new();
 static BY_TAG: OnceLock<HashMap<&'static str, &'static MobDef>> = OnceLock::new();
+/// act key -> tag -> the FIRST entry of that act carrying the tag (CP-02).
+static BY_ACT_TAG: OnceLock<HashMap<&'static str, HashMap<&'static str, &'static MobDef>>> = OnceLock::new();
+/// act key -> (lowest, highest) mid level of that act's habitat (CP-03).
+static NATIVE: OnceLock<HashMap<&'static str, (u32, u32)>> = OnceLock::new();
 
 /// Legacy spawn-table / quest / wildlife / resource tags. A few bestiary
 /// names snake_case onto these ("serpent", "leviathan") — the legacy tags
@@ -49,7 +53,7 @@ const RESERVED_TAGS: &[&str] = &[
     "stargazer", "blood_drinker", "weapon_cache", "citadel_guard",
     "furnace_regulator", "enchanter_smith", "sorcerer", "geyser",
     "nephilim_raider", "drowned_beast", "scroll_crate", "dire_wolf", "swift_claw",
-    "deer", "goat", "boar", "dog", "fox", "tree", "rock", "questgiver",
+    "deer", "goat", "boar", "dog", "fox", "tree", "rock", "questgiver", "hahyah",
 ];
 
 pub fn all_mobs() -> &'static [MobDef] {
@@ -69,6 +73,59 @@ pub fn mob_by_tag(tag: &str) -> Option<&'static MobDef> {
         .copied()
 }
 
+/// CP-02: the bestiary entry for `tag` as it lives in `act`. 485 of the
+/// 1,768 tags repeat across volumes (and so across acts), and `mob_by_tag`
+/// keeps whichever comes LAST in file order, so a Hermon camp could get a
+/// Flood entry's stats and drops. This prefers the entry of the same act
+/// (the first one in file order when an act repeats a tag) and only then
+/// falls back to `mob_by_tag`. Reserved legacy tags and alphas stay `None`.
+pub fn mob_in(act: Act, tag: &str) -> Option<&'static MobDef> {
+    if RESERVED_TAGS.contains(&tag) || tag.ends_with("_alpha") {
+        return None;
+    }
+    let map = BY_ACT_TAG.get_or_init(|| {
+        let mut m: HashMap<&'static str, HashMap<&'static str, &'static MobDef>> = HashMap::new();
+        for d in all_mobs() {
+            m.entry(d.act.as_str()).or_default().entry(d.tag.as_str()).or_insert(d);
+        }
+        m
+    });
+    map.get(act.as_str()).and_then(|t| t.get(tag)).copied().or_else(|| mob_by_tag(tag))
+}
+
+/// Lowest and highest mid level among the species of a habitat act key.
+fn native_range(act_key: &str) -> Option<(u32, u32)> {
+    NATIVE
+        .get_or_init(|| {
+            let mut m: HashMap<&'static str, (u32, u32)> = HashMap::new();
+            for d in all_mobs() {
+                let r = m.entry(d.act.as_str()).or_insert((u32::MAX, 0));
+                r.0 = r.0.min(d.mid_level());
+                r.1 = r.1.max(d.mid_level());
+            }
+            m
+        })
+        .get(act_key)
+        .copied()
+}
+
+/// CP-03: the level a species fights at in `act`. The bestiary was written
+/// with its own level ranges per habitat (Eden 1-27, Enoch 20-37, Hermon
+/// 30-47, Nephilim 40-57, Flood 50-62), which do not match the act bands
+/// the game plays at (Eden 1-12, Hermon 13-24, ...): a Hermon camp was
+/// level 31 in a 13-24 zone. A species keeps its place WITHIN its habitat
+/// (the weakest Hermon beast is still the weakest) mapped linearly onto
+/// the band of the act it spawns in.
+pub fn level_in(def: &MobDef, act: Act) -> u32 {
+    let (lo, hi) = act_band(act);
+    let Some((nlo, nhi)) = native_range(&def.act) else { return (lo + hi) / 2 };
+    if nhi <= nlo {
+        return (lo + hi) / 2;
+    }
+    let t = (def.mid_level().clamp(nlo, nhi) - nlo) as f32 / (nhi - nlo) as f32;
+    (lo + (t * (hi - lo) as f32).round() as u32).clamp(lo, hi)
+}
+
 /// The act's nominal level band (used to pick level-appropriate species).
 pub fn act_band(act: Act) -> (u32, u32) {
     match act {
@@ -80,24 +137,43 @@ pub fn act_band(act: Act) -> (u32, u32) {
     }
 }
 
-/// Species eligible to spawn in an act: right habitat, level range
-/// overlapping the act band — widened until at least 10 qualify.
+/// Species eligible to spawn in an act: its own habitat, one entry per tag
+/// (the one `mob_in` resolves), reserved-tag collisions skipped. Every one
+/// fights inside the act's band (`level_in`), so the whole habitat is fair
+/// game; callers pick by level with `species_near_level`.
 pub fn species_for_act(act: Act) -> Vec<&'static MobDef> {
-    let key = act.as_str();
-    let (lo, hi) = act_band(act);
-    let mut widen = 0u32;
-    loop {
-        let (lo, hi) = (lo.saturating_sub(widen), hi + widen);
-        let picks: Vec<_> = all_mobs()
-            .iter()
-            .filter(|m| m.act == key && m.level_max >= lo && m.level_min <= hi)
-            .filter(|m| mob_by_tag(&m.tag).is_some()) // skip reserved-tag collisions
-            .collect();
-        if picks.len() >= 10 || widen >= 60 {
+    static SPECIES: OnceLock<HashMap<&'static str, Vec<&'static MobDef>>> = OnceLock::new();
+    SPECIES
+        .get_or_init(|| {
+            Act::ALL
+                .iter()
+                .map(|a| {
+                    let key = a.as_str();
+                    let list = all_mobs()
+                        .iter()
+                        .filter(|m| m.act == key)
+                        .filter(|m| mob_in(*a, &m.tag).is_some_and(|d| std::ptr::eq(d, *m)))
+                        .collect();
+                    (key, list)
+                })
+                .collect()
+        })
+        .get(act.as_str())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Species of `act` whose in-act level is within one of `level` (widened a
+/// level at a time until something qualifies), optionally hostile only.
+pub fn species_near_level(act: Act, level: u32, hostile_only: bool) -> Vec<&'static MobDef> {
+    let all: Vec<_> = species_for_act(act).into_iter().filter(|m| !hostile_only || m.hostile()).collect();
+    for widen in 1..=60u32 {
+        let picks: Vec<_> = all.iter().copied().filter(|m| level_in(m, act).abs_diff(level) <= widen).collect();
+        if !picks.is_empty() {
             return picks;
         }
-        widen += 6;
     }
+    all
 }
 
 #[cfg(test)]
@@ -127,5 +203,60 @@ mod tests {
             let s = species_for_act(act);
             assert!(s.len() >= 10, "{act:?}: only {} species", s.len());
         }
+    }
+
+    /// CP-02: a tag repeated across acts resolves to the entry of the act
+    /// asking, and the act's species list never carries another act's entry.
+    #[test]
+    fn mob_in_prefers_the_same_act() {
+        let mut checked = 0;
+        for act in Act::ALL {
+            for d in species_for_act(act) {
+                let got = mob_in(act, &d.tag).unwrap();
+                assert!(std::ptr::eq(got, d));
+                assert_eq!(got.act, act.as_str(), "{}: {} resolved to {}", d.tag, act.as_str(), got.act);
+            }
+            // Tags that also exist in another act: mob_by_tag may pick the
+            // other act's entry, mob_in never does.
+            for d in all_mobs().iter().filter(|m| m.act == act.as_str()) {
+                let other = all_mobs().iter().any(|o| o.tag == d.tag && o.act != d.act);
+                if other && mob_by_tag(&d.tag).is_some() {
+                    assert_eq!(mob_in(act, &d.tag).unwrap().act, act.as_str());
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100, "only {checked} cross-act duplicate tags checked");
+        // Unknown in this act: falls back to the global entry.
+        let flood_only = all_mobs().iter().find(|m| m.act == "flood" && !all_mobs().iter().any(|o| o.tag == m.tag && o.act == "eden")).unwrap();
+        assert!(mob_in(Act::Eden, &flood_only.tag).is_some());
+        assert!(mob_in(Act::Eden, "serpent").is_none() && mob_in(Act::Eden, "giant_alpha").is_none());
+    }
+
+    /// CP-03: every species fights inside the band of the act it spawns in,
+    /// and keeps its rank within its habitat.
+    #[test]
+    fn species_levels_map_onto_the_act_band() {
+        for act in Act::ALL {
+            let (lo, hi) = act_band(act);
+            let sp = species_for_act(act);
+            let levels: Vec<u32> = sp.iter().map(|d| level_in(d, act)).collect();
+            assert!(levels.iter().all(|l| (lo..=hi).contains(l)), "{act:?} out of band");
+            assert_eq!(*levels.iter().min().unwrap(), lo, "{act:?}: band bottom unused");
+            assert_eq!(*levels.iter().max().unwrap(), hi, "{act:?}: band top unused");
+            for (a, b) in sp.iter().zip(sp.iter().skip(1)) {
+                if a.mid_level() < b.mid_level() {
+                    assert!(level_in(a, act) <= level_in(b, act), "rank inverted");
+                }
+            }
+            for want in [lo, (lo + hi) / 2, hi] {
+                let near = species_near_level(act, want, true);
+                assert!(!near.is_empty() && near.iter().all(|d| d.hostile() && level_in(d, act).abs_diff(want) <= 1), "{act:?} @{want}");
+            }
+        }
+        // Hermon's weakest native (31) is level 13 there, its strongest 24.
+        let h = species_for_act(Act::Hermon);
+        let weakest = h.iter().min_by_key(|d| d.mid_level()).unwrap();
+        assert_eq!(level_in(weakest, Act::Hermon), 13);
     }
 }

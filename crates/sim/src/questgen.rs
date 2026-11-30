@@ -164,7 +164,7 @@ pub fn act_finale(act: Act) -> &'static str {
 /// Starting areas where no hostile camp may stand. Eden shelters the whole
 /// "mercy" region `make_enemy` already softens (the inn country and the
 /// Gate road), so a fresh exile's first hour meets no new hostiles.
-fn sheltered(act: Act, pos: Vec2) -> bool {
+pub(crate) fn sheltered(act: Act, pos: Vec2) -> bool {
     if act == Act::Eden {
         pos.length() < 1500.0 || pos.distance(GATE_OF_EDEN) < 1200.0
     } else {
@@ -186,7 +186,10 @@ fn build() -> Table {
             let camp = if sheltered(act, pos) || species.is_empty() {
                 None
             } else {
-                Some(species[(p.id as usize * 7 + 3) % species.len()].tag.as_str())
+                // CP-03: the camp's species fights at the level its board posts.
+                let want = crate::progression::zone_level(act, pos);
+                let near = crate::mobs::species_near_level(act, want, true);
+                Some(near[(p.id as usize * 7 + 3) % near.len()].tag.as_str())
             };
             anchors.push(Anchor {
                 key: leak(format!("poi:{}", p.id)),
@@ -234,8 +237,7 @@ fn build() -> Table {
         for (n, &a) in idx.iter().enumerate() {
             let an = &anchors[a];
             let dist = an.pos.length();
-            let frac = (dist / (WORLD_BOUNDS * 0.9)).clamp(0.0, 1.0);
-            let level = (lo + (frac * (hi - lo) as f32).round() as u32 + u32::from(an.cave)).min(hi);
+            let level = (crate::progression::zone_level(act, an.pos) + u32::from(an.cave)).min(hi);
             // Acceptance gate follows the curve characters actually reach
             // (see docs/beta/SERVER_TRACK): three steps per act.
             let tier = if dist < 1500.0 { 0 } else if dist < 2500.0 { 1 } else { 2 };
@@ -348,7 +350,7 @@ fn build() -> Table {
 
             // ── POI boards ──
             let own = an.camp.unwrap_or_else(|| fallback[n % fallback.len()]);
-            let own_name = crate::mobs::mob_by_tag(own).map(|m| m.name.clone()).unwrap_or_else(|| pretty(own));
+            let own_name = crate::mobs::mob_in(act, own).map(|m| m.name.clone()).unwrap_or_else(|| pretty(own));
             let kill_n = 5 + (n as u32 % 4);
             let kill_text = match variant {
                 0 => format!("{people} can no longer pass {}. The {own_name} holds the ground. Slay {kill_n} of its kind.", an.name),
@@ -364,18 +366,20 @@ fn build() -> Table {
                 if n % 5 == 0 { Some("bread") } else { None },
             );
 
-            // Collect proof from the species camped at a neighbouring POI.
-            let (src, src_place) = if camps.is_empty() {
+            // Collect proof from the species camped at a neighbouring POI:
+            // one of the three nearest camps of about this board's level
+            // (CP-03), so the proofs are a fair fight for the quest.
+            let mut near: Vec<usize> = camps.iter().copied().filter(|c| *c != a).collect();
+            near.sort_by(|x, y| anchors[*x].pos.distance(an.pos).total_cmp(&anchors[*y].pos.distance(an.pos)).then(x.cmp(y)));
+            let (src, src_place) = if near.is_empty() {
                 (own, a)
             } else {
-                let start = camps.iter().position(|c| *c > a).unwrap_or(0);
-                let mut pick = camps[(start + n % 3) % camps.len()];
-                if pick == a {
-                    pick = camps[(start + 1) % camps.len()];
-                }
+                let lvl_of = |i: usize| crate::progression::zone_level(act, anchors[i].pos);
+                let fit: Vec<usize> = near.iter().copied().filter(|c| lvl_of(*c).abs_diff(level) <= 3).take(3).collect();
+                let pick = if fit.is_empty() { near[0] } else { fit[n % fit.len()] };
                 (anchors[pick].camp.unwrap_or(own), pick)
             };
-            let src_name = crate::mobs::mob_by_tag(src).map(|m| m.name.clone()).unwrap_or_else(|| pretty(src));
+            let src_name = crate::mobs::mob_in(act, src).map(|m| m.name.clone()).unwrap_or_else(|| pretty(src));
             let collect_text = match variant {
                 0 => format!("The elders want proof that the {src_name} can be beaten. Take 4 tokens from those that roam near {}.", mark(src_place)),
                 1 => format!("{people} keep a tally against {menace}. Bring 4 proofs cut from the {src_name}, last seen near {}.", mark(src_place)),
@@ -931,6 +935,81 @@ mod tests {
         }
         let eden_camps = anchors().iter().filter(|a| a.act == Act::Eden && a.camp.is_some()).count();
         assert!(eden_camps >= 20, "Eden still needs camps in its outer country ({eden_camps})");
+    }
+
+    /// CP-02 + CP-03: every camp is its own act's species, fights inside
+    /// the band (within 2), carries that entry's stats, and the board
+    /// quests aimed at it post a level within 3 of it.
+    #[test]
+    fn camps_fight_at_their_boards_level_with_their_own_acts_stats() {
+        let w = World::new(0xA17E_D17E);
+        let mut checked = 0;
+        for act in Act::ALL {
+            let (lo, hi) = crate::mobs::act_band(act);
+            let z = &w.zones[&act];
+            for (i, a) in anchors().iter().enumerate().filter(|(_, a)| a.act == act) {
+                let Some(tag) = a.camp else { continue };
+                let def = crate::mobs::mob_in(act, tag).unwrap();
+                assert_eq!(def.act, act.as_str(), "{}: camp {tag} is another act's entry", a.key);
+                let lvl = crate::mobs::level_in(def, act);
+                assert!(lvl + 2 >= lo && lvl <= hi + 2, "{}: {tag} level {lvl} outside {lo}-{hi}", a.key);
+                let members: Vec<_> = z.entities.values()
+                    .filter(|e| e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + 5.0)
+                    .collect();
+                assert!(!members.is_empty());
+                for e in members {
+                    assert_eq!(e.level, lvl, "{}: {tag}", a.key);
+                    assert_eq!(e.max_health, 30 + 8 * lvl as i32, "{}: {tag} stats", a.key);
+                    assert_eq!(e.damage, 4 + lvl as i32);
+                    assert_eq!(e.name.as_deref(), Some(def.name.as_str()));
+                }
+                for g in generated().iter().filter(|g| g.anchor == i) {
+                    match g.def.objective {
+                        Objective::Kill { target, .. } if target == tag => {
+                            assert!(g.level.abs_diff(lvl) <= 3, "{}: board level {} vs camp {lvl}", g.def.id, g.level);
+                            checked += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Collect proofs come from a camp of about the board's level too.
+            for g in generated().iter().filter(|g| g.def.act == act && g.kind == GenKind::Collect && !anchors()[g.anchor].cave) {
+                let Objective::Collect { source, .. } = g.def.objective else { continue };
+                if let Some(def) = crate::mobs::mob_in(act, source) {
+                    let l = crate::mobs::level_in(def, act);
+                    assert!(g.level.abs_diff(l) <= 3, "{}: proofs from a level {l} camp for a level {} board", g.def.id, g.level);
+                }
+            }
+        }
+        assert!(checked >= 150, "only {checked} camp bounties checked");
+    }
+
+    /// CL-03: nothing hostile in Eden's mercy region (inn country, Gate
+    /// road) is stronger than an Eden band mob; bosses at most boss-grade
+    /// of Eden's band top.
+    #[test]
+    fn eden_mercy_region_holds_nothing_above_the_eden_band() {
+        for seed in [0xA17E_D17E, 5, 77] {
+            let w = World::new(seed);
+            let (_, hi) = crate::mobs::act_band(Act::Eden);
+            let (top_hp, top_dmg) = (30 + 8 * hi as i32, 4 + hi as i32);
+            let mut seen = 0;
+            for e in w.zones[&Act::Eden].entities.values().filter(|e| e.kind == EntityKind::Enemy) {
+                if !sheltered(Act::Eden, e.pos) {
+                    continue;
+                }
+                seen += 1;
+                let tag = e.tag.as_deref().unwrap_or("");
+                let boss = tag.ends_with("_alpha") || tag.ends_with("_dweller");
+                let (hp_cap, dmg_cap) = if boss { (top_hp * 4, top_dmg * 2) } else { (top_hp, top_dmg) };
+                assert!(e.max_health <= hp_cap && e.damage <= dmg_cap, "seed {seed}: {tag} at {:?} hp {} dmg {}", e.pos, e.max_health, e.damage);
+                assert!(e.level <= hi, "{tag} level {}", e.level);
+            }
+            assert!(seen >= 20, "the test must see the opening camps ({seen})");
+            // The near caves still post their watcher bounties.
+            assert!(w.zones[&Act::Eden].entities.values().any(|e| e.tag.as_deref() == Some("watcher") && sheltered(Act::Eden, e.pos)));
+        }
     }
 
     /// Slay `n` mobs tagged `tag`, one at a time, standing beside each.
