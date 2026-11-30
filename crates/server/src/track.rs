@@ -710,6 +710,12 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
             Err(t) => crate::notice(conns, id, t),
         },
         ClientMsg::ReleaseSpirit => {
+            // On the battleground the dead rise with the next wave; releasing
+            // would carry them off the field while still on the roster.
+            if act == antediluvia_sim::battleground::ARENA_ACT && crate::bg::return_of(id).is_some() {
+                say(conns, Ok("You will rise with the next wave.".into()));
+                return;
+            }
             say(conns, world.release_spirit(act, ent));
             crate::send_stats(world, conns, id);
         }
