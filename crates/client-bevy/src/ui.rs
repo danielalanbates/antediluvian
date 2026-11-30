@@ -799,6 +799,7 @@ pub fn bar_width(tiles: usize) -> f32 {
 }
 
 /// Where the bar's left edge lands for a given `bar_anchor_left`.
+#[cfg(test)]
 pub fn bar_left(sw: f32, tiles: usize, anchor_left: f32) -> f32 {
     (anchor_left + sw - bar_width(tiles)) / 2.0
 }
