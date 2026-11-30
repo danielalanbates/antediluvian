@@ -284,3 +284,45 @@ fn only_the_mount_chain_rewards_the_horn() {
     assert!(crate::quests::quest("mount_alphas_den").unwrap().min_level >= 40);
     assert!(crate::questgen::generated().iter().all(|g| g.def.item != Some("dire_wolf_horn")));
 }
+
+/// CP-08: gear has a level, bosses always drop a piece of their land's
+/// pool, and quest rewards never outrun the quest.
+#[test]
+fn gear_levels_boss_drops_and_reward_levels() {
+    let mut w = World::new(49);
+    let pid = hero(&mut w, 13, Act::Hermon, Vec2::new(0.0, 0.0), 13);
+    let blade = crate::gear::pick(Act::Hermon, 2, 0);
+    let need = item_def(blade).unwrap().level;
+    sheet_mut(&mut w, Act::Hermon, pid).inventory.push(blade.into());
+    let err = w.equip(Act::Hermon, pid, blade).unwrap_err();
+    assert!(err.contains(&format!("level {need}")), "{err}");
+    assert!(w.player_sheet(Act::Hermon, pid).unwrap().inventory.iter().any(|i| i == blade), "refused gear stays in the bags");
+    sheet_mut(&mut w, Act::Hermon, pid).level = need;
+    w.equip(Act::Hermon, pid, blade).unwrap();
+    assert!(w.player_sheet(Act::Hermon, pid).unwrap().equipment.values().any(|i| i == blade));
+    // The act's alpha always drops a tier-2 piece of the act.
+    let ev = kill_one(&mut w, Act::Hermon, pid, "watcher_alpha");
+    let got: Vec<String> = loots(&ev, 13);
+    assert!(
+        got.iter().any(|i| crate::gear::piece(i).is_some_and(|g| g.tier == 2 && g.act == Act::Hermon)),
+        "alpha loot {got:?}"
+    );
+    // Authored rewards never ask for more level than the quest.
+    for q in crate::quests::all_quests() {
+        if let Some(d) = q.item.and_then(item_def) {
+            assert!(d.level <= q.min_level, "{}: reward {} needs {} (quest {})", q.id, d.id, d.level, q.min_level);
+        }
+    }
+    // Some boards and every Dweller bounty pay in gear.
+    let gear_boards = crate::questgen::generated().iter().filter(|g| g.def.item.is_some_and(|i| crate::gear::piece(i).is_some())).count();
+    assert!(gear_boards >= 30 + 30, "{gear_boards}");
+}
+
+/// CL-15: the best weapon in the game is no longer a level-10 item.
+#[test]
+fn the_best_weapons_come_late() {
+    let weapons = ITEMS.iter().chain(crate::gear::pool().iter().map(|g| &g.def)).filter(|d| d.slot == "weapon");
+    let best = weapons.max_by_key(|d| d.melee + d.spell).unwrap();
+    assert!(best.level >= 50, "best weapon {} needs only level {}", best.id, best.level);
+    assert_eq!(item_def("warlords_star_blade").unwrap().level, 47);
+}

@@ -39,6 +39,10 @@ pub fn rarity_of(item: &str) -> Rarity {
         "hearthstone" | "taming_lasso" => return Rarity::Uncommon,
         _ => {}
     }
+    // Act gear pools (CP-08): tier 1 Uncommon, tier 2 Rare, at any level.
+    if let Some(g) = crate::gear::piece(item) {
+        return if g.tier >= 2 { Rarity::Rare } else { Rarity::Uncommon };
+    }
     if let Some(species) = item.strip_prefix("mount:") {
         return if mount_tier(species).0 >= 1.7 { Rarity::Epic } else { Rarity::Rare };
     }

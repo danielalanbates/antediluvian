@@ -403,6 +403,7 @@ fn build() -> Table {
                     Objective::Collect { item: leak(format!("{slug}_ore")), count: 4, source: leak(format!("ore_{res}")) },
                     1.1, None,
                 );
+                let pos_in_caves = cave_idx.iter().position(|c| *c == a).unwrap_or(0);
                 push(
                     "boss", GenKind::Kill,
                     format!("The Dweller of {}", an.name),
@@ -411,9 +412,9 @@ fn build() -> Table {
                         an.name
                     ),
                     Objective::Kill { target: leak(format!("{res}_dweller")), count: 1 },
-                    2.0, Some("healing_potion"),
+                    // CP-08: a Rare piece of this land's gear.
+                    2.0, Some(crate::gear::pick(act, 2, pos_in_caves + ai)),
                 );
-                let pos_in_caves = cave_idx.iter().position(|c| *c == a).unwrap_or(0);
                 let next_cave = cave_idx[(pos_in_caves + 1) % cave_idx.len()];
                 push(
                     "explore", GenKind::Explore,
@@ -453,7 +454,12 @@ fn build() -> Table {
                 kill_text,
                 Objective::Kill { target: own, count: kill_n },
                 1.0,
-                if n % 5 == 0 { Some("bread") } else { None },
+                // CP-08: some bounties pay in this land's (Uncommon) gear.
+                match n % 5 {
+                    0 => Some("bread"),
+                    2 => Some(crate::gear::pick(act, 1, n / 5)),
+                    _ => None,
+                },
             );
 
             // Collect proof from the species camped at a neighbouring POI:
@@ -1028,7 +1034,8 @@ mod tests {
                     }
                 }
                 if let Some(item) = g.def.item {
-                    assert!(crate::world::CONSUMABLES.contains(&item), "{}: reward {item} unresolved", g.def.id);
+                    let gear = crate::gear::piece(item);
+                    assert!(crate::world::CONSUMABLES.contains(&item) || gear.is_some_and(|p| p.act == act), "{}: reward {item} unresolved", g.def.id);
                 }
             }
         }
@@ -1288,7 +1295,9 @@ mod tests {
         slay(&mut w, Act::Eden, pid, target, 1);
         teleport(&mut w, Act::Eden, pid, an.pos);
         let line = w.board_turn_in(Act::Eden, pid, boss.def.id).unwrap();
-        assert!(line.contains("healing_potion"), "{line}");
+        let reward = boss.def.item.unwrap();
+        assert!(crate::gear::piece(reward).is_some_and(|g| g.tier == 2 && g.act == Act::Eden), "{reward}");
+        assert!(line.contains(reward), "{line}");
     }
 
     #[test]

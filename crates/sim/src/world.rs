@@ -176,38 +176,40 @@ pub struct ItemDef {
     pub melee: i32,
     pub spell: i32,
     pub hp: i32,
+    /// Level needed to wear it (CP-08).
+    pub level: u32,
 }
 
 pub const ITEMS: &[ItemDef] = &[
-    ItemDef { id: "stone_axe",    slot: "weapon", melee: 5,  spell: 0, hp: 0 },
-    ItemDef { id: "oak_staff",    slot: "weapon", melee: 0,  spell: 5, hp: 0 },
-    ItemDef { id: "bronze_sword", slot: "weapon", melee: 8,  spell: 0, hp: 0 },
-    ItemDef { id: "hide_vest",    slot: "chest",  melee: 0,  spell: 0, hp: 30 },
+    ItemDef { id: "stone_axe",    slot: "weapon", melee: 5,  spell: 0, hp: 0, level: 1 },
+    ItemDef { id: "oak_staff",    slot: "weapon", melee: 0,  spell: 5, hp: 0, level: 1 },
+    ItemDef { id: "bronze_sword", slot: "weapon", melee: 8,  spell: 0, hp: 0, level: 1 },
+    ItemDef { id: "hide_vest",    slot: "chest",  melee: 0,  spell: 0, hp: 30, level: 1 },
     // Quest rewards (C02), scaled against the act they come from.
-    ItemDef { id: "spark_woven_cloak",     slot: "back",   melee: 0,  spell: 3,  hp: 10 },
-    ItemDef { id: "bronze_bracers",        slot: "wrist",  melee: 2,  spell: 0,  hp: 5 },
-    ItemDef { id: "amulet_of_the_unbound", slot: "neck",   melee: 0,  spell: 5,  hp: 0 },
-    ItemDef { id: "astrologers_staff",     slot: "weapon", melee: 0,  spell: 12, hp: 0 },
-    ItemDef { id: "iron_greaves",          slot: "legs",   melee: 0,  spell: 0,  hp: 20 },
-    ItemDef { id: "ring_of_the_dreamer",   slot: "finger", melee: 3,  spell: 3,  hp: 0 },
-    ItemDef { id: "giant_bone_crusher",    slot: "weapon", melee: 14, spell: 0,  hp: 0 },
-    ItemDef { id: "lamechs_helm",          slot: "head",   melee: 0,  spell: 0,  hp: 25 },
-    ItemDef { id: "enchanted_bronze_blade", slot: "weapon", melee: 11, spell: 4, hp: 0 },
-    ItemDef { id: "covenant_signet",       slot: "finger", melee: 5,  spell: 5,  hp: 10 },
+    ItemDef { id: "spark_woven_cloak",     slot: "back",   melee: 0,  spell: 3,  hp: 10, level: 3 },
+    ItemDef { id: "bronze_bracers",        slot: "wrist",  melee: 2,  spell: 0,  hp: 5, level: 1 },
+    ItemDef { id: "amulet_of_the_unbound", slot: "neck",   melee: 0,  spell: 5,  hp: 0, level: 13 },
+    ItemDef { id: "astrologers_staff",     slot: "weapon", melee: 0,  spell: 12, hp: 0, level: 14 },
+    ItemDef { id: "iron_greaves",          slot: "legs",   melee: 0,  spell: 0,  hp: 20, level: 25 },
+    ItemDef { id: "ring_of_the_dreamer",   slot: "finger", melee: 3,  spell: 3,  hp: 0, level: 26 },
+    ItemDef { id: "giant_bone_crusher",    slot: "weapon", melee: 14, spell: 0,  hp: 0, level: 23 },
+    ItemDef { id: "lamechs_helm",          slot: "head",   melee: 0,  spell: 0,  hp: 25, level: 37 },
+    ItemDef { id: "enchanted_bronze_blade", slot: "weapon", melee: 11, spell: 4, hp: 0, level: 35 },
+    ItemDef { id: "covenant_signet",       slot: "finger", melee: 5,  spell: 5,  hp: 10, level: 50 },
     // Forbidden Arts pillar finale (C08): the warlord's star-metal blade.
-    ItemDef { id: "warlords_star_blade",   slot: "weapon", melee: 18, spell: 8,  hp: 0 },
+    ItemDef { id: "warlords_star_blade",   slot: "weapon", melee: 18, spell: 8,  hp: 0, level: 47 },
     // Cave-ore crafts (C09).
-    ItemDef { id: "orichalcum_blade",      slot: "weapon", melee: 15, spell: 0,  hp: 0 },
-    ItemDef { id: "luminous_charm",        slot: "neck",   melee: 0,  spell: 8,  hp: 10 },
+    ItemDef { id: "orichalcum_blade",      slot: "weapon", melee: 15, spell: 0,  hp: 0, level: 10 },
+    ItemDef { id: "luminous_charm",        slot: "neck",   melee: 0,  spell: 8,  hp: 10, level: 5 },
     // Starting garment (Gen 3:21): skins given at the gate of the garden.
-    ItemDef { id: "animal_skins",          slot: "chest",  melee: 0,  spell: 0,  hp: 15 },
+    ItemDef { id: "animal_skins",          slot: "chest",  melee: 0,  spell: 0,  hp: 15, level: 1 },
     // Faction Quartermaster wares (C10).
-    ItemDef { id: "lineage_blade",         slot: "weapon", melee: 13, spell: 5,  hp: 0 },
-    ItemDef { id: "lineage_mantle",        slot: "back",   melee: 0,  spell: 0,  hp: 40 },
+    ItemDef { id: "lineage_blade",         slot: "weapon", melee: 13, spell: 5,  hp: 0, level: 15 },
+    ItemDef { id: "lineage_mantle",        slot: "back",   melee: 0,  spell: 0,  hp: 40, level: 25 },
     // Battlemaster honor wares (B10).
-    ItemDef { id: "relic_bearers_band",    slot: "finger", melee: 4,  spell: 4,  hp: 5 },
-    ItemDef { id: "gladiators_tabard",     slot: "chest",  melee: 2,  spell: 2,  hp: 45 },
-    ItemDef { id: "warbanner_blade",       slot: "weapon", melee: 16, spell: 6,  hp: 0 },
+    ItemDef { id: "relic_bearers_band",    slot: "finger", melee: 4,  spell: 4,  hp: 5, level: 10 },
+    ItemDef { id: "gladiators_tabard",     slot: "chest",  melee: 2,  spell: 2,  hp: 45, level: 20 },
+    ItemDef { id: "warbanner_blade",       slot: "weapon", melee: 16, spell: 6,  hp: 0, level: 30 },
 ];
 
 /// Key items: carried, never equipped or consumed.
@@ -396,7 +398,7 @@ pub const CONSUMABLES: &[&str] = &[
 ];
 
 pub fn item_def(id: &str) -> Option<&'static ItemDef> {
-    ITEMS.iter().find(|i| i.id == id)
+    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def))
 }
 
 fn gear_bonus(sheet: &CharacterSheet) -> (i32, i32) {
@@ -1904,6 +1906,13 @@ impl World {
                 _ => continue,
             };
 
+            // CP-08: gear - alphas and Dwellers always, other living foes now and then.
+            let gear_drop = if kind == EntityKind::Enemy {
+                let (r1, r2) = (rng.range(0.0, 1.0), rng.range(0.0, 1.0));
+                crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+            } else {
+                None
+            };
             // Award xp + loot. Party members (P1) within PARTY_SHARE_RANGE
             // of the killer split the XP evenly and all gain quest credit;
             // loot, gold, rep, and profession skill stay with the killer.
@@ -2059,6 +2068,14 @@ impl World {
                                     events.push(SimEvent::Loot { owner: o, item: reward_item.clone() });
                                 } else {
                                     events.push(SimEvent::Info { owner: o, text: bags_full_text(&reward_item) });
+                                }
+                                if let Some(g) = gear_drop {
+                                    if s.inventory.len() < inv_cap(s) {
+                                        s.inventory.push(g.to_string());
+                                        events.push(SimEvent::Loot { owner: o, item: g.to_string() });
+                                    } else {
+                                        events.push(SimEvent::Info { owner: o, text: bags_full_text(g) });
+                                    }
                                 }
                             }
                         }
@@ -2282,6 +2299,10 @@ impl World {
         let e = self.entity_mut(act, id).ok_or("no such player")?;
         let s = e.sheet.as_mut().ok_or("no sheet")?;
         let idx = s.inventory.iter().position(|i| i == item).ok_or("You don't have that.")?;
+        // CP-08: gear has a level.
+        if s.level < def.level {
+            return Err(format!("You must be level {} to use the {}.", def.level, crate::questgen::pretty(item)));
+        }
         s.inventory.remove(idx);
         if let Some(old) = s.equipment.insert(def.slot.to_string(), item.to_string()) {
             if let Some(old_def) = item_def(&old) {
