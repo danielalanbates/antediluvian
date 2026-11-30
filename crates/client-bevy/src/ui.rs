@@ -364,8 +364,9 @@ fn spawn_action_bar(commands: &mut Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 bottom: Val::Px(BAR_BOTTOM),
+                // `fit_hud` moves the left edge to push the bar right.
                 left: Val::Px(0.0),
-                width: Val::Percent(100.0),
+                right: Val::Px(0.0),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 ..default()
@@ -778,6 +779,8 @@ pub struct HudFit {
     pub chat_w: f32,
     /// Bottom of the action bar; the cast bar and hint ride above it.
     pub bar_bottom: f32,
+    /// Left edge of the row the bar is centred in (0 = centred on screen).
+    pub bar_anchor_left: f32,
     /// Tallest the quest tracker may grow.
     pub tracker_max_h: f32,
 }
@@ -788,21 +791,32 @@ pub fn bar_width(tiles: usize) -> f32 {
     n * TILE_PX + (n - 1.0) * TILE_GAP + 12.0
 }
 
+/// Where the bar's left edge lands for a given `bar_anchor_left`.
+pub fn bar_left(sw: f32, tiles: usize, anchor_left: f32) -> f32 {
+    (anchor_left + sw - bar_width(tiles)) / 2.0
+}
+
 /// Chat and bar never overlap: below ~1100 px the chat narrows to the room
-/// left of the (centred) bar; when even the narrowest chat does not fit, the
-/// bar moves up above the chat stack instead.
+/// left of the centred bar; below that the bar moves to the right edge; and
+/// when even that leaves no room for the narrowest chat, the bar moves up
+/// above the chat stack.
 pub fn hud_fit(sw: f32, sh: f32, tiles: usize) -> HudFit {
-    let bar_left = (sw - bar_width(tiles)) / 2.0;
-    let room = bar_left - CHAT_LEFT - CHAT_GAP;
-    let (chat_w, bar_bottom) = if room >= CHAT_MIN {
-        (room.min(CHAT_MAX), BAR_BOTTOM)
+    let bar_w = bar_width(tiles);
+    let centred_room = (sw - bar_w) / 2.0 - CHAT_LEFT - CHAT_GAP;
+    let right_left = sw - CHAT_LEFT - bar_w; // bar flush with the right margin
+    let right_room = right_left - CHAT_LEFT - CHAT_GAP;
+    let (chat_w, bar_bottom, bar_anchor_left) = if centred_room >= CHAT_MIN {
+        (centred_room.min(CHAT_MAX), BAR_BOTTOM, 0.0)
+    } else if right_room >= CHAT_MIN {
+        // Centred in [anchor, sw] == starting at `right_left`.
+        (right_room.min(CHAT_MAX), BAR_BOTTOM, 2.0 * right_left + bar_w - sw)
     } else {
-        (CHAT_MAX.min(sw - 2.0 * CHAT_LEFT).max(120.0), CHAT_STACK_TOP)
+        (CHAT_MAX.min(sw - 2.0 * CHAT_LEFT).max(120.0), CHAT_STACK_TOP, 0.0)
     };
     // The tracker starts under the minimap (top 220) and stops clear of the
     // bottom HUD.
     let tracker_max_h = (sh - 220.0 - BAR_OUTER_H - 24.0).max(120.0);
-    HudFit { chat_w, bar_bottom, tracker_max_h }
+    HudFit { chat_w, bar_bottom, bar_anchor_left, tracker_max_h }
 }
 
 /// Apply [`hud_fit`] for the current screen and kit.
@@ -830,6 +844,7 @@ pub fn fit_hud(
     }
     for mut n in nodes.p1().iter_mut() {
         n.bottom = Val::Px(fit.bar_bottom);
+        n.left = Val::Px(fit.bar_anchor_left);
     }
     // Cast bar and the "press F" hint sit above the bar wherever it is.
     for mut n in nodes.p2().iter_mut() {
@@ -1189,21 +1204,29 @@ mod change_tests {
         let tiles = bar_tiles(Some(Class::Warrior));
         for (sw, sh) in [(1600.0, 900.0), (1280.0, 720.0), (1100.0, 700.0), (1024.0, 768.0), (800.0, 600.0), (640.0, 480.0), (2560.0, 1440.0)] {
             let f = hud_fit(sw, sh, tiles);
-            let bar_left = (sw - bar_width(tiles)) / 2.0;
-            let side_by_side = CHAT_LEFT + f.chat_w + CHAT_GAP <= bar_left + 0.01;
+            let left = bar_left(sw, tiles, f.bar_anchor_left);
+            assert!(left >= 0.0 && left + bar_width(tiles) <= sw + 0.01, "{sw}x{sh}: bar off screen {f:?}");
+            let side_by_side = CHAT_LEFT + f.chat_w + CHAT_GAP <= left + 0.01;
             let stacked = f.bar_bottom >= CHAT_STACK_TOP;
             assert!(side_by_side || stacked, "{sw}x{sh}: {f:?}");
             assert!(f.chat_w >= 120.0 && CHAT_LEFT + f.chat_w <= sw, "{sw}x{sh}: {f:?}");
             assert!(f.tracker_max_h >= 120.0);
         }
         // Wide screens keep the full chat with the bar at the bottom.
-        assert_eq!(hud_fit(1600.0, 900.0, tiles), HudFit { chat_w: CHAT_MAX, bar_bottom: BAR_BOTTOM, tracker_max_h: 900.0 - 220.0 - BAR_OUTER_H - 24.0 });
+        assert_eq!(
+            hud_fit(1600.0, 900.0, tiles),
+            HudFit { chat_w: CHAT_MAX, bar_bottom: BAR_BOTTOM, bar_anchor_left: 0.0, tracker_max_h: 900.0 - 220.0 - BAR_OUTER_H - 24.0 }
+        );
         assert_eq!(hud_fit(1280.0, 720.0, tiles).chat_w, CHAT_MAX);
         // 1024 wide: the chat narrows, the bar stays at the bottom.
         let f = hud_fit(1024.0, 768.0, tiles);
         assert!(f.chat_w < CHAT_MAX && f.bar_bottom == BAR_BOTTOM, "{f:?}");
-        // 800 wide: no room beside the bar, so it moves up.
-        assert_eq!(hud_fit(800.0, 600.0, tiles).bar_bottom, CHAT_STACK_TOP);
+        // 800 wide: the bar moves to the right edge, still at the bottom.
+        let f = hud_fit(800.0, 600.0, tiles);
+        assert!(f.bar_bottom == BAR_BOTTOM && f.bar_anchor_left > 0.0, "{f:?}");
+        assert_eq!(bar_left(800.0, tiles, f.bar_anchor_left) + bar_width(tiles), 800.0 - CHAT_LEFT);
+        // 640 wide: no room at all beside it, so it moves up.
+        assert_eq!(hud_fit(640.0, 480.0, tiles).bar_bottom, CHAT_STACK_TOP);
     }
 
     /// UI-10: the tracker lists five quests, then says how many more.
