@@ -133,6 +133,26 @@ pub enum AuraKind {
     Shield,
 }
 
+impl AuraKind {
+    /// Name on the wire (`protocol::AuraInfo::kind`).
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            AuraKind::Dot => "dot",
+            AuraKind::Hot => "hot",
+            AuraKind::Stun => "stun",
+            AuraKind::Root => "root",
+            AuraKind::Slow => "slow",
+            AuraKind::Taunt => "taunt",
+            AuraKind::Weaken => "weaken",
+            AuraKind::Expose => "expose",
+            AuraKind::Might => "might",
+            AuraKind::Guard => "guard",
+            AuraKind::Haste => "haste",
+            AuraKind::Shield => "shield",
+        }
+    }
+}
+
 pub struct Ability {
     pub id: &'static str,
     /// Display name.
@@ -209,7 +229,7 @@ const fn ab(
     Ability { id, name, class, min_level, cost, cooldown, cast, range, aim, school, fx, desc }
 }
 
-use Aim::{Around, Enemy, Myself, Party};
+use Aim::{Ally, Around, Enemy, Myself, Party};
 use Class::{Herald, Hunter, Mage, Occultist, Priest, Wanderer, Warden, Warrior};
 use School::{Melee, Spell};
 
