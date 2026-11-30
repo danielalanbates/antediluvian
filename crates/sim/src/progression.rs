@@ -31,6 +31,22 @@ pub fn quest_gate(act: Act, tier: u32) -> u32 {
     lo + tier.min(2) * 4
 }
 
+/// Level of the open country at `pos`: the bottom of the act's band at the
+/// inn, its top at the edge of the map. In Eden the Gate of the garden,
+/// where every character starts, counts as a second "inn" (the Gate road
+/// is starting country too). Notice boards post their recommended level on
+/// this curve and legacy quest mobs fight at it (CP-03/CP-04): the farther
+/// from where you started, the harder the land.
+pub fn zone_level(act: Act, pos: glam::Vec2) -> u32 {
+    let (lo, hi) = crate::mobs::act_band(act);
+    let mut dist = pos.length();
+    if act == Act::Eden {
+        dist = dist.min(pos.distance(crate::world::GATE_OF_EDEN));
+    }
+    let frac = (dist / (antediluvia_protocol::WORLD_BOUNDS * 0.9)).clamp(0.0, 1.0);
+    (lo + (frac * (hi - lo) as f32).round() as u32).min(hi)
+}
+
 /// Tags of the act's opening quest chain: their first camp spawns just
 /// outside the safe ring instead of anywhere in the zone.
 pub fn starter_tag(act: Act, tag: &str) -> bool {

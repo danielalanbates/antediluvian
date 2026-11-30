@@ -169,9 +169,10 @@ pub const QUESTS: &[QuestDef] = &[
         objective: Kill { target: "weapon_cache", count: 4 },
         xp: 400, gold: 45, item: Some("iron_greaves"), requires: Some("giants_in_the_land"), side: false, min_level: 1 },
     QuestDef { id: "ohyahs_dream", act: Act::Nephilim, giver: "seer",
-        // Boss retrieve → the dream tablet drops from the act's alpha giant.
-        offer: "Retrieve the dream tablet from the warlord of the giants, that Enoch may read it.",
-        objective: Collect { item: "dream_tablet", count: 1, source: "giant_alpha" },
+        // Boss retrieve → Warlord Hahyah, a named elite (not the act's
+        // alpha: a main-story step must not need a raid boss).
+        offer: "My brother Ohyah dreamed of a great tablet sunk in water, its letters washed away. His rival, Warlord Hahyah, has taken it. Retrieve the dream tablet from Hahyah, that Enoch may read it.",
+        objective: Collect { item: "dream_tablet", count: 1, source: "hahyah" },
         xp: 600, gold: 70, item: Some("ring_of_the_dreamer"), requires: Some("blood_and_iron"), side: false, min_level: 1 },
     QuestDef { id: "the_ravaged_earth", act: Act::Nephilim, giver: "wanderer",
         // Soil samples come from mining the wasteland's rocks.

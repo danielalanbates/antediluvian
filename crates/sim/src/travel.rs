@@ -49,7 +49,8 @@ fn act_index(act: Act) -> usize {
     Act::ALL.iter().position(|a| *a == act).unwrap_or(0)
 }
 
-fn act_title(act: Act) -> &'static str {
+/// Display name of an act's land (zone banner, unlock notices).
+pub fn act_title(act: Act) -> &'static str {
     match act {
         Act::Eden => "Eden and Nod",
         Act::Hermon => "The Hermon Range",
@@ -68,6 +69,39 @@ pub fn inn_name(act: Act) -> &'static str {
         Act::Enoch => "Inn of Enoch",
         Act::Flood => "Inn of the Flood",
     }
+}
+
+/// The act after `act` in the story (Eden -> Hermon -> Nephilim -> Enoch ->
+/// Flood, the order of `Act::ALL` and of the level bands in `mobs::act_band`).
+pub fn next_act(act: Act) -> Option<Act> {
+    Act::ALL.get(act_index(act) + 1).copied()
+}
+
+/// Lowest level that may fly into `act` from another land: two below the
+/// act's band (Hermon 11, Nephilim 23, Enoch 35, Flood 47).
+pub fn act_entry_level(act: Act) -> u32 {
+    crate::mobs::act_band(act).0.saturating_sub(2).max(1)
+}
+
+/// CP-01: finishing an act's story finale opens the next act's inn on the
+/// flight map. Applied at turn-in, and again at every spawn so saves made
+/// before this rule (or before a finale moved) get their unlocks. Returns
+/// the newly opened acts.
+pub fn grant_act_unlocks(sheet: &mut CharacterSheet) -> Vec<Act> {
+    let mut opened = Vec::new();
+    for act in Act::ALL {
+        let Some(next) = next_act(act) else { continue };
+        let fin = crate::questgen::act_finale(act);
+        if fin.is_empty() || !sheet.quests_done.iter().any(|d| d == fin) {
+            continue;
+        }
+        let inn = inn_name(next);
+        if !sheet.discovered.iter().any(|d| d == inn) {
+            sheet.discovered.push(inn.to_string());
+            opened.push(next);
+        }
+    }
+    opened
 }
 
 const QUARTERS: [(f32, f32); 4] = [(1900.0, -1900.0), (-1900.0, -1900.0), (-1900.0, 1900.0), (1900.0, 1900.0)];
@@ -316,6 +350,14 @@ impl World {
         if !node_known(s, dest) {
             return Err(format!("You have not discovered {} - walk there first.", dest.name));
         }
+        // CP-01: another land opens two levels before its band.
+        if dest.act != act && s.level < act_entry_level(dest.act) {
+            return Err(format!(
+                "The flight master shakes his head: {} would be the death of you. Come back at level {}.",
+                act_title(dest.act),
+                act_entry_level(dest.act)
+            ));
+        }
         let cost = flight_cost(here, dest);
         if s.gold < cost {
             return Err(format!("The flight costs {cost} gold; you have {}.", s.gold));
@@ -526,6 +568,11 @@ mod tests {
             s.discovered.push(inn_name(Act::Hermon).to_string());
             s.inventory.push("bread".into());
         }
+        // CP-01: Hermon opens at level 11 (two below its band); a refusal is free.
+        let err = w.flight_take(Act::Eden, id, "inn_hermon").unwrap_err();
+        assert!(err.contains("level 11"), "{err}");
+        assert_eq!(sheet(&w, Act::Eden, id).gold, 200);
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 11;
         let before = sheet(&w, Act::Eden, id);
         let f = w.flight_take(Act::Eden, id, "inn_hermon").unwrap();
         assert_eq!(f.act, Act::Hermon);
@@ -539,6 +586,49 @@ mod tests {
         assert_eq!(after.inventory, before.inventory);
         assert_eq!(after.act, Act::Hermon);
         assert!(Vec2::new(after.x, after.y).length() <= INN_RADIUS);
+    }
+
+    /// CP-01: the Eden finale opens Hermon's inn; the flight then waits on
+    /// the level gate; old saves get the unlock when they spawn.
+    #[test]
+    fn act_finale_opens_the_next_land_and_level_gates_the_flight() {
+        let mut w = World::new(26);
+        let id = spawn(&mut w, Act::Eden, Vec2::new(0.0, 20.0), 500);
+        assert!(w.flight_take(Act::Eden, id, "inn_hermon").unwrap_err().contains("not discovered"));
+        let fin = crate::questgen::act_finale(Act::Eden);
+        let line = w.dev_quest_complete(Act::Eden, id, fin);
+        assert!(line.contains("The way to The Hermon Range is open"), "{line}");
+        let s = sheet(&w, Act::Eden, id);
+        assert!(node_known(&s, flight_node("inn_hermon").unwrap()));
+        assert!(!node_known(&s, flight_node("inn_nephilim").unwrap()), "only the next land opens");
+        // Below level 11: refused, free.
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 10;
+        let err = w.flight_take(Act::Eden, id, "inn_hermon").unwrap_err();
+        assert!(err.contains("level 11"), "{err}");
+        assert_eq!(sheet(&w, Act::Eden, id).gold, 500);
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 11;
+        let f = w.flight_take(Act::Eden, id, "inn_hermon").unwrap();
+        assert_eq!(f.act, Act::Hermon);
+        // Completing it twice never adds a second entry.
+        let mut s2 = sheet(&w, Act::Hermon, f.entity);
+        assert!(grant_act_unlocks(&mut s2).is_empty());
+        assert_eq!(s2.discovered.iter().filter(|d| d.as_str() == inn_name(Act::Hermon)).count(), 1);
+        // An old save: finales done, inns never discovered.
+        let mut old = new_character("Veteran");
+        old.x = 0.0;
+        old.y = 0.0;
+        for a in [Act::Eden, Act::Hermon] {
+            old.quests_done.push(crate::questgen::act_finale(a).to_string());
+        }
+        let vid = w.spawn_player(8, old);
+        let v = sheet(&w, Act::Eden, vid);
+        for a in [Act::Hermon, Act::Nephilim] {
+            assert!(v.discovered.iter().any(|d| d == inn_name(a)), "{a:?} not unlocked on spawn");
+        }
+        assert!(!v.discovered.iter().any(|d| d == inn_name(Act::Enoch)));
+        assert_eq!(next_act(Act::Flood), None);
+        assert_eq!(next_act(Act::Eden), Some(Act::Hermon));
+        assert_eq!(act_entry_level(Act::Eden), 1);
     }
 
     #[test]
@@ -713,11 +803,16 @@ mod review_tests {
         assert!(w.flight_take(Act::Eden, id, "inn_flood").is_err(), "an unowned entity cannot change acts");
         assert!(w.flight_take(Act::Eden, id, "inn_eden").is_err(), "already there");
         assert!(w.flight_take(Act::Eden, id, &"x".repeat(100_000)).is_err(), "unknown node");
+        // CP-01: too low for the Flood (owned again, so only the level refuses).
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().owner = Some(4);
+        assert!(w.flight_take(Act::Eden, id, "inn_flood").unwrap_err().contains("level 47"), "below the band");
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().owner = None;
         assert_eq!(w.player_sheet(Act::Eden, id).unwrap().gold, 500, "no refusal may charge");
         assert_eq!(w.gold_sunk, sunk);
         assert!(w.player_pos(Act::Eden, id).unwrap().length() < 1.0);
-        // And the same character, owned again, does pay exactly once.
+        // And the same character, owned again and of age, does pay exactly once.
         w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().owner = Some(4);
+        w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap().level = 47;
         let f = w.flight_take(Act::Eden, id, "inn_flood").unwrap();
         assert_eq!(w.player_sheet(Act::Flood, f.entity).unwrap().gold, 500 - f.cost);
         assert!(w.zones[&Act::Eden].entities.get(&id).is_none(), "no copy left behind");
