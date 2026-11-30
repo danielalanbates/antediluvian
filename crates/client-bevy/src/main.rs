@@ -21,6 +21,8 @@ mod atmosphere;
 mod beta;
 mod castbar;
 mod chatcmd;
+mod nameplates;
+mod targeting;
 mod crowd;
 mod track_ui;
 mod audio;
@@ -447,7 +449,7 @@ fn main() {
         .insert_resource(creaturegen::ProcBodyCache::default())
         .insert_resource(face::RestyledFaces::default())
         .insert_resource(look::apply::LookAssets::default())
-        .add_systems(Update, (face::restyle_faces, update_name_labels, grass::update_far_grass))
+        .add_systems(Update, (face::restyle_faces, nameplates::update_name_labels, grass::update_far_grass))
         .insert_resource(grass::FarGrass::default())
         // Systems that graft children onto (or insert into) rig entities found
         // by query. In Update they could queue work on an entity the snapshot
@@ -471,7 +473,7 @@ fn main() {
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
         // Action bar (UI-05/10/12) and the HUD fit for small screens.
-        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud))
+        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud, targeting::tab_key))
         .add_systems(Update, crowd::log_crowd)
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
         .add_systems(
@@ -641,6 +643,8 @@ pub struct Session {
     pub target: Option<(String, i32, i32)>,
     /// Entity id of the current target (for targeted actions like Tame).
     pub target_id: Option<u64>,
+    /// Living enemies near the player, nearest first (Tab / click targeting).
+    pub enemies: Vec<targeting::Cand>,
     /// Big centered announcement (text, seconds remaining).
     pub banner: Option<(String, f32)>,
     /// Account id this session logs in with (C13 re-login from builder);
@@ -704,6 +708,7 @@ impl Default for Session {
             time_of_day: 0.5,
             target: None,
             target_id: None,
+            enemies: Vec::new(),
             account_id: String::new(),
             login_error: None,
             is_dev: false,
@@ -2013,14 +2018,7 @@ fn spawn_visual(
     if let Some(colour) = crowd::name_plate(e.kind, is_me, cheap) {
         if let Some(name) = e.name.as_deref() {
             let height = if e.kind == EntityKind::Npc { NAME_HEIGHT } else { PLAYER_NAME_HEIGHT };
-            commands.spawn((
-                Text::new(name),
-                TextFont { font_size: 15.0, ..default() },
-                TextColor(colour),
-                Node { position_type: PositionType::Absolute, ..default() },
-                Visibility::Hidden,
-                NameLabel { root, chars: name.chars().count() as f32, height },
-            ));
+            nameplates::spawn_plate(commands, root, name, colour, height);
         }
     }
 
@@ -2031,58 +2029,10 @@ fn spawn_visual(
     Mirrored { root, model, bar_fill, mount_model: None, dying_until: 0.0, lod_cheap }
 }
 
-/// Screen-space name label pinned above a world entity.
-#[derive(Component)]
-struct NameLabel {
-    root: Entity,
-    chars: f32,
-    /// Height above the root where the name floats.
-    height: f32,
-}
-
 /// Height above the root where NPC names float (above the rig's head).
 const NAME_HEIGHT: f32 = 80.0;
 /// Player names sit just above the health bar.
 const PLAYER_NAME_HEIGHT: f32 = BAR_HEIGHT + 14.0;
-/// Past this camera distance names are hidden, as in WoW.
-const NAME_RANGE: f32 = 900.0;
-
-/// Pin each label over its entity; despawn labels whose entity is gone.
-fn update_name_labels(
-    mut commands: Commands,
-    mut labels: Query<(Entity, &NameLabel, &mut Node, &mut Visibility)>,
-    roots: Query<&GlobalTransform>,
-    cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-) {
-    let Ok((camera, cam_xf)) = cam.get_single() else { return };
-    for (ent, label, mut node, mut vis) in &mut labels {
-        let Ok(root) = roots.get(label.root) else {
-            commands.entity(ent).despawn_recursive();
-            continue;
-        };
-        let world = root.translation() + Vec3::Y * label.height;
-        let near = world.distance(cam_xf.translation()) < NAME_RANGE;
-        match camera.world_to_viewport(cam_xf, world) {
-            Ok(p) if near => {
-                // ~7.5 px per glyph at 15 px: centre the text on the head.
-                let (l, t) = (Val::Px((p.x - label.chars * 3.8).round()), Val::Px((p.y - 10.0).round()));
-                if node.left != l || node.top != t {
-                    node.left = l;
-                    node.top = t;
-                }
-                if *vis != Visibility::Inherited {
-                    *vis = Visibility::Inherited;
-                }
-            }
-            _ => {
-                if *vis != Visibility::Hidden {
-                    *vis = Visibility::Hidden;
-                }
-            }
-        }
-    }
-}
-
 /// "chasm_fiend" → "Chasm Fiend" for the target frame.
 fn prettify_tag(tag: &str) -> String {
     tag.split('_')
@@ -2257,25 +2207,27 @@ fn receive_from_server(
         if let Some((mx, my)) = me_pos {
             entities.sort_by(|a, b| crowd::dist2(a, mx, my).total_cmp(&crowd::dist2(b, mx, my)));
         }
-        let nearest = me_pos.and_then(|(mx, my)| {
-            entities
+        // Target (UI-16): living enemies within the sticky range, nearest
+        // first; the current target is kept while it lives and stays near.
+        session.enemies = me_pos.map_or_else(Vec::new, |(mx, my)| {
+            let mut v: Vec<targeting::Cand> = entities
                 .iter()
                 .filter(|e| e.kind == EntityKind::Enemy && e.health > 0)
-                .map(|e| {
-                    let d = (e.x - mx).hypot(e.y - my);
-                    (d, e)
+                .map(|e| (e, (e.x - mx).hypot(e.y - my)))
+                .filter(|(_, dist)| *dist <= targeting::STICKY_RANGE)
+                .map(|(e, dist)| targeting::Cand {
+                    id: e.id,
+                    dist,
+                    label: e.name.clone().unwrap_or_else(|| prettify_tag(e.tag.as_deref().unwrap_or("Creature"))),
+                    hp: e.health,
+                    max: e.max_health,
                 })
-                .filter(|(d, _)| *d <= 420.0)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, e)| e)
+                .collect();
+            v.sort_by(|a, b| a.dist.total_cmp(&b.dist));
+            v
         });
-        session.target_id = nearest.map(|e| e.id);
-        session.target = nearest.map(|e| {
-            let label = e.name.clone().unwrap_or_else(|| {
-                prettify_tag(e.tag.as_deref().unwrap_or("Creature"))
-            });
-            (label, e.health, e.max_health)
-        });
+        let pick = targeting::pick_target(session.target_id, &session.enemies);
+        targeting::set_target(&mut session, pick);
         let mut seen: HashSet<u64> = HashSet::with_capacity(entities.len());
         let mut map_updates: Vec<(u64, Option<Entity>)> = Vec::new();
         // Crowd LOD is re-judged every snapshot: a stand-in that must change
@@ -2943,10 +2895,14 @@ fn mouse_click_attack(
     mut drag: ResMut<LeftDrag>,
     mut cooldowns: ResMut<Cooldowns>,
     time: Res<Time>,
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     menu_open: Res<menu::MenuOpen>,
     tx: Res<NetTx>,
     wins: Res<win::WinState>,
+    map: Res<EntityMap>,
+    roots: Query<&GlobalTransform>,
+    cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    windows: Query<&Window>,
 ) {
     // The character builder, menu, and chat own the input while they're up;
     // so does a window under the pointer (a click on a button is not a swing).
@@ -2965,6 +2921,22 @@ fn mouse_click_attack(
         motion.clear();
     }
     if buttons.just_released(MouseButton::Left) && drag.travel < CLICK_SLOP {
+        // A click on an enemy also selects it (UI-16).
+        let cursor = windows.iter().next().and_then(|w| w.cursor_position());
+        if let (Some(cursor), Ok((camera, cam_xf))) = (cursor, cam.get_single()) {
+            let on_screen: Vec<(u64, Vec2)> = session
+                .enemies
+                .iter()
+                .filter_map(|e| {
+                    let root = roots.get(map.0.get(&e.id)?.root).ok()?;
+                    let p = camera.world_to_viewport(cam_xf, root.translation() + Vec3::Y * 30.0).ok()?;
+                    Some((e.id, p))
+                })
+                .collect();
+            if let Some(id) = targeting::pick_on_screen(cursor, &on_screen) {
+                targeting::set_target(&mut session, Some(id));
+            }
+        }
         tx.send(ClientMsg::Attack);
         cooldowns.trigger(0, time.elapsed_secs());
     }

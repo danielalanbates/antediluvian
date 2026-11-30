@@ -54,6 +54,8 @@ const PANEL: Color = Color::srgba(0.08, 0.08, 0.12, 0.85);
 
 const BAR_BG: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.15, 0.78, 0.22);
+/// A hostile target's health.
+const TARGET_HP_COLOR: Color = Color::srgb(0.82, 0.20, 0.16);
 const MP_COLOR: Color = Color::srgb(0.20, 0.45, 0.90);
 const XP_COLOR: Color = Color::srgb(0.58, 0.30, 0.82);
 const TEXT_COLOR: Color = Color::srgb(0.92, 0.90, 0.85);
@@ -90,6 +92,9 @@ pub struct TargetFrameRoot;
 pub struct TargetNameText;
 #[derive(Component)]
 pub struct TargetHpText;
+/// Fill of the target frame's health bar (UI-16).
+#[derive(Component)]
+pub struct TargetHpFill;
 #[derive(Component)]
 pub struct BannerText;
 #[derive(Component)]
@@ -212,7 +217,8 @@ fn spawn_target_frame(commands: &mut Commands) {
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(8.0)),
                 row_gap: Val::Px(3.0),
-                min_width: Val::Px(220.0),
+                // Definite, so the health bar's percentage width resolves.
+                width: Val::Px(236.0),
                 ..default()
             },
             Visibility::Hidden,
@@ -229,11 +235,12 @@ fn spawn_target_frame(commands: &mut Commands) {
                 TextColor(GOLD_ACCENT),
                 TargetNameText,
             ));
+            // Health bar with "hp / max" over it (UI-16).
+            spawn_stat_bar(frame, TARGET_HP_COLOR, "HP", TargetHpFill, TargetHpText);
             frame.spawn((
-                Text::new(""),
-                TextFont { font_size: FONT_LABEL, ..default() },
-                TextColor(TEXT_COLOR),
-                TargetHpText,
+                Text::new("Tab: next enemy"),
+                TextFont { font_size: FONT_KEY, ..default() },
+                TextColor(TEXT_DIM),
             ));
         });
 }
@@ -1306,6 +1313,7 @@ pub fn update_target_frame(
     mut q_root: Query<&mut Visibility, With<TargetFrameRoot>>,
     mut q_name: Query<&mut Text, (With<TargetNameText>, Without<TargetHpText>)>,
     mut q_hp: Query<&mut Text, (With<TargetHpText>, Without<TargetNameText>)>,
+    mut q_fill: Query<&mut Node, With<TargetHpFill>>,
 ) {
     let Ok(mut vis) = q_root.get_single_mut() else { return };
     match &session.target {
@@ -1318,6 +1326,9 @@ pub fn update_target_frame(
             }
             if let Ok(mut t) = q_hp.get_single_mut() {
                 set_text(&mut t, &format!("{} / {}", hp.max(&0), max));
+            }
+            if let Ok(mut n) = q_fill.get_single_mut() {
+                set_width(&mut n, if *max > 0 { *hp.max(&0) as f32 / *max as f32 } else { 0.0 });
             }
         }
         None => set_vis(&mut vis, false),
