@@ -699,12 +699,13 @@ fn every_class_gets_its_base_kit_from_the_builder_and_from_select_class() {
     for class in Class::ALL {
         let (hp, mana) = class_base(class);
         let built = new_character_with("Built", Some(class), None, [0, 0, 0]);
-        assert_eq!((built.max_health, built.max_mana), (100 + hp, 50 + mana), "{class:?}");
+        // + 15 for the starting skins (CL-18).
+        assert_eq!((built.max_health, built.max_mana), (115 + hp, 50 + mana), "{class:?}");
         let mut w = World::new(5);
         let pid = w.spawn_player(1, new_character("Late"));
         w.select_class(A, pid, class).unwrap();
         let s = w.player_sheet(A, pid).unwrap();
-        assert_eq!((s.max_health, s.max_mana), (100 + hp, 50 + mana), "{class:?}");
+        assert_eq!((s.max_health, s.max_mana), (115 + hp, 50 + mana), "{class:?}");
         assert_eq!(ent(&w, pid).tag.as_deref(), Some(class.as_str()));
     }
 }

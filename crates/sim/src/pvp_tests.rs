@@ -73,22 +73,22 @@ fn pvp_is_opt_in_and_needs_both_sides_flagged() {
     // Fresh characters are unflagged.
     assert!(!w.player_sheet(Act::Eden, a).unwrap().pvp);
     swing(&mut w, Act::Eden, a, 40);
-    assert_eq!(hp(&w, Act::Eden, b), 100, "neither flagged: no damage");
+    assert_eq!(hp(&w, Act::Eden, b), 115, "neither flagged: no damage");
     // Only the attacker opts in: still nothing.
     assert_eq!(w.toggle_pvp(Act::Eden, a), Some(true));
     assert!(w.player_sheet(Act::Eden, a).unwrap().pvp, "the flag is on the sheet (so it persists)");
     swing(&mut w, Act::Eden, a, 40);
-    assert_eq!(hp(&w, Act::Eden, b), 100, "an unflagged player cannot be attacked");
+    assert_eq!(hp(&w, Act::Eden, b), 115, "an unflagged player cannot be attacked");
     // Only the victim flagged: still nothing.
     assert_eq!(w.toggle_pvp(Act::Eden, a), Some(false));
     assert_eq!(w.toggle_pvp(Act::Eden, b), Some(true));
     swing(&mut w, Act::Eden, a, 40);
-    assert_eq!(hp(&w, Act::Eden, b), 100, "an unflagged player cannot attack");
+    assert_eq!(hp(&w, Act::Eden, b), 115, "an unflagged player cannot attack");
     // Both opted in: blows land.
     assert_eq!(w.toggle_pvp(Act::Eden, a), Some(true));
     swing(&mut w, Act::Eden, a, 40);
     let hurt = hp(&w, Act::Eden, b);
-    assert!(hurt < 100, "both flagged: damage must land (hp {hurt})");
+    assert!(hurt < 115, "both flagged: damage must land (hp {hurt})");
     // Opting back out stops it again.
     assert_eq!(w.toggle_pvp(Act::Eden, b), Some(false));
     swing(&mut w, Act::Eden, a, 40);
@@ -161,7 +161,7 @@ fn forced_flag_makes_unopted_players_attackable_then_lingers_and_drops() {
     assert!(flagged(&w, act, a) && flagged(&w, act, b));
     swing(&mut w, act, a, 40);
     let hurt = hp(&w, act, b);
-    assert!(hurt < 100, "force-flagged players can be attacked without opting in (hp {hurt})");
+    assert!(hurt < 115, "force-flagged players can be attacked without opting in (hp {hurt})");
     // Leave: the flag lingers for FORCED_PVP_LINGER seconds, then drops.
     let out = Vec2::new(z.x - z.radius - 300.0, z.y);
     for id in [a, b] {
