@@ -3461,6 +3461,14 @@ impl World {
     pub fn dev_godmode(&mut self, act: Act, id: EntityId) -> String {
         if let Some(e) = self.entity_mut(act, id) {
             e.godmode = !e.godmode;
+            // Switching it on also heals (CL-19: it used to leave you at
+            // whatever HP you had, the old "64/100 despite godmode").
+            if e.godmode {
+                e.health = e.max_health;
+                if let Some(s) = e.sheet.as_mut() {
+                    s.health = s.max_health;
+                }
+            }
             format!("[dev] godmode {}", if e.godmode { "ON" } else { "off" })
         } else {
             "[dev] no player".into()
