@@ -244,6 +244,8 @@ pub(crate) fn tick(world: &mut World, conns: &mut HashMap<u64, Conn>) {
                     relocate(world, conns, *o, ARENA_ACT, bgs::banner(slot, *team));
                     if let Some((act, ent)) = crate::conn_entity(conns, *o) {
                         world.set_pvp_flag(act, ent, true);
+                        // Teammates cannot hurt each other; heals reach them.
+                        world.bg_set_team(act, ent, Some(*team));
                     }
                     crate::notice(conns, *o, format!(
                         "The Relic of Seth begins: you fight for the {}s. Carry the relic from the altar to your banner. First to {} wins.",
