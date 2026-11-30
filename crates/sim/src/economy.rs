@@ -19,7 +19,27 @@ fn prices() -> &'static BTreeMap<String, u32> {
 
 /// Table price of an item, if the economy knows it.
 pub fn vendor_price(item: &str) -> Option<u32> {
-    prices().get(item).copied()
+    prices().get(item).copied().or_else(|| trophy_price(item))
+}
+
+/// CP-07: every `<tag>_trophy` a kill drops is worth a little (only
+/// `cainite_trophy` had a table price, so bags filled with junk the
+/// innkeeper refused): 2 gold plus the act tier the mob belongs to.
+fn trophy_price(item: &str) -> Option<u32> {
+    let tag = item.strip_suffix("_trophy").filter(|t| !t.is_empty())?;
+    let tier_of = |a: antediluvia_protocol::Act| antediluvia_protocol::Act::ALL.iter().position(|x| *x == a).unwrap_or(0) as u32;
+    let legacy = antediluvia_protocol::Act::ALL
+        .iter()
+        .find(|a| crate::world::act_spawn_table(**a).iter().any(|(t, _)| *t == tag))
+        .map(|a| tier_of(*a));
+    let bestiary = || {
+        crate::mobs::all_mobs()
+            .iter()
+            .find(|m| m.tag == tag)
+            .and_then(|m| antediluvia_protocol::Act::ALL.iter().find(|a| a.as_str() == m.act))
+            .map(|a| tier_of(*a))
+    };
+    Some(2 + legacy.or_else(bestiary).unwrap_or(0))
 }
 
 /// What the innkeeper pays when buying from a player (80% of table).
@@ -85,6 +105,24 @@ mod tests {
         assert!(prices().values().all(|p| *p > 0));
         assert_eq!(staple_price("healing_potion"), Some(hp * 6 / 5));
         assert_eq!(staple_price("orichalcum_blade"), None, "not a staple");
+    }
+
+    /// CP-07: every trophy sells; explicit table prices still win.
+    #[test]
+    fn every_trophy_has_a_price() {
+        assert_eq!(vendor_price("cainite_trophy"), Some(8), "table price kept");
+        assert_eq!(vendor_price("serpent_trophy"), Some(2));
+        assert_eq!(vendor_price("watcher_trophy"), Some(3));
+        assert_eq!(vendor_price("leviathan_trophy"), Some(6));
+        for act in antediluvia_protocol::Act::ALL {
+            for (tag, _) in crate::world::act_spawn_table(act) {
+                assert!(sell_price(&format!("{tag}_trophy")).is_some(), "{tag}_trophy unsellable");
+            }
+        }
+        let m = &crate::mobs::all_mobs()[0];
+        assert!(vendor_price(&format!("{}_trophy", m.tag)).is_some());
+        assert_eq!(vendor_price("_trophy"), None);
+        assert_eq!(vendor_price("no_such_item"), None);
     }
 
     #[test]
