@@ -452,6 +452,8 @@ pub struct Entity {
     pub attack_cooldown: f32,
     pub damage: i32,
     pub xp_value: u32,
+    /// Combat level of a mob (players read their sheet). CP-03/CP-15.
+    pub level: u32,
     pub wander_target: Vec2,
     // player-only
     pub intent: Vec2,
@@ -738,10 +740,11 @@ impl World {
             // The act's opening-chain targets get their first camp just
             // outside the safe ring, so a fresh character can find them
             // (otherwise the 6 Eden serpents could sit 4000 units away).
-            let mut starter = crate::progression::starter_tag(act, tag);
+            // CP-14: two such camps, so a second player is not left waiting.
+            let mut starter_camps = if crate::progression::starter_tag(act, tag) { 2 } else { 0 };
             while left > 0 {
-                let center = if starter {
-                    starter = false;
+                let center = if starter_camps > 0 {
+                    starter_camps -= 1;
                     let a = self.rng.range(0.0, std::f32::consts::TAU);
                     let r = self.rng.range(SAFE_RING + 120.0, SAFE_RING + 350.0);
                     zone.entry + Vec2::new(a.cos(), a.sin()) * r
@@ -773,23 +776,26 @@ impl World {
         let species = crate::mobs::species_for_act(act);
         if !species.is_empty() {
             for _ in 0..12 {
-                let def = species[(self.rng.range(0.0, species.len() as f32) as usize).min(species.len() - 1)];
-                // Keep the (often higher-level) bestiary fauna out of the
-                // starting inn area so fresh characters aren't ganked.
+                // Keep the bestiary fauna out of the starting inn area so
+                // fresh characters aren't ganked.
                 let pos = loop {
                     let p = self.rng.point(WORLD_BOUNDS * 0.9);
                     if p.distance(zone.entry) > 700.0 {
                         break p;
                     }
                 };
+                // CP-03: a species of about the level of the land it roams.
+                let near = crate::mobs::species_near_level(act, crate::progression::zone_level(act, pos), false);
+                let def = near[(self.rng.range(0.0, near.len() as f32) as usize).min(near.len() - 1)];
                 let id = self.alloc_id();
                 if def.hostile() {
                     let pos = out_of_sanctuary(act, pos);
                     zone.entities.insert(id, make_enemy(id, pos, &def.tag, act));
                 } else {
-                    let lvl = def.mid_level() as i32;
+                    let lvl = crate::mobs::level_in(def, act) as i32;
                     let mut e = make_wildlife(id, pos, &def.tag);
                     e.name = Some(def.name.clone());
+                    e.level = lvl as u32;
                     e.max_health = 15 + lvl * 4;
                     e.health = e.max_health;
                     e.xp_value = (5 + lvl) as u32;
@@ -823,7 +829,12 @@ impl World {
                 let off = self.rng.point(170.0);
                 let id = self.alloc_id();
                 let pos = out_of_sanctuary(act, center + off);
-                zone.entities.insert(id, make_enemy(id, pos, tough_tag, next_act));
+                // CL-03: inside the starting shelter (Eden's inn country and
+                // Gate road) a cave's watchers belong to this land, mercy
+                // and all - not full-strength next-act guards. Still tagged
+                // like the rest, so the boards' guard bounties count them.
+                let guard_act = if crate::questgen::sheltered(act, pos) { act } else { next_act };
+                zone.entities.insert(id, make_enemy(id, pos, tough_tag, guard_act));
             }
             let id = self.alloc_id();
             let boss_tag = format!("{}_dweller", cave.resources[0]);
@@ -882,6 +893,9 @@ impl World {
     pub fn spawn_player(&mut self, owner: u64, mut sheet: CharacterSheet) -> EntityId {
         // B10 chunk: saves from the old 1.35x curve move onto the 1-60 curve.
         crate::progression::migrate_sheet(&mut sheet);
+        // CP-01: saves that finished an act finale before the unlock rule
+        // existed get the next act's inn on their flight map.
+        crate::travel::grant_act_unlocks(&mut sheet);
         // Saves from before B03 have no stamina pool: start them full.
         if sheet.max_stamina <= 0 {
             sheet.max_stamina = STAMINA_MAX;
@@ -911,6 +925,7 @@ impl World {
             attack_cooldown: 0.0,
             damage: PLAYER_ATTACK_DMG,
             xp_value: 0,
+            level: sheet.level,
             wander_target: pos,
             intent: Vec2::ZERO,
             attack_queued: false,
@@ -1825,7 +1840,7 @@ impl World {
                     let tag = etag.as_deref().unwrap_or("serpent");
                     // Bestiary species (incl. names that happen to end in
                     // "_alpha") drop bestiary loot.
-                    if let Some(def) = crate::mobs::mob_by_tag(tag) {
+                    if let Some(def) = crate::mobs::mob_in(act, tag) {
                         let reward = if def.drops.is_empty() {
                             format!("{tag}_trophy")
                         } else {
@@ -2358,6 +2373,8 @@ impl World {
         if !s.quests_done.iter().any(|d| d == q.id) {
             s.quests_done.push(q.id.to_string());
         }
+        // CP-01: an act finale opens the next land on the flight map.
+        let opened = crate::travel::grant_act_unlocks(s);
         s.gold += q.gold;
         // Faction-variant quests pay reputation (C10).
         if let Some(f) = crate::quests::quest_faction(q.id) {
@@ -2375,6 +2392,12 @@ impl World {
         // Theme chains hop acts (C08): tell the player where to go next.
         if let Some(hint) = crate::quests::quest_next_hint(q.id) {
             text.push_str(&format!(" {hint}"));
+        }
+        for next in opened {
+            text.push_str(&format!(
+                " The way to {} is open - ask the flight master at the inn.",
+                crate::travel::act_title(next)
+            ));
         }
         award_xp(e, q.xp);
         text
@@ -2438,7 +2461,7 @@ impl World {
             let t = z.entities.get(&target).ok_or("No such beast.")?;
             (t.tag.clone().unwrap_or_default(), t.pos, t.health, t.max_health)
         };
-        let def = crate::mobs::mob_by_tag(&ttag).ok_or("That creature cannot be tamed.")?;
+        let def = crate::mobs::mob_in(act, &ttag).ok_or("That creature cannot be tamed.")?;
         if !def.tameable {
             return Err("That creature cannot be tamed.".into());
         }
@@ -3086,9 +3109,11 @@ fn self_next_id(counter: &mut EntityId) -> EntityId {
 /// destructibles via `OBJECT_TAGS`.
 pub fn act_spawn_table(act: Act) -> &'static [(&'static str, usize)] {
     match act {
-        Act::Eden => &[("serpent", 6), ("cainite", 8), ("elemental", 5), ("ember_wisp", 5), ("azazel_cultist", 6), ("sethite_zealot", 6)],
+        // CP-14: the opening chain's targets (serpent, cainite, ember_wisp)
+        // come in numbers a few new players can share.
+        Act::Eden => &[("serpent", 12), ("cainite", 12), ("elemental", 5), ("ember_wisp", 10), ("azazel_cultist", 6), ("sethite_zealot", 6)],
         Act::Hermon => &[("watcher", 10), ("cultist", 6), ("chasm_fiend", 8), ("caravan_wagon", 3), ("oathstone", 1), ("stargazer", 1), ("crystal_lens", 3)],
-        Act::Nephilim => &[("giant", 14), ("blood_drinker", 8), ("weapon_cache", 4), ("forge_giant", 1), ("azazel_herald", 1)],
+        Act::Nephilim => &[("giant", 14), ("blood_drinker", 8), ("weapon_cache", 4), ("forge_giant", 1), ("azazel_herald", 1), ("hahyah", 1)],
         Act::Enoch => &[("shade", 12), ("citadel_guard", 6), ("furnace_regulator", 4), ("enchanter_smith", 6), ("sorcerer", 8), ("dire_wolf", 16), ("swift_claw", 1), ("enchanted_bellows", 3), ("blood_smith", 6)],
         Act::Flood => &[("leviathan", 18), ("geyser", 5), ("nephilim_raider", 9), ("drowned_beast", 10), ("scroll_crate", 5)],
     }
@@ -3119,6 +3144,7 @@ fn respawn_of(gone: &Entity, id: EntityId) -> Entity {
     e.health = gone.max_health;
     e.damage = gone.damage;
     e.xp_value = gone.xp_value;
+    e.level = gone.level;
     e.speed = gone.speed;
     e.aggro_range = gone.aggro_range;
     e.patrol_radius = gone.patrol_radius;
@@ -3145,18 +3171,47 @@ fn make_enemy(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
 }
 
 fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
-    let tier = Act::ALL.iter().position(|a| *a == act).unwrap_or(0) as i32;
-    // Bestiary species: stats scale with the entry's level, and the display
-    // name comes from the bestiary for nameplates.
-    if let Some(def) = crate::mobs::mob_by_tag(tag) {
-        let lvl = def.mid_level() as i32;
+    // CP-04: every mob fights at a level inside its act's band. Legacy quest
+    // mobs take the level of the land they stand in (`zone_level`: the
+    // band's bottom at the inn, its top at the map's edge) and use the same
+    // stat formulas as bestiary species of that level.
+    let lvl = crate::progression::zone_level(act, pos) as i32;
+    let (band_lo, _) = crate::mobs::act_band(act);
+    // Bestiary species: stats scale with the species' level in this act
+    // (CP-03), and the display name comes from the act's own entry (CP-02).
+    if let Some(def) = crate::mobs::mob_in(act, tag) {
+        let lvl = crate::mobs::level_in(def, act) as i32;
         let mut e = make_enemy(id, pos, "__bestiary__", act);
         e.tag = Some(tag.to_string());
         e.name = Some(def.name.clone());
+        e.level = lvl as u32;
         e.max_health = 30 + lvl * 8;
         e.health = e.max_health;
         e.damage = 4 + lvl;
         e.xp_value = (10 + lvl * 3) as u32;
+        return e;
+    }
+    // Named quest elites (CP-04): a same-level mob, much tougher.
+    let elite = |e: &mut Entity, name: &str, level: i32, hp_x: f32, dmg_x: f32| {
+        e.tag = Some(tag.to_string());
+        e.name = Some(name.to_string());
+        e.level = level as u32;
+        e.max_health = ((30 + level * 8) as f32 * hp_x).round() as i32;
+        e.health = e.max_health;
+        e.damage = ((4 + level) as f32 * dmg_x).round() as i32;
+        e.xp_value = (10 + level * 3) as u32 * 3;
+        e.aggro_range = 300.0;
+    };
+    if tag == "stargazer" {
+        // Baraqiel's chief disciple (Hermon main chain).
+        let mut e = make_enemy(id, pos, "cultist", act);
+        elite(&mut e, "The Chief Stargazer", band_lo as i32 + 5, 2.5, 1.25);
+        return e;
+    }
+    if tag == "hahyah" {
+        // Warlord Hahyah keeps Ohyah's dream tablet (Nephilim main chain).
+        let mut e = make_enemy(id, pos, "giant", act);
+        elite(&mut e, "Warlord Hahyah", band_lo as i32 + 6, 2.5, 1.25);
         return e;
     }
     if tag == "swift_claw" {
@@ -3164,6 +3219,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "dire_wolf", act);
         e.tag = Some(tag.to_string());
         e.name = Some("Swift-Claw".into());
+        e.level = 40;
         e.max_health = 900;
         e.health = 900;
         e.damage = 40;
@@ -3176,6 +3232,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "giant", act);
         e.tag = Some(tag.to_string());
         e.name = Some("The Smithing Giant".into());
+        e.level = band_lo + 8;
         e.max_health = 1200;
         e.health = 1200;
         e.damage = 45;
@@ -3187,6 +3244,7 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         let mut e = make_enemy(id, pos, "giant", act);
         e.tag = Some(tag.to_string());
         e.name = Some("Azazel's Herald".into());
+        e.level = band_lo + 11;
         e.max_health = 1600;
         e.health = 1600;
         e.damage = 55;
@@ -3221,12 +3279,22 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         e.aggro_range = 0.0;
         e.patrol_radius = 0.0;
         e.state = AiState::Static;
-        e.max_health = 30 + tier * 10;
+        e.level = lvl as u32;
+        e.max_health = 20 + lvl * 5;
         e.health = e.max_health;
-        e.xp_value = (8 + tier * 4) as u32;
+        e.xp_value = (8 + lvl * 2) as u32;
+        if tag == "oathstone" {
+            // The pact of the two hundred, carved in the summit (elite).
+            let l = band_lo as i32 + 3;
+            e.name = Some("The Oath-Stone of Samyaza".into());
+            e.level = l as u32;
+            e.max_health = (20 + l * 5) * 4;
+            e.health = e.max_health;
+            e.xp_value = (8 + l as u32 * 2) * 3;
+        }
         return e;
     }
-    let max_health = 40 + tier * 20;
+    let max_health = 30 + lvl * 8;
     Entity {
         id,
         kind: EntityKind::Enemy,
@@ -3245,8 +3313,9 @@ fn make_enemy_raw(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
         state: AiState::Patrol,
         state_timer: 0.0,
         attack_cooldown: 0.0,
-        damage: 6 + tier * 3,
-        xp_value: (15 + tier * 10) as u32,
+        damage: 4 + lvl,
+        xp_value: (10 + lvl * 3) as u32,
+        level: lvl as u32,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3294,6 +3363,7 @@ fn make_npc(id: EntityId, pos: Vec2, name: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 0,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3341,6 +3411,7 @@ fn make_wildlife(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 5,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
@@ -3388,6 +3459,7 @@ fn make_resource(id: EntityId, pos: Vec2, tag: &str) -> Entity {
         attack_cooldown: 0.0,
         damage: 0,
         xp_value: 0,
+        level: 1,
         wander_target: pos,
         intent: Vec2::ZERO,
         attack_queued: false,
