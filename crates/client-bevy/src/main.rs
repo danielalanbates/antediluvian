@@ -62,7 +62,7 @@ use antediluvia_protocol::{
     Act, CharacterSheet, Class, ClientMsg, DevCmd, EntityKind, EntityState, EventKind, ServerMsg,
 };
 use terrain::{build_terrain_mesh, terrain_height};
-use ui::{spawn_ui, update_banner, update_target_frame, update_ui_frames, update_ui_panels, Cooldowns};
+use ui::{spawn_ui, update_action_tips, update_banner, update_target_frame, update_ui_frames, update_ui_panels, Cooldowns};
 use variety::{
     apply_tints, attach_species_parts, formation_color, species_parts_seed, species_stretch,
     species_variation, SpeciesParts, TintCache, TintRig,
@@ -502,6 +502,7 @@ fn main() {
                 update_vfx,
                 pulse_inn_ring,
                 update_ui_frames,
+                update_action_tips,
                 update_target_frame,
                 update_banner,
                 update_ui_panels,
