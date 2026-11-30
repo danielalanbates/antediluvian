@@ -1075,8 +1075,14 @@ impl World {
             .collect();
         let players: Vec<(EntityId, Vec2)> =
             player_info.iter().map(|(id, p, _, _, _)| (*id, *p)).collect();
-        // Players hostile mobs may notice: everyone outside a sanctuary.
-        let hunted: Vec<(EntityId, Vec2)> = players.iter().copied().filter(|(_, p)| !safe(*p)).collect();
+        // Players hostile mobs may notice: everyone outside a sanctuary and
+        // not on a battleground (mobs that wander onto the field ignore the
+        // match; see CL-13).
+        let hunted: Vec<(EntityId, Vec2)> = player_info
+            .iter()
+            .filter(|(_, p, _, _, team)| !safe(*p) && team.is_none())
+            .map(|(id, p, _, _, _)| (*id, *p))
+            .collect();
         let enemies: Vec<(EntityId, Vec2)> = zone
             .entities
             .values()
@@ -1651,9 +1657,9 @@ impl World {
                     // A taunt overrides "nearest player" and aggro range,
                     // but nothing pulls a mob onto a player in a sanctuary.
                     let taunter = st.taunt.and_then(|t| {
-                        players
+                        hunted
                             .iter()
-                            .find(|(pid, ppos)| *pid == t && !safe(*ppos))
+                            .find(|(pid, _)| *pid == t)
                             .map(|(pid, ppos)| (*pid, *ppos, e.pos.distance(*ppos)))
                     });
                     // Threat (classic, beta 0.8): chase the highest-threat
@@ -1671,9 +1677,9 @@ impl World {
                     }
                     e.cx.threat.retain(|(pid, _)| players.iter().any(|(p, _)| p == pid));
                     let reach = |pid: EntityId| {
-                        players
+                        hunted
                             .iter()
-                            .find(|(p, ppos)| *p == pid && !safe(*ppos))
+                            .find(|(p, _)| *p == pid)
                             .map(|(p, ppos)| (*p, *ppos, epos.distance(*ppos)))
                     };
                     let mut best: Option<(EntityId, f32)> = None;
@@ -1945,7 +1951,9 @@ impl World {
                     a.mounted = false;
                     a.combat_timer = COMBAT_LOCK_SECS;
                     crate::durability::wear_weapon(a, zone.tick); // beta-server-track hook (B06)
-                    from_sanctuary = a.kind == EntityKind::Player && safe(a.pos);
+                    // A player in a sanctuary or on a battleground, where
+                    // the mob may not answer, makes it evade instead.
+                    from_sanctuary = a.kind == EntityKind::Player && (safe(a.pos) || a.cx.bg_team.is_some());
                     by_player = a.kind == EntityKind::Player;
                 }
             }

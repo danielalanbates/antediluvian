@@ -917,3 +917,19 @@ fn aura_changes_are_reported_on_apply_and_expiry() {
     assert!(later.iter().any(|e| matches!(e, SimEvent::AurasChanged { entity, .. } if *entity == mob)), "expired");
     assert!(w.auras_of(A, mob).is_empty());
 }
+
+#[test]
+fn mobs_ignore_battleground_players_and_evade_their_blows() {
+    let (mut w, pid) = arena(Class::Warrior, 10);
+    let mob = add_mob(&mut w, 30.0, 5);
+    ent_mut(&mut w, mob).speed = 120.0;
+    w.bg_set_team(A, pid, Some(0));
+    let hp = ent(&w, pid).health;
+    step_n(&mut w, secs(2.0));
+    assert_eq!(ent(&w, pid).health, hp, "a mob does not attack a player in a match");
+    let mob_hp = ent(&w, mob).health;
+    ent_mut(&mut w, pid).rot = 0.0;
+    w.queue_attack(A, pid);
+    step_n(&mut w, 2);
+    assert_eq!(ent(&w, mob).health, mob_hp, "a blow from the field makes it evade, unhurt");
+}
