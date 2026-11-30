@@ -6,18 +6,20 @@
 
 use antediluvia_protocol::{CharacterSheet, ClientMsg};
 use antediluvia_sim::abilities::{class_blurb, class_resource, kit, Ability};
-use antediluvia_sim::world::{TALENT_BRANCHES, TALENT_MAX_RANK};
+use antediluvia_sim::world::{
+    TALENT_BRANCHES, TALENT_MAX_RANK, TALENT_POWER_PER_RANK, TALENT_SPIRIT_PER_RANK, TALENT_TOUGHNESS_HP,
+};
 use bevy::prelude::*;
 
 use super::{button, card, pretty, row, text, Action, Ctx, GOLD, GOOD, TEXT, TEXT_DIM};
 
-/// What one rank of a talent branch gives (sim `world.rs`).
-pub fn talent_effect(branch: &str) -> &'static str {
+/// What one rank of a talent branch gives, from the sim's own numbers.
+pub fn talent_effect(branch: &str) -> String {
     match branch {
-        "power" => "+4% damage per rank",
-        "toughness" => "+12 max health per rank",
-        "spirit" => "+6% healing per rank",
-        _ => "",
+        "power" => format!("+{}% damage per rank", TALENT_POWER_PER_RANK * 100.0),
+        "toughness" => format!("+{TALENT_TOUGHNESS_HP} max health per rank"),
+        "spirit" => format!("+{}% healing per rank", TALENT_SPIRIT_PER_RANK * 100.0),
+        _ => String::new(),
     }
 }
 
@@ -138,6 +140,8 @@ mod tests {
         for b in TALENT_BRANCHES {
             assert!(!talent_effect(b).is_empty());
         }
+        assert_eq!(talent_effect("power"), "+1% damage per rank");
+        assert_eq!(talent_effect("spirit"), "+1.5% healing per rank");
     }
 
     #[test]
