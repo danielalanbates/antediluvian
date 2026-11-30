@@ -14,7 +14,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
 
-cargo build --release -j "${CARGO_BUILD_JOBS:-4}" -p antediluvia-server -p antediluvia-client-bevy
+# On this 8 GB Mac run the build through the machine-wide lock first
+# (antediluvia-build/cargo-locked.sh build --release -p ...); this line is
+# then a no-op.
+cargo build --release -j "${CARGO_BUILD_JOBS:-2}" -p antediluvia-server -p antediluvia-client-bevy
 
 APP=dist/Antediluvia.app
 # Keep exactly one current bundle: archive the previous build, never delete it.
@@ -31,10 +34,11 @@ cp scripts/app/AppIcon.icns "$APP/Contents/Resources/"
 cp target/release/antediluvia-server target/release/antediluvia-client-bevy \
    "$APP/Contents/Resources/"
 
-# Default shard baked into the bundle (beta builds point at the dev shard).
+# Default shard baked into the bundle: the public world over TLS, the same
+# one the browser plays (Cloudflare proxies wss://batesai.org/ws to it).
 # DEFAULT_SERVER=none builds a single-player bundle. Overrides at run time:
 # ANTEDILUVIA_SERVER env, then ~/Library/Application Support/Antediluvia/server_url.
-DEFAULT_SERVER="${DEFAULT_SERVER:-ws://159-54-191-177.sslip.io:8080}"
+DEFAULT_SERVER="${DEFAULT_SERVER:-wss://batesai.org/ws}"
 if [ "$DEFAULT_SERVER" != "none" ]; then
   printf '%s\n' "$DEFAULT_SERVER" > "$APP/Contents/Resources/default_server_url"
 fi
@@ -48,7 +52,8 @@ rsync -a --exclude 'models/polyhaven' --exclude 'models/quaternius' --exclude 'm
 
 # NO_INSTALL=1 builds + signs dist/Antediluvia.app only (e.g. while the game
 # is running from /Applications). Otherwise the installed copy is archived to
-# ~/Downloads/Antediluvia-archived/ before being replaced.
+# dist/archive/installed-* (next to this repo, never ~/Downloads, which gets
+# cleared) before being replaced.
 if [ "${NO_INSTALL:-}" = "1" ]; then
   find "$APP" -exec xattr -c {} +  2>/dev/null || true
   codesign --force --deep -s - "$APP"
@@ -61,8 +66,8 @@ ditto --norsrc --noextattr "$APP" "$STAGE"
 codesign --force --deep -s - "$STAGE"
 if [ -d /Applications/Antediluvia.app ]; then
   OLD=$(defaults read /Applications/Antediluvia.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo old)
-  mkdir -p "$HOME/Downloads/Antediluvia-archived"
-  mv /Applications/Antediluvia.app "$HOME/Downloads/Antediluvia-archived/Antediluvia-$OLD-$(date +%Y%m%d%H%M).app"
+  mkdir -p dist/archive
+  mv /Applications/Antediluvia.app "dist/archive/installed-Antediluvia-$OLD-$(date +%Y%m%d%H%M).app"
 fi
 ditto "$STAGE" /Applications/Antediluvia.app
 rm -rf "$(dirname "$STAGE")"
