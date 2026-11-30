@@ -1251,6 +1251,8 @@ mod tests {
         check(crate::menu::menu_scroll);
         check(crate::menu::menu_buttons);
         check(crate::targeting::tab_key);
+        check(crate::fct::spawn_labels);
+        check(crate::fct::update_labels);
         check(chattabs::scroll_chat);
         check(clicks);
         check(rebuild);
