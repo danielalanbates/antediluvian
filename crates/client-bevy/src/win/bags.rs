@@ -25,6 +25,67 @@ pub fn stacks(inv: &[String]) -> Vec<(String, u32)> {
     out
 }
 
+/// Most characters per word on a bag slot (UI-13).
+const WORD_MAX: usize = 7;
+
+fn shorten(w: &str) -> String {
+    if w.chars().count() <= WORD_MAX {
+        w.to_string()
+    } else {
+        w.chars().take(WORD_MAX - 1).collect::<String>() + "."
+    }
+}
+
+/// Bag-slot label (UI-13): at most two lines of at most seven characters
+/// ("Enchanted Bronze Blade" -> "Enchan." / "Blade"). Small words go first
+/// when a name has more than two; the tooltip carries the full name.
+pub fn short_label(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let words: Vec<&str> = if words.len() > 2 {
+        let kept: Vec<&str> =
+            words.iter().copied().filter(|w| !matches!(w.to_lowercase().as_str(), "of" | "the" | "a" | "an")).collect();
+        match kept.len() {
+            0 | 1 => words.clone(),
+            n => vec![kept[0], kept[n - 1]],
+        }
+    } else {
+        words
+    };
+    words.iter().take(2).map(|w| shorten(w)).collect::<Vec<_>>().join("\n")
+}
+
+/// Corner glyph for what kind of thing an item is: the gear slot it fills,
+/// a mount, something to use, a key item; plain materials get none.
+pub fn slot_glyph(item: &str) -> &'static str {
+    if let Some(d) = simw::item_def(item) {
+        return match d.slot {
+            "weapon" => "Wpn",
+            "chest" => "Chst",
+            "head" => "Head",
+            "neck" => "Neck",
+            "back" => "Back",
+            "wrist" => "Wrst",
+            "legs" => "Legs",
+            "finger" => "Ring",
+            _ => "Gear",
+        };
+    }
+    if item.starts_with("mount:") {
+        "Mnt"
+    } else if simw::CONSUMABLES.contains(&item) {
+        "Use"
+    } else if simw::KEY_ITEMS.contains(&item) {
+        "Key"
+    } else {
+        ""
+    }
+}
+
+/// Footer "n / cap items", and whether to warn (three or fewer free).
+pub fn fill_line(items: usize, cap: usize) -> (String, bool) {
+    (format!("{items} / {cap} items"), cap.saturating_sub(items) <= 3)
+}
+
 /// What a right-click does with an item.
 pub fn item_action(item: &str, vendor_open: bool) -> Option<(&'static str, ClientMsg)> {
     if vendor_open {
@@ -141,7 +202,17 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 slot.insert(RightAction(action));
             }
             slot.with_children(|s| {
-                s.spawn((Text::new(pretty(item)), TextFont { font_size: 9.0, ..default() }, TextColor(color)));
+                s.spawn((Text::new(short_label(&pretty(item))), TextFont { font_size: 9.0, ..default() }, TextColor(color)));
+                // What kind of thing it is, in the top-right corner.
+                let glyph = slot_glyph(item);
+                if !glyph.is_empty() {
+                    s.spawn((
+                        Text::new(glyph),
+                        TextFont { font_size: 8.0, ..default() },
+                        TextColor(TEXT_DIM),
+                        Node { position_type: PositionType::Absolute, right: Val::Px(1.0), bottom: Val::Px(0.0), ..default() },
+                    ));
+                }
                 let foot = match (*n > 1, max > 0) {
                     (true, _) => format!("x{n}"),
                     (false, true) => format!("{}%", cur * 100 / max),
@@ -154,7 +225,8 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     });
     super::row(p, |r| {
         text(r, format!("{} gold", sheet.gold), 13.0, GOLD);
-        text(r, format!("{} items in {} stacks", sheet.inventory.len(), stacks.len()), 12.0, TEXT_DIM);
+        let (line, warn) = fill_line(sheet.inventory.len(), simw::inv_cap(sheet));
+        text(r, line, 12.0, if warn { super::BAD } else { TEXT_DIM });
     });
     text(
         p,
@@ -171,6 +243,28 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UI-13: names fit a slot in two short lines; the corner says what kind
+    /// of item it is; the footer warns when the bags are nearly full.
+    #[test]
+    fn slot_labels_glyphs_and_fill() {
+        assert_eq!(short_label("Enchanted Bronze Blade"), "Enchan.\nBlade");
+        assert_eq!(short_label("Ring of the Dreamer"), "Ring\nDreamer");
+        assert_eq!(short_label("Bread"), "Bread");
+        assert_eq!(short_label("Healing Potion"), "Healing\nPotion");
+        assert_eq!(short_label("Hearthstone"), "Hearth.");
+        for line in short_label("Amulet Of The Unbound").lines() {
+            assert!(line.chars().count() <= 7, "{line}");
+        }
+        assert_eq!(slot_glyph("bronze_sword"), "Wpn");
+        assert_eq!(slot_glyph("hide_vest"), "Chst");
+        assert_eq!(slot_glyph("bread"), "Use");
+        assert_eq!(slot_glyph("gate_token"), "Key");
+        assert_eq!(slot_glyph("wolf_pelt"), "");
+        assert_eq!(fill_line(10, 40), ("10 / 40 items".to_string(), false));
+        assert!(fill_line(37, 40).1);
+        assert!(fill_line(45, 40).1, "over the cap still warns");
+    }
 
     #[test]
     fn stacks_keep_order_and_count() {
