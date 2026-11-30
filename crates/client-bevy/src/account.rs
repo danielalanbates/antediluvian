@@ -9,8 +9,9 @@
 //!
 //! The browser half is behind `cfg(target_arch = "wasm32")` and uses only
 //! web-sys features the client already enables (Window, Storage, Location).
-// The switch flow only runs in the browser; natively it is tested, not used.
-#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+// Each target uses only its own half (browser switch flow, native chat
+// lines); both halves are unit-tested natively.
+#![allow(dead_code)]
 
 /// Is `k` an account key this client could have made?
 /// `web_` + 8 or 32 lowercase hex (older and current browser ids), or
