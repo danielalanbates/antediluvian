@@ -92,7 +92,7 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-fn pretty(tag: &str) -> String {
+pub(crate) fn pretty(tag: &str) -> String {
     tag.split('_')
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -705,6 +705,10 @@ impl World {
         }
         if !objective_met(s, g) {
             return Err(format!("Not done yet - {}/{}.", s.quests[qid].min(g.def.objective.count()), g.def.objective.count()));
+        }
+        // CL-01: refuse before anything is consumed if the reward has no room.
+        if !crate::world::reward_fits(s, &g.def) {
+            return Err("Make room in your bags first.".into());
         }
         match g.def.objective {
             Objective::Deliver { item, to } => {

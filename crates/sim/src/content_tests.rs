@@ -1,0 +1,177 @@
+// Copyright (c) 2026 Daniel Bates / Bates LLC. All rights reserved.
+//! Content and progression tests (beta 0.8 content batch): bags, story
+//! chains, gear, respawns, health, pacing. Kept out of world.rs so the
+//! combat work there stays easy to merge.
+
+use super::*;
+
+/// A sturdy level-`level` character at `pos` in `act` who has seen every
+/// place already (no discovery XP muddies the numbers).
+pub(crate) fn hero(w: &mut World, owner: u64, act: Act, pos: Vec2, level: u32) -> EntityId {
+    let mut s = new_character("Hero");
+    s.act = act;
+    s.x = pos.x;
+    s.y = pos.y;
+    s.level = level;
+    s.max_xp = crate::progression::xp_to_next(level);
+    s.max_health = 1_000_000;
+    s.health = 1_000_000;
+    s.discovered = crate::pois::all_pois()
+        .iter()
+        .map(|p| p.name.clone())
+        .chain(crate::caves::all_caves().iter().map(|c| c.name.clone()))
+        .collect();
+    w.spawn_player(owner, s)
+}
+
+pub(crate) fn sheet_mut(w: &mut World, act: Act, id: EntityId) -> &mut CharacterSheet {
+    w.zones.get_mut(&act).unwrap().entities.get_mut(&id).unwrap().sheet.as_mut().unwrap()
+}
+
+/// Kill the nearest live enemy whose tag starts with `tag` (weakened to 1 HP
+/// first), standing beside it. Returns every event of the fight.
+pub(crate) fn kill_one(w: &mut World, act: Act, pid: EntityId, tag: &str) -> Vec<SimEvent> {
+    let me = w.player_pos(act, pid).unwrap();
+    let (tid, _) = w.zones[&act]
+        .entities
+        .values()
+        .filter(|e| e.kind == EntityKind::Enemy && e.health > 0)
+        .filter(|e| e.tag.as_deref().is_some_and(|t| t.starts_with(tag)))
+        .map(|e| (e.id, e.pos))
+        .min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)).then(a.0.cmp(&b.0)))
+        .unwrap_or_else(|| panic!("no live {tag} in {act:?}"));
+    w.zones.get_mut(&act).unwrap().entities.get_mut(&tid).unwrap().health = 1;
+    let mut out = Vec::new();
+    for _ in 0..200 {
+        let Some(tpos) = w.zones[&act].entities.get(&tid).map(|e| e.pos) else { break };
+        {
+            let p = w.zones.get_mut(&act).unwrap().entities.get_mut(&pid).unwrap();
+            p.pos = tpos - Vec2::new(12.0, 0.0);
+            p.rot = 0.0;
+            p.attack_cooldown = 0.0;
+        }
+        w.zones.get_mut(&act).unwrap().refile_entity(pid);
+        w.queue_attack(act, pid);
+        out.extend(w.step());
+    }
+    assert!(!w.zones[&act].entities.contains_key(&tid), "{tag} would not die");
+    out
+}
+
+fn infos(events: &[SimEvent], owner: u64) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            SimEvent::Info { owner: o, text } if *o == owner => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn loots(events: &[SimEvent], owner: u64) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            SimEvent::Loot { owner: o, item } if *o == owner => Some(item.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fill_bags(w: &mut World, act: Act, pid: EntityId) {
+    let s = sheet_mut(w, act, pid);
+    let cap = inv_cap(s);
+    while s.inventory.len() < cap {
+        s.inventory.push("stone".into());
+    }
+}
+
+/// CP-07: a full bag announces the loss instead of a loot it never gave.
+#[test]
+fn full_bags_say_so_and_never_announce_lost_loot() {
+    let mut w = World::new(41);
+    let pid = hero(&mut w, 5, Act::Eden, Vec2::new(600.0, 0.0), 3);
+    let ev = kill_one(&mut w, Act::Eden, pid, "serpent");
+    assert!(!loots(&ev, 5).is_empty(), "room in the bags: loot is announced");
+    fill_bags(&mut w, Act::Eden, pid);
+    let before = w.player_sheet(Act::Eden, pid).unwrap().inventory.clone();
+    let ev = kill_one(&mut w, Act::Eden, pid, "serpent");
+    assert!(loots(&ev, 5).is_empty(), "nothing reached the bags, nothing announced");
+    assert!(infos(&ev, 5).iter().any(|t| t.contains("Your bags are full") && t.contains("left behind")), "{:?}", infos(&ev, 5));
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().inventory, before);
+}
+
+/// CL-01: quest items still drop into full bags, so a Collect never stalls.
+#[test]
+fn collect_quests_progress_with_full_bags() {
+    let mut w = World::new(42);
+    let pid = hero(&mut w, 6, Act::Eden, Vec2::new(600.0, 0.0), 3);
+    sheet_mut(&mut w, Act::Eden, pid).quests.insert("the_first_forges".into(), 0);
+    fill_bags(&mut w, Act::Eden, pid);
+    kill_one(&mut w, Act::Eden, pid, "cainite");
+    let s = w.player_sheet(Act::Eden, pid).unwrap();
+    assert!(s.inventory.iter().any(|i| i == "bronze_ingot"), "quest item collected despite full bags");
+    assert!(s.quests["the_first_forges"] >= 1);
+}
+
+/// CL-01: an item reward that cannot fit refuses the turn-in BEFORE the
+/// quest is consumed; consumed quest items count as freed room.
+#[test]
+fn turn_in_waits_for_room_for_the_reward() {
+    let mut w = World::new(43);
+    // The Elder stands at entry + (90, 0); serpents pays a bronze sword.
+    let pid = hero(&mut w, 7, Act::Eden, Vec2::new(60.0, 0.0), 2);
+    sheet_mut(&mut w, Act::Eden, pid).quests.insert("serpents_in_the_garden".into(), 5);
+    fill_bags(&mut w, Act::Eden, pid);
+    let gold0 = w.player_sheet(Act::Eden, pid).unwrap().gold;
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("Make room in your bags first"), "{line}");
+    let s = w.player_sheet(Act::Eden, pid).unwrap();
+    assert_eq!(s.quests.get("serpents_in_the_garden"), Some(&5), "quest kept");
+    assert!(!s.quests_done.iter().any(|d| d == "serpents_in_the_garden"));
+    assert_eq!(s.gold, gold0, "nothing paid");
+    sheet_mut(&mut w, Act::Eden, pid).inventory.pop();
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("It is done"), "{line}");
+    assert!(w.player_sheet(Act::Eden, pid).unwrap().inventory.iter().any(|i| i == "bronze_sword"));
+
+    // A Collect turn-in frees the room its own items took.
+    let mut w = World::new(44);
+    let pid = hero(&mut w, 8, Act::Eden, Vec2::new(260.0, -170.0), 2);
+    {
+        let s = sheet_mut(&mut w, Act::Eden, pid);
+        s.quests.insert("the_first_forges".into(), 6);
+        s.inventory = vec!["bronze_ingot".to_string(); 6];
+    }
+    fill_bags(&mut w, Act::Eden, pid);
+    let line = w.talk(Act::Eden, pid).unwrap();
+    assert!(line.contains("It is done"), "{line}");
+    let s = w.player_sheet(Act::Eden, pid).unwrap();
+    assert!(s.inventory.iter().any(|i| i == "bronze_bracers"));
+    assert!(!s.inventory.iter().any(|i| i == "bronze_ingot"));
+}
+
+/// CL-01 on the notice boards: same rule, nothing consumed on refusal.
+#[test]
+fn board_turn_in_waits_for_room_too() {
+    use crate::questgen::{anchors, generated, GenKind};
+    let mut w = World::new(45);
+    let g = generated()
+        .iter()
+        .find(|g| g.def.act == Act::Eden && g.kind == GenKind::Kill && g.def.item.is_some())
+        .expect("an Eden board quest with an item reward");
+    let an = &anchors()[g.anchor];
+    let pid = hero(&mut w, 9, Act::Eden, an.pos, 12);
+    {
+        let s = sheet_mut(&mut w, Act::Eden, pid);
+        s.quests_done.push(g.def.requires.unwrap().to_string());
+        s.quests.insert(g.def.id.to_string(), g.def.objective.count());
+    }
+    fill_bags(&mut w, Act::Eden, pid);
+    let err = w.board_turn_in(Act::Eden, pid, g.def.id).unwrap_err();
+    assert!(err.contains("Make room"), "{err}");
+    assert!(w.player_sheet(Act::Eden, pid).unwrap().quests.contains_key(g.def.id));
+    sheet_mut(&mut w, Act::Eden, pid).inventory.pop();
+    w.board_turn_in(Act::Eden, pid, g.def.id).unwrap();
+    assert!(w.player_sheet(Act::Eden, pid).unwrap().inventory.iter().any(|i| Some(i.as_str()) == g.def.item));
+}
