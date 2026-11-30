@@ -757,6 +757,15 @@ impl World {
         // C05: spawns come in clusters ("camps") of up to 6 around a shared
         // center, never inside the safe ring around the inn.
         for (tag, n) in act_spawn_table(act) {
+            // CP-05: a single-spawn quest target lives at its fixed home.
+            if let Some((_, home)) = crate::questgen::quest_home(act, tag) {
+                for k in 0..*n {
+                    let id = self.alloc_id();
+                    let pos = out_of_sanctuary(act, home + Vec2::new(30.0 * k as f32, 0.0));
+                    zone.entities.insert(id, make_enemy(id, pos, tag, act));
+                }
+                continue;
+            }
             let mut left = *n;
             // The act's opening-chain targets get their first camp just
             // outside the safe ring, so a fresh character can find them
@@ -893,6 +902,9 @@ impl World {
         // One elite "alpha" per act — the dungeon-boss placeholder. Guaranteed
         // rare drop (thick_hide) and big XP.
         let pos = out_of_sanctuary(act, self.rng.point(WORLD_BOUNDS * 0.7));
+        // CP-05: the alpha has a fixed lair too (the roll above stays, so
+        // the rest of the seeded layout does not shift).
+        let pos = crate::questgen::quest_home(act, &format!("{enemy_tag}_alpha")).map_or(pos, |(_, home)| home);
         let id = self.alloc_id();
         // Raw stats: the boss is elite even if it rolls near the entry
         // (the starting-area mercy nerf must never touch it).
@@ -2391,13 +2403,13 @@ impl World {
                 return Ok(format!("{npc}: Your hands are full. Finish what you carry first."));
             }
             s.quests.insert(q.id.to_string(), 0);
-            return Ok(format!("{npc}: {} (0/{})", q.offer, q.objective.count()));
+            return Ok(format!("{npc}: {} (0/{}){}", q.offer, q.objective.count(), crate::questgen::where_to_look(q)));
         }
 
         // 3) Progress report on one of this giver's quests in flight.
         if let Some(q) = quests_for(act, &npc).find(|q| s.quests.contains_key(q.id)) {
             let prog = s.quests[q.id];
-            return Ok(format!("{npc}: Not done yet - {}/{}.", prog, q.objective.count()));
+            return Ok(format!("{npc}: Not done yet - {}/{}.{}", prog, q.objective.count(), crate::questgen::where_to_look(q)));
         }
 
         // 4) Work waits only on the character's level: say when to return.
