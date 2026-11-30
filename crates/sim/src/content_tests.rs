@@ -326,3 +326,47 @@ fn the_best_weapons_come_late() {
     assert!(best.level >= 50, "best weapon {} needs only level {}", best.id, best.level);
     assert_eq!(item_def("warlords_star_blade").unwrap().level, 47);
 }
+
+/// CL-18: maximum health is recomputed from level, class, talents and worn
+/// unbroken gear; the starting skins count; old saves are made whole.
+#[test]
+fn max_health_counts_the_skins_and_every_worn_piece() {
+    let fresh = new_character("Fresh");
+    assert_eq!(fresh.max_health, 115, "100 + the skins' 15");
+    assert_eq!(base_max_health(&fresh), 115);
+    let mut w = World::new(50);
+    // A save from before the fix: skins worn, their 15 never added.
+    let mut old = new_character("Old");
+    old.max_health = 100;
+    old.health = 100;
+    old.x = 0.0;
+    old.y = 0.0;
+    let pid = w.spawn_player(14, old);
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 115, "migrated on spawn");
+    assert_eq!(w.zones[&Act::Eden].entities[&pid].max_health, 115);
+    // Swap the skins for a hide vest (+30): exactly +15, both ways round.
+    sheet_mut(&mut w, Act::Eden, pid).inventory.push("hide_vest".into());
+    w.equip(Act::Eden, pid, "hide_vest").unwrap();
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 130);
+    w.equip(Act::Eden, pid, "animal_skins").unwrap();
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 115);
+    // A broken piece adds nothing until mended.
+    {
+        let s = sheet_mut(&mut w, Act::Eden, pid);
+        s.durability.insert("animal_skins".into(), 0);
+        s.inventory.push("hide_vest".into());
+    }
+    w.equip(Act::Eden, pid, "hide_vest").unwrap();
+    w.equip(Act::Eden, pid, "animal_skins").unwrap();
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 100, "broken skins count for nothing");
+    sheet_mut(&mut w, Act::Eden, pid).gold = 1000;
+    w.repair(Act::Eden, pid).unwrap();
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 115, "mended skins count again");
+    // Level and class: dev level-set keeps the gear in the sum.
+    w.dev_set_level(Act::Eden, pid, 10);
+    assert_eq!(w.player_sheet(Act::Eden, pid).unwrap().max_health, 100 + 15 * 9 + 15);
+    w.select_class(Act::Eden, pid, Class::Warrior).unwrap();
+    let s = w.player_sheet(Act::Eden, pid).unwrap();
+    assert_eq!(s.max_health, base_max_health(&s));
+    assert_eq!(s.health, s.max_health);
+}
