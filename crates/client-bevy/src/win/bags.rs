@@ -39,8 +39,24 @@ pub fn item_action(item: &str, vendor_open: bool) -> Option<(&'static str, Clien
     }
 }
 
-/// Multi-line tooltip for an item the character carries or wears.
-pub fn item_tip(sheet: &CharacterSheet, item: &str, vendor_open: bool) -> String {
+/// Which trading window a right-click in the bags serves: the vendor or the
+/// auction house, whichever is on top; `None` when neither is open.
+pub fn trade_mode(open: &[Win]) -> Option<Win> {
+    open.iter().rev().find(|w| matches!(w, Win::Vendor | Win::Auction)).copied()
+}
+
+/// Right-click on a bag item: sell (vendor on top), list (auction house on
+/// top), else use or equip.
+pub fn right_click(item: &str, mode: Option<Win>) -> Option<(&'static str, Action)> {
+    match mode {
+        Some(Win::Auction) => super::auction::listable(item).then(|| ("list", Action::AhDraft(item.to_string()))),
+        m => item_action(item, m == Some(Win::Vendor)).map(|(verb, msg)| (verb, Action::Send(vec![msg]))),
+    }
+}
+
+/// Multi-line tooltip for an item the character carries or wears; `mode`
+/// is the open trading window, if any (see [`trade_mode`]).
+pub fn item_tip(sheet: &CharacterSheet, item: &str, mode: Option<Win>) -> String {
     let rarity = durability::rarity_of(item);
     let mut lines = vec![pretty(item), pretty(rarity.as_str())];
     if let Some(d) = simw::item_def(item) {
@@ -71,9 +87,10 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, vendor_open: bool) -> String
     if let Some(p) = economy::sell_price(item) {
         lines.push(format!("Sells for {p} gold"));
     }
-    match item_action(item, vendor_open) {
+    match right_click(item, mode) {
         Some((verb, _)) => lines.push(format!("Right-click to {verb}")),
-        None if vendor_open => lines.push("The innkeeper will not buy this".into()),
+        None if mode == Some(Win::Vendor) => lines.push("The innkeeper will not buy this".into()),
+        None if mode == Some(Win::Auction) => lines.push("Not for the auction house".into()),
         None => {}
     }
     // The id chat commands take (they also accept the name as shown).
@@ -83,7 +100,7 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, vendor_open: bool) -> String
 
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let sheet = ctx.sheet;
-    let vendor = ctx.st.is_open(Win::Vendor);
+    let mode = trade_mode(&ctx.st.open);
     let stacks = stacks(&sheet.inventory);
     let slots = layout::bag_slots(stacks.len(), COLS, 4);
     p.spawn(Node {
@@ -118,10 +135,10 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 BackgroundColor(INSET),
                 BorderColor(color),
                 Blocks,
-                Tip(item_tip(sheet, item, vendor)),
+                Tip(item_tip(sheet, item, mode)),
             ));
-            if let Some((_, msg)) = item_action(item, vendor) {
-                slot.insert(RightAction(Action::Send(vec![msg])));
+            if let Some((_, action)) = right_click(item, mode) {
+                slot.insert(RightAction(action));
             }
             slot.with_children(|s| {
                 s.spawn((Text::new(pretty(item)), TextFont { font_size: 9.0, ..default() }, TextColor(color)));
@@ -141,7 +158,11 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     });
     text(
         p,
-        if vendor { "Right-click an item to sell it." } else { "Right-click: use or equip. Hover for details." },
+        match mode {
+            Some(Win::Vendor) => "Right-click an item to sell it.",
+            Some(Win::Auction) => "Right-click an item to list it on the auction house.",
+            _ => "Right-click: use or equip. Hover for details.",
+        },
         11.0,
         TEXT_DIM,
     );
@@ -174,12 +195,27 @@ mod tests {
     fn tooltip_names_rarity_stats_and_wear() {
         let mut s = antediluvia_sim::world::new_character("Tester");
         s.inventory.push("bronze_sword".into());
-        let tip = item_tip(&s, "bronze_sword", false);
+        let tip = item_tip(&s, "bronze_sword", None);
         assert!(tip.starts_with("Bronze Sword\n"), "{tip}");
         assert!(tip.contains("Weapon slot") && tip.contains("+8 melee"), "{tip}");
         assert!(tip.contains("Durability") && tip.contains("Right-click to equip"), "{tip}");
         assert!(tip.ends_with("\nid: bronze_sword"), "{tip}");
         s.durability.insert("bronze_sword".into(), 0);
-        assert!(item_tip(&s, "bronze_sword", false).contains("BROKEN"));
+        assert!(item_tip(&s, "bronze_sword", None).contains("BROKEN"));
+    }
+
+    /// UI-01: with the auction house on top, a right-click drafts a listing;
+    /// with the vendor on top it sells.
+    #[test]
+    fn right_click_follows_the_top_trading_window() {
+        assert_eq!(trade_mode(&[Win::Bags]), None);
+        assert_eq!(trade_mode(&[Win::Vendor, Win::Bags, Win::Auction]), Some(Win::Auction));
+        assert_eq!(trade_mode(&[Win::Auction, Win::Vendor, Win::Bags]), Some(Win::Vendor));
+        assert!(matches!(right_click("bread", Some(Win::Auction)), Some(("list", Action::AhDraft(i))) if i == "bread"));
+        assert!(right_click("hearthstone", Some(Win::Auction)).is_none());
+        assert!(matches!(right_click("bread", Some(Win::Vendor)), Some(("sell", _))));
+        assert!(matches!(right_click("bread", None), Some(("use", _))));
+        let s = antediluvia_sim::world::new_character("Tester");
+        assert!(item_tip(&s, "bread", Some(Win::Auction)).contains("Right-click to list"));
     }
 }

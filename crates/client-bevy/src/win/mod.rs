@@ -16,6 +16,7 @@
 //! `ANTEDILUVIA_AUTOCMD="ui bags;ui map;ui close"` opens windows in the
 //! windowless screenshot mode (see [`WinState::autocmd`]).
 
+pub mod auction;
 pub mod bags;
 pub mod board;
 pub mod buffs;
@@ -42,7 +43,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use antediluvia_protocol::{
-    Act, BoardQuest, CharacterSheet, ClientMsg, EntityKind, EntityState, FlightNode, FriendEntry,
+    Act, AuctionListing, BoardQuest, CharacterSheet, ClientMsg, EntityKind, EntityState, FlightNode, FriendEntry,
     ServerMsg, WhoEntry,
 };
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
@@ -80,10 +81,11 @@ pub enum Win {
     Board,
     Flight,
     Social,
+    Auction,
 }
 
 impl Win {
-    pub const ALL: [Win; 10] = [
+    pub const ALL: [Win; 11] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -94,6 +96,7 @@ impl Win {
         Win::Board,
         Win::Flight,
         Win::Social,
+        Win::Auction,
     ];
 
     pub fn title(self) -> &'static str {
@@ -108,6 +111,7 @@ impl Win {
             Win::Board => "Notice Board",
             Win::Flight => "Flight Master",
             Win::Social => "Social",
+            Win::Auction => "Auction House",
         }
     }
 
@@ -124,6 +128,7 @@ impl Win {
             Win::Board => "board",
             Win::Flight => "flight",
             Win::Social => "social",
+            Win::Auction => "auction",
         }
     }
 
@@ -137,6 +142,7 @@ impl Win {
             "worldmap" => Some(Win::Map),
             "flights" => Some(Win::Flight),
             "friends" | "who" | "raid" => Some(Win::Social),
+            "ah" | "auctions" | "auctionhouse" => Some(Win::Auction),
             _ => None,
         })
     }
@@ -158,6 +164,7 @@ impl Win {
     fn on_open(self) -> Vec<ClientMsg> {
         match self {
             Win::Social => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }, ClientMsg::ChannelList],
+            Win::Auction => vec![ClientMsg::AuctionBrowse],
             _ => Vec::new(),
         }
     }
@@ -245,6 +252,10 @@ pub struct WinState {
     pub scroll: HashMap<Win, f32>,
     /// Chat scrollback: lines of the current tab below the view (0 = newest).
     pub chat_scroll: usize,
+    /// Latest auction-house lots (reply to `AuctionBrowse`).
+    pub auctions: Option<Vec<AuctionListing>>,
+    /// Item being put up for auction and its asking price.
+    pub ah_draft: Option<(String, u32)>,
 }
 
 impl Default for WinState {
@@ -278,6 +289,8 @@ impl Default for WinState {
             social_tab: SocialTab::Friends,
             scroll: HashMap::new(),
             chat_scroll: 0,
+            auctions: None,
+            ah_draft: None,
         }
     }
 }
@@ -371,6 +384,13 @@ impl WinState {
             }
             return Vec::new();
         }
+        // "ahdraft bronze_sword": the right-click that drafts a listing.
+        if let Some(item) = arg.strip_prefix("ahdraft ") {
+            let item = item.trim().to_string();
+            self.ah_draft = Some((item.clone(), auction::default_price(&item)));
+            self.dirty = true;
+            return Vec::new();
+        }
         if let Some(n) = arg.strip_prefix("chatscroll ").and_then(|n| n.trim().parse::<usize>().ok()) {
             self.chat_scroll = n;
             return Vec::new();
@@ -447,6 +467,10 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
             st.board = Some((place, quests));
             st.open(Win::Board);
         }
+        ServerMsg::Auctions { listings } => {
+            st.auctions = Some(listings);
+            st.open(Win::Auction);
+        }
         ServerMsg::FlightPaths { here, nodes } => {
             st.flights = Some((here, nodes));
             st.open(Win::Flight);
@@ -505,6 +529,13 @@ pub enum Action {
     Send(Vec<ClientMsg>),
     SocialTab(SocialTab),
     ChatTab(chattabs::ChatTab),
+    /// Put a bag item on the auction listing line (UI-01).
+    AhDraft(String),
+    /// Raise or lower the listing price.
+    AhPrice(i64),
+    /// List the drafted item, then re-read the lots.
+    AhList,
+    AhCancel,
 }
 
 /// Left-click action of a button.
@@ -546,6 +577,27 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
             st.dirty = true;
         }
         Action::ChatTab(t) => st.chat_tab = *t,
+        Action::AhDraft(item) => {
+            st.ah_draft = Some((item.clone(), auction::default_price(item)));
+            st.dirty = true;
+        }
+        Action::AhPrice(d) => {
+            if let Some((_, price)) = st.ah_draft.as_mut() {
+                *price = auction::step_price(*price, *d);
+                st.dirty = true;
+            }
+        }
+        Action::AhList => {
+            if let Some((item, price)) = st.ah_draft.take() {
+                tx.send(ClientMsg::AuctionList { item, price });
+                tx.send(ClientMsg::AuctionBrowse);
+                st.dirty = true;
+            }
+        }
+        Action::AhCancel => {
+            st.ah_draft = None;
+            st.dirty = true;
+        }
     }
 }
 
@@ -784,6 +836,7 @@ fn rebuild(
             Win::Board => board::build(p, &ctx),
             Win::Flight => flight::build(p, &ctx),
             Win::Social => social::build(p, &ctx),
+            Win::Auction => auction::build(p, &ctx),
         });
     }
 }

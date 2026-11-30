@@ -2209,9 +2209,6 @@ fn receive_from_server(
                     push_chat(&mut session, format!("Party: {}", members.join(", ")));
                 }
             }
-            ServerMsg::Auctions { listings } => {
-                push_chat(&mut session, format!("{} auction lots", listings.len()));
-            }
             ServerMsg::Event { kind, src, dst, .. } => {
                 // Claim the corpse-linger NOW, not in `apply_combat_events`.
                 // The server drops a slain mob from the very next snapshot, and
