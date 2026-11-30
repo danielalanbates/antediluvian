@@ -17,6 +17,7 @@
 //!   defaults: url="ws://127.0.0.1:8787"; no name opens the character builder
 //!   for a new account (the macOS launcher passes only the account id).
 
+mod account;
 mod atmosphere;
 mod beta;
 mod castbar;
@@ -473,7 +474,7 @@ fn main() {
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
         // Action bar (UI-05/10/12) and the HUD fit for small screens.
-        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud, targeting::tab_key))
+        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud, targeting::tab_key, menu::menu_scroll))
         .add_systems(Update, crowd::log_crowd)
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
         .add_systems(
@@ -2609,6 +2610,10 @@ fn dev_autocmd(
             for m in wins.autocmd(arg, session.act) {
                 tx.send(m);
             }
+        } else if line == "tab" {
+            // The Tab key (UI-16), for windowless runs.
+            let next = targeting::tab_target(session.target_id, &session.enemies);
+            targeting::set_target(&mut session, next);
         } else if line.starts_with('/') {
             let feedback = dispatch_chat_line(&line, &tx);
             push_local(&mut session, feedback);

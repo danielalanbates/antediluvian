@@ -17,6 +17,9 @@ pub struct MenuOpen(pub bool);
 
 #[derive(Component)]
 pub(crate) struct MenuRoot;
+/// The menu's panel: it scrolls when it is taller than the screen.
+#[derive(Component)]
+pub(crate) struct MenuPanel;
 
 #[derive(Component)]
 pub(crate) struct MenuAction(MenuCmd);
@@ -33,6 +36,10 @@ pub(crate) enum MenuCmd {
     Auction,
     /// Open one of the classic windows (the keybinds list, UI-08).
     Open(crate::win::Win),
+    /// Show the account key so it can be copied (OPS-01).
+    AccountKey,
+    /// Switch this browser to another account key (OPS-01).
+    UseKey,
 }
 
 // ─── Design tokens (match ui.rs) ─────────────────────────────────────────────
@@ -91,6 +98,7 @@ pub(crate) fn menu_buttons(
     tx: Res<NetTx>,
     roots: Query<Entity, With<MenuRoot>>,
     mut wins: ResMut<crate::win::WinState>,
+    mut session: ResMut<Session>,
 ) {
     for (interaction, action) in &mut q {
         if *interaction != Interaction::Pressed {
@@ -110,6 +118,35 @@ pub(crate) fn menu_buttons(
                 tx.send(ClientMsg::Travel { act: *act });
                 close_menu(&mut commands, &mut menu_open, &roots);
             }
+            MenuCmd::AccountKey => {
+                close_menu(&mut commands, &mut menu_open, &roots);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::account::show_key(&session.account_id);
+                    local(&mut session, "Account key shown. Keep a copy somewhere safe.");
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    for line in crate::account::native_key_lines(&session.account_id) {
+                        local(&mut session, &line);
+                    }
+                }
+            }
+            MenuCmd::UseKey => {
+                close_menu(&mut commands, &mut menu_open, &roots);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let current = session.account_id.clone();
+                    let outcome = crate::account::use_other_key(&current);
+                    local(&mut session, outcome.line());
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    for line in crate::account::native_switch_lines() {
+                        local(&mut session, &line);
+                    }
+                }
+            }
             MenuCmd::Open(w) => {
                 wins.open(*w);
                 close_menu(&mut commands, &mut menu_open, &roots);
@@ -124,6 +161,11 @@ pub(crate) fn menu_buttons(
             }
         }
     }
+}
+
+/// A local feedback line in the chat (shown on every tab).
+fn local(session: &mut Session, line: &str) {
+    crate::push_chat(session, format!("{}{line}", crate::chatcmd::LOCAL));
 }
 
 fn close_menu(
@@ -179,12 +221,14 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                     padding: UiRect::all(Val::Px(22.0)),
                     min_width: Val::Px(380.0),
                     max_width: Val::Px(700.0),
-                    // Never taller than the screen; the bottom clips first.
+                    // Never taller than the screen: on a short one (or with
+                    // the developer panel) the wheel scrolls it.
                     max_height: Val::Percent(96.0),
-                    overflow: Overflow::clip(),
+                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
                 BackgroundColor(PANEL),
+                MenuPanel,
             ))
             .with_children(|panel| {
                 panel.spawn((
@@ -234,18 +278,30 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                 }
 
                 // ── Help ──
-                panel.spawn((
-                    Text::new("- HELP -"),
-                    TextFont { font_size: 14.0, ..default() },
-                    TextColor(GOLD),
-                ));
                 // Built from the same table as the K window and /help (UI-08).
-                panel.spawn((
-                    Text::new(crate::win::keybinds::menu_help()),
-                    TextFont { font_size: 11.0, ..default() },
-                    TextColor(TEXT),
-                ));
+                // Dev accounts get the developer panel instead (the menu
+                // would not fit a laptop screen with both); K has it all.
+                if !session.is_dev {
+                    panel.spawn((
+                        Text::new("- HELP -"),
+                        TextFont { font_size: 14.0, ..default() },
+                        TextColor(GOLD),
+                    ));
+                    panel.spawn((
+                        Text::new(crate::win::keybinds::menu_help()),
+                        TextFont { font_size: 11.0, ..default() },
+                        TextColor(TEXT),
+                    ));
+                }
                 menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Keybinds), "Keys and commands (K)", GOLD, false);
+
+                // ── Account key (OPS-01): the only way back to a character ──
+                panel
+                    .spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() })
+                    .with_children(|row| {
+                        menu_button(row, MenuCmd::AccountKey, "Account key (copy it, keep it safe)", GOLD, true);
+                        menu_button(row, MenuCmd::UseKey, "Use another key", TEXT_DIM, true);
+                    });
 
                 menu_button(&mut *panel, MenuCmd::Close, "Return to the world", GOLD, false);
             });
@@ -279,6 +335,21 @@ pub(crate) fn menu_button(parent: &mut ChildBuilder, cmd: MenuCmd, label: &str, 
                 TextColor(accent),
             ));
         });
+}
+
+/// The mouse wheel scrolls the open menu (the camera ignores it then).
+pub(crate) fn menu_scroll(
+    mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
+    menu_open: Res<MenuOpen>,
+    mut q: Query<&mut ScrollPosition, With<MenuPanel>>,
+) {
+    let dy: f32 = wheel.read().map(|w| crate::win::wheel_px(w.unit, w.y)).sum();
+    if !menu_open.0 || dy == 0.0 {
+        return;
+    }
+    for mut sp in &mut q {
+        sp.offset_y = (sp.offset_y - dy).max(0.0);
+    }
 }
 
 /// Hover highlight for menu buttons (runs after `menu_buttons`).
