@@ -178,4 +178,8 @@ pub struct BgInfo {
     pub honor_earned: i32,
     #[serde(default)]
     pub rank: String,
+    /// Arena slot of the live match (protocol 18): the client draws the
+    /// altar at `battleground::altar(slot)` and the two banners.
+    #[serde(default)]
+    pub slot: u32,
 }

@@ -28,10 +28,14 @@ fn step_secs(w: &mut World, secs: u64) -> Vec<SimEvent> {
 /// it (kind, tag, home spot, stats, aggro, patrol). Players and NPCs are
 /// left out.
 fn census(w: &World, act: Act) -> Vec<String> {
+    census_where(w, act, |_| true)
+}
+
+fn census_where(w: &World, act: Act, keep: fn(&Entity) -> bool) -> Vec<String> {
     let mut v: Vec<String> = w.zones[&act]
         .entities
         .values()
-        .filter(|e| matches!(e.kind, EntityKind::Enemy | EntityKind::Resource) && e.health > 0)
+        .filter(|e| matches!(e.kind, EntityKind::Enemy | EntityKind::Resource) && e.health > 0 && keep(e))
         .map(|e| {
             format!(
                 "{:?} {} @({:.0},{:.0}) hp{} dmg{} xp{} aggro{:.0} patrol{:.0} speed{:.0}",
@@ -77,6 +81,7 @@ fn immortal(w: &mut World, act: Act, owner: u64, pos: Vec2) -> EntityId {
 fn every_kill_comes_back_at_its_home_spot_with_its_stats() {
     for act in Act::ALL {
         let mut w = World::new(SERVER_SEED);
+        let before_world = World::new(SERVER_SEED);
         let before = census(&w, act);
         assert!(before.len() > 40, "{act:?}: census too small ({})", before.len());
         // A killer outside every sanctuary puts a lethal DoT on every mob
@@ -96,10 +101,25 @@ fn every_kill_comes_back_at_its_home_spot_with_its_stats() {
         // Nothing is back before the shortest delay ...
         step_secs(&mut w, RESPAWN_DELAY_SECS.0 as u64 - 3);
         assert!(census(&w, act).is_empty(), "{act:?}: replacement came back before its delay");
-        // ... and everything is back, at home and with its own stats, after
-        // the longest one.
+        // ... and everything but the bosses is back, at home and with its
+        // own stats, after the longest one.
         step_secs(&mut w, (RESPAWN_DELAY_SECS.1 - RESPAWN_DELAY_SECS.0) as u64 + 5);
-        assert_eq!(census(&w, act), before, "{act:?}: population did not refill as it was");
+        let not_boss = |e: &Entity| !is_boss(e);
+        let before_rank = census_where(&before_world, act, not_boss);
+        assert_eq!(census(&w, act), before_rank, "{act:?}: population did not refill as it was");
+        // CL-17: the bosses (alpha, Dwellers, big named elites) wait 10-15 min.
+        let bosses = w.zones[&act].respawns.len();
+        assert!(bosses >= 7, "{act:?}: alpha + 6 Dwellers at least, got {bosses}");
+        let tick = w.zones[&act].tick;
+        for (due, e) in &w.zones[&act].respawns {
+            assert!(is_boss(e), "{act:?}: {:?} is still away", e.tag);
+            let secs = (*due - tick) as f32 / TICKS_PER_SEC as f32;
+            assert!(secs >= BOSS_RESPAWN_SECS.0 - RESPAWN_DELAY_SECS.1 - 10.0, "{act:?}: {:?} back in {secs}s", e.tag);
+        }
+        // Skip ahead past the longest boss delay: everyone is home.
+        w.zones.get_mut(&act).unwrap().tick += (BOSS_RESPAWN_SECS.1 as u64 + 1) * TICKS_PER_SEC;
+        w.step();
+        assert_eq!(census(&w, act), before, "{act:?}: bosses did not come back as they were");
         assert!(w.zones[&act].respawns.is_empty());
         w.zones[&act].check_grid();
     }
@@ -303,7 +323,7 @@ fn a_dragged_mob_leashes_home_and_resets() {
     }
     w.set_intent(Act::Eden, pid, Vec2::ZERO);
     assert!(evaded, "the mob never gave up the chase");
-    assert!(farthest <= LEASH_RANGE + ENEMY_SPEED * DT + 1.0, "dragged {farthest:.0} units from home");
+    assert!(farthest <= LEASH_RANGE + ENEMY_SPEED * CHASE_SPEED_MULT * DT + 1.0, "dragged {farthest:.0} units from home");
     step_secs(&mut w, 15);
     let e = mob(&w, m);
     assert!(e.state == AiState::Patrol, "still not home");

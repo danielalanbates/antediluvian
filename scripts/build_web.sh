@@ -59,6 +59,23 @@ if ! rustc --print target-list 2>/dev/null | grep -q '^wasm32-unknown-unknown$';
 fi
 command -v cargo >/dev/null || { echo "FAIL: cargo not on PATH" >&2; exit 1; }
 
+# Preflight (OPS-12). The terrain PBR set is gitignored (fetched by
+# scripts/gather_assets.py); without it the bundle builds fine and ships a
+# world with no ground texture, silently.
+[ -f "$ROOT/assets/textures/pbr/aerial_grass_rock/aerial_grass_rock_diff_1k.jpg" ] || {
+  echo "FAIL: assets/textures/pbr/aerial_grass_rock is missing: run scripts/gather_assets.py" >&2; exit 1; }
+# wasm-bindgen's CLI must match the library version in Cargo.lock exactly.
+want=$(grep -A1 '^name = "wasm-bindgen"$' "$ROOT/Cargo.lock" | sed -n 's/^version = "\(.*\)"/\1/p')
+have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')
+[ "$want" = "$have" ] || { echo "FAIL: wasm-bindgen CLI $have != Cargo.lock $want (cargo install wasm-bindgen-cli --version $want)" >&2; exit 1; }
+# The public wasm must not carry this machine's paths (they name the owner's
+# drive and home). RUSTFLAGS would split the space-containing paths, so use
+# the 0x1f-separated form; it replaces .cargo/config.toml's target
+# rustflags, so the getrandom cfg is repeated here.
+SEP=$(printf '\x1f')
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+export CARGO_ENCODED_RUSTFLAGS="--cfg${SEP}getrandom_backend=\"wasm_js\"${SEP}--remap-path-prefix=${ROOT}=/antediluvia${SEP}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${SEP}--remap-path-prefix=${HOME}=/home"
+
 echo "==> compiling wasm (size-optimized; this is slow)"
 cargo build -p "$CRATE" --target wasm32-unknown-unknown --profile wasm-release
 
@@ -90,7 +107,8 @@ grep -q "__BUILD_STAMP__" "$OUT/index.html" && { echo "FAIL: stamp not applied" 
 echo "    build stamp: $STAMP"
 COMMIT=$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 DIRTY=$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | grep -q . && echo "+dirty" || true)
-printf 'stamp %s\ncommit %s%s\nbuilt %s\n' "$STAMP" "$COMMIT" "$DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$OUT/build.txt"
+PROTO=$(sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([0-9]*\);/\1/p' "$ROOT/crates/protocol/src/lib.rs")
+printf 'stamp %s\ncommit %s%s\nbuilt %s\nprotocol %s\n' "$STAMP" "$COMMIT" "$DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROTO" > "$OUT/build.txt"
 # Same exclusions as make_app.sh: assets/ holds 3.2 GB of gathered CC0 source
 # models the game does not reference yet. Shipping the lot would be a 3.3 GB
 # download. Keep this list in step with make_app.sh.
@@ -118,3 +136,7 @@ if [ -n "$big" ]; then
   exit 1
 fi
 echo "OK: every file ($(find "$OUT" -type f | wc -l | tr -d ' ')) is under the 25 MB per-file host limit."
+# No local paths may leak into the public bundle.
+if grep -a -q -e "$HOME" -e "Daniel Backup" "$OUT/pkg/antediluvia_bg.wasm"; then
+  echo "FAIL: the wasm still contains local paths" >&2; exit 1
+fi

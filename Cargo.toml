@@ -18,6 +18,8 @@ bevy_pbr = { path = "vendor/bevy_pbr" }
 version = "0.1.0"
 edition = "2021"
 license-file = "LICENSE"
+# Source-available, not a crates.io library.
+publish = false
 
 # Browser builds only. A plain `--release` wasm lands around 53 MB, over
 # Cloudflare Pages' 25 MB per-file ceiling, because the default profile keeps
