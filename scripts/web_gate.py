@@ -80,94 +80,98 @@ def in_world_line(l):
 
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"])
-    pg = b.new_page(viewport={"width": 1280, "height": 720})
-    pg.on("console", lambda m: lines.append(f"[{time.strftime('%H:%M:%S')}] {m.type}: {m.text}"))
-    pg.on("request", lambda r: pkg_urls.append(r.url) if "/pkg/" in r.url else None)
+    # Close the browser on every path: a timeout used to leave headless
+    # Chromium processes running after the gate died.
+    try:
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        pg.on("console", lambda m: lines.append(f"[{time.strftime('%H:%M:%S')}] {m.type}: {m.text}"))
+        pg.on("request", lambda r: pkg_urls.append(r.url) if "/pkg/" in r.url else None)
 
-    def perr(e):
-        s = str(e)
-        lines.append(f"PAGEERROR: {s}")
-        # winit throws a control-flow exception by design on the web.
-        if "Using exceptions for control flow" not in s:
-            errors.append(s)
-    pg.on("pageerror", perr)
-    if a.key_file:
-        u = urlsplit(a.url)
-        key = open(a.key_file).read().strip()
-        pg.goto(f"{u.scheme}://{u.netloc}/dev/?key={key}", wait_until="load", timeout=60000)
-        del key
-    print("open", url, "as", name, flush=True)
-    pg.goto(url, wait_until="load", timeout=120000)
-    stamp_m = re.search(r"BUILD_STAMP = '([0-9a-f]{12})'", pg.content())
-    stamp = stamp_m.group(1) if stamp_m else None
-    t0 = time.time()
-    entered = None
-    typed_at = None
-    builder_seen = False
-    shot_taken = False
-    last_enter = 0.0
-    expected = None
-    while time.time() - t0 < 900:
-        # Builder flow: wait for the client to open it, type, shoot, submit.
-        if a.builder and entered is None:
-            if not builder_seen and any("[beta] character builder open" in l for l in lines):
-                builder_seen = True
-                print("builder open at", round(time.time() - t0), "s", flush=True)
+        def perr(e):
+            s = str(e)
+            lines.append(f"PAGEERROR: {s}")
+            # winit throws a control-flow exception by design on the web.
+            if "Using exceptions for control flow" not in s:
+                errors.append(s)
+        pg.on("pageerror", perr)
+        if a.key_file:
+            u = urlsplit(a.url)
+            key = open(a.key_file).read().strip()
+            pg.goto(f"{u.scheme}://{u.netloc}/dev/?key={key}", wait_until="load", timeout=60000)
+            del key
+        print("open", url, "as", name, flush=True)
+        pg.goto(url, wait_until="load", timeout=120000)
+        stamp_m = re.search(r"BUILD_STAMP = '([0-9a-f]{12})'", pg.content())
+        stamp = stamp_m.group(1) if stamp_m else None
+        t0 = time.time()
+        entered = None
+        typed_at = None
+        builder_seen = False
+        shot_taken = False
+        last_enter = 0.0
+        expected = None
+        while time.time() - t0 < 900:
+            # Builder flow: wait for the client to open it, type, shoot, submit.
+            if a.builder and entered is None:
+                if not builder_seen and any("[beta] character builder open" in l for l in lines):
+                    builder_seen = True
+                    print("builder open at", round(time.time() - t0), "s", flush=True)
+                    try:
+                        pg.mouse.click(900, 360)  # focus the canvas, right of the panel
+                        pg.keyboard.type(name, delay=150)
+                    except Exception as e:
+                        lines.append(f"input err {e}")
+                    typed_at = time.time()
+                if typed_at and time.time() - typed_at > 15 and time.time() - last_enter > 25:
+                    # Frames are ~1 s apart under SwiftShader: give the panel time
+                    # to show the name, then press Enter (again if nothing came of
+                    # it; in the world Enter would open chat, so not too often).
+                    if not shot_taken:
+                        pg.screenshot(path=shot_builder, timeout=180_000)
+                        shot_taken = True
+                        print("builder shot", shot_builder, flush=True)
+                    try:
+                        pg.keyboard.press("Enter")
+                    except Exception as e:
+                        lines.append(f"input err {e}")
+                    last_enter = time.time()
+            elif entered is None and time.time() - t0 > 20:
                 try:
-                    pg.mouse.click(900, 360)  # focus the canvas, right of the panel
-                    pg.keyboard.type(name, delay=150)
-                except Exception as e:
-                    lines.append(f"input err {e}")
-                typed_at = time.time()
-            if typed_at and time.time() - typed_at > 15 and time.time() - last_enter > 25:
-                # Frames are ~1 s apart under SwiftShader: give the panel time
-                # to show the name, then press Enter (again if nothing came of
-                # it; in the world Enter would open chat, so not too often).
-                if not shot_taken:
-                    pg.screenshot(path=shot_builder)
-                    shot_taken = True
-                    print("builder shot", shot_builder, flush=True)
-                try:
+                    pg.mouse.click(640, 360)
                     pg.keyboard.press("Enter")
                 except Exception as e:
                     lines.append(f"input err {e}")
-                last_enter = time.time()
-        elif entered is None and time.time() - t0 > 20:
-            try:
-                pg.mouse.click(640, 360)
-                pg.keyboard.press("Enter")
-            except Exception as e:
-                lines.append(f"input err {e}")
-        slog = ""
-        if a.server_log:
-            try:
-                slog = ANSI.sub("", open(a.server_log, errors="replace").read())
-            except OSError:
-                pass
-        # tracing output prints the message ("login (...)") before the fields,
-        # so match the login line and our name in either order.
-        if entered is None and (
-            any("login" in l and re.search(rf"name={name}\b", l, re.I) for l in slog.splitlines())
-            or any(in_world_line(l) for l in lines)
-        ):
-            entered = time.time()
-            print("in world at", round(entered - t0), "s", flush=True)
-        if a.expect_status and any(f"[beta] status: {a.expect_status}" in l for l in lines):
-            expected = time.time()
-            print("saw expected status", a.expect_status, "at", round(expected - t0), "s", flush=True)
-            pg.wait_for_timeout(8000)  # let the notice render before the shot
-            break
-        if entered and time.time() - entered >= a.secs:
-            break
-        if any(PANIC.search(l) for l in lines) or errors:
-            break
-        if not a.expect_status and any(BAD_STATUS.search(l) for l in lines):
-            break
-        # Not time.sleep: the sync API only delivers console events while a
-        # Playwright call runs, and the builder flow waits on a console line.
-        pg.wait_for_timeout(5000)
-    pg.screenshot(path=a.out)
-    b.close()
+            slog = ""
+            if a.server_log:
+                try:
+                    slog = ANSI.sub("", open(a.server_log, errors="replace").read())
+                except OSError:
+                    pass
+            # tracing output prints the message ("login (...)") before the fields,
+            # so match the login line and our name in either order.
+            if entered is None and (
+                any("login" in l and re.search(rf"name={name}\b", l, re.I) for l in slog.splitlines())
+                or any(in_world_line(l) for l in lines)
+            ):
+                entered = time.time()
+                print("in world at", round(entered - t0), "s", flush=True)
+            if a.expect_status and any(f"[beta] status: {a.expect_status}" in l for l in lines):
+                expected = time.time()
+                print("saw expected status", a.expect_status, "at", round(expected - t0), "s", flush=True)
+                pg.wait_for_timeout(8000)  # let the notice render before the shot
+                break
+            if entered and time.time() - entered >= a.secs:
+                break
+            if any(PANIC.search(l) for l in lines) or errors:
+                break
+            if not a.expect_status and any(BAD_STATUS.search(l) for l in lines):
+                break
+            # Not time.sleep: the sync API only delivers console events while a
+            # Playwright call runs, and the builder flow waits on a console line.
+            pg.wait_for_timeout(5000)
+        pg.screenshot(path=a.out, timeout=180_000)
+    finally:
+        b.close()
 
 open(a.log, "w").write("\n".join(lines))
 panics = [l for l in lines if PANIC.search(l)]
