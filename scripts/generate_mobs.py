@@ -101,7 +101,8 @@ def generate_mob(mob_id):
     return desc
 
 def main():
-    out_dir = "/Users/USER/Documents/Antediluvia/docs/mobs"
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out_dir = os.path.join(repo_root, "docs", "mobs")
     os.makedirs(out_dir, exist_ok=True)
     
     total_mobs = 2500

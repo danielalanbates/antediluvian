@@ -21,7 +21,11 @@ FILES=$(find "$DIST" -type f | wc -l | tr -d ' ')
 OUT="target/antediluvia-web-$STAMP.tar.gz"
 # No macOS metadata (._ AppleDouble files) in the archive.
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT" --format ustar --uid 0 --gid 0 -C "$DIST" .
-SHA=$(shasum -a 256 "$OUT" | cut -d' ' -f1)
+if command -v shasum >/dev/null 2>&1; then
+  SHA=$(shasum -a 256 "$OUT" | cut -d' ' -f1)
+else
+  SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+fi
 N=$(tar -tzf "$OUT" | grep -c '[^/]$')
 [ "$N" = "$FILES" ] || { echo "FAIL: archive has $N files, dist has $FILES" >&2; exit 1; }
 TAG=""
