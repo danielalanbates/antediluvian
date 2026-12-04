@@ -124,6 +124,9 @@ const BOARD_RANGE: f32 = 1500.0;
 pub(crate) struct MarkLabel(usize);
 #[derive(Component)]
 pub(crate) struct HintText;
+/// Full-width row holding the hint; `ui::fit_hud` keeps it above the bar.
+#[derive(Component)]
+pub(crate) struct HintRow;
 
 pub(crate) fn spawn(mut commands: Commands) {
     for i in 0..POOL {
@@ -139,14 +142,17 @@ pub(crate) fn spawn(mut commands: Commands) {
         ));
     }
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(140.0),
-            left: Val::Px(0.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(140.0),
+                left: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            HintRow,
+        ))
         .with_children(|p| {
             p.spawn((Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(GOLD), HintText));
         });
