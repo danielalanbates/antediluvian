@@ -97,7 +97,8 @@ def generate_poi(poi_id):
     return description
 
 def main():
-    out_dir = "/Users/daniel/Documents/Antediluvia/docs/locations/caves"
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out_dir = os.path.join(repo_root, "docs", "locations", "caves")
     os.makedirs(out_dir, exist_ok=True)
     
     total_pois = 1000

@@ -31,3 +31,4 @@ apple_user_id
 *.p8
 .env
 .env.*
+LOCAL_PATHS.md
