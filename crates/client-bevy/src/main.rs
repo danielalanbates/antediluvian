@@ -22,6 +22,7 @@ mod atmosphere;
 mod beta;
 mod castbar;
 mod chatcmd;
+mod partyframes;
 mod fct;
 mod nameplates;
 mod targeting;
@@ -475,7 +476,19 @@ fn main() {
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
         // Action bar (UI-05/10/12) and the HUD fit for small screens.
-        .add_systems(Update, (ui::bar_clicks, ui::update_bar_state, ui::fit_hud, targeting::tab_key, menu::menu_scroll))
+        .add_systems(
+            Update,
+            (
+                ui::bar_clicks,
+                ui::update_bar_state,
+                ui::fit_hud,
+                targeting::tab_key,
+                // After every way the target can change this frame (B2-4).
+                targeting::sync_target.after(targeting::tab_key).after(mouse_click_attack).after(receive_from_server),
+                menu::menu_scroll,
+                partyframes::update,
+            ),
+        )
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, crowd::log_crowd)
@@ -665,6 +678,8 @@ pub struct Session {
     pub dev_input: Option<String>,
     /// Current party roster (P1); empty = not in a party.
     pub party: Vec<String>,
+    /// The other members with health from the latest snapshot (B2-5).
+    pub party_view: Vec<partyframes::Member>,
     /// Ability cooldowns as told by the server (B03): id -> (start, end) in
     /// client seconds. Drives the action-bar sweep.
     pub ability_cd: std::collections::HashMap<String, (f32, f32)>,
@@ -720,6 +735,7 @@ impl Default for Session {
             banner: None,
             builder: None,
             party: Vec::new(),
+            party_view: Vec::new(),
             ability_cd: std::collections::HashMap::new(),
             gcd: (0.0, 0.0),
             cast: None,
@@ -2237,6 +2253,7 @@ fn receive_from_server(
             v.sort_by(|a, b| a.dist.total_cmp(&b.dist));
             v
         });
+        session.party_view = partyframes::party_rows(&session.party, &session.name, &entities);
         let pick = targeting::pick_target(session.target_id, &session.enemies);
         targeting::set_target(&mut session, pick);
         let mut seen: HashSet<u64> = HashSet::with_capacity(entities.len());
