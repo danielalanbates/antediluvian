@@ -16,6 +16,7 @@
 //! `ANTEDILUVIA_AUTOCMD="ui bags;ui map;ui close"` opens windows in the
 //! windowless screenshot mode (see [`WinState::autocmd`]).
 
+pub mod auction;
 pub mod bags;
 pub mod board;
 pub mod buffs;
@@ -24,6 +25,7 @@ pub mod chattabs;
 pub mod death;
 pub mod devpanel;
 pub mod flight;
+pub mod keybinds;
 pub mod layout;
 pub mod loot;
 pub mod markers;
@@ -37,15 +39,16 @@ pub mod worldmap;
 pub mod zonebanner;
 pub mod bgboard;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use antediluvia_protocol::{
-    Act, BoardQuest, CharacterSheet, ClientMsg, EntityKind, EntityState, FlightNode, FriendEntry,
+    Act, AuctionListing, BoardQuest, CharacterSheet, ClientMsg, EntityKind, EntityState, FlightNode, FriendEntry,
     ServerMsg, WhoEntry,
 };
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::ui::FocusPolicy;
+use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
 use crate::net::NetTx;
 use crate::Session;
@@ -78,10 +81,12 @@ pub enum Win {
     Board,
     Flight,
     Social,
+    Auction,
+    Keybinds,
 }
 
 impl Win {
-    pub const ALL: [Win; 10] = [
+    pub const ALL: [Win; 12] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -92,6 +97,8 @@ impl Win {
         Win::Board,
         Win::Flight,
         Win::Social,
+        Win::Auction,
+        Win::Keybinds,
     ];
 
     pub fn title(self) -> &'static str {
@@ -106,6 +113,8 @@ impl Win {
             Win::Board => "Notice Board",
             Win::Flight => "Flight Master",
             Win::Social => "Social",
+            Win::Auction => "Auction House",
+            Win::Keybinds => "Keys and Commands",
         }
     }
 
@@ -122,6 +131,8 @@ impl Win {
             Win::Board => "board",
             Win::Flight => "flight",
             Win::Social => "social",
+            Win::Auction => "auction",
+            Win::Keybinds => "keys",
         }
     }
 
@@ -135,6 +146,8 @@ impl Win {
             "worldmap" => Some(Win::Map),
             "flights" => Some(Win::Flight),
             "friends" | "who" | "raid" => Some(Win::Social),
+            "ah" | "auctions" | "auctionhouse" => Some(Win::Auction),
+            "keybinds" | "bindings" | "help" | "commands" => Some(Win::Keybinds),
             _ => None,
         })
     }
@@ -148,6 +161,7 @@ impl Win {
             Win::Spellbook => Some(KeyCode::KeyP),
             Win::Map => Some(KeyCode::KeyM),
             Win::Social => Some(KeyCode::KeyO),
+            Win::Keybinds => Some(KeyCode::KeyK),
             _ => None,
         }
     }
@@ -156,6 +170,7 @@ impl Win {
     fn on_open(self) -> Vec<ClientMsg> {
         match self {
             Win::Social => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }, ClientMsg::ChannelList],
+            Win::Auction => vec![ClientMsg::AuctionBrowse],
             _ => Vec::new(),
         }
     }
@@ -173,12 +188,14 @@ pub struct Blip {
     pub alive: bool,
 }
 
-/// A timed effect shown in the buff row.
+/// One aura the server reported (`ServerMsg::Auras`), with its end time on
+/// the client clock.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Buff {
-    pub label: String,
-    pub tip: String,
+pub struct TimedAura {
+    pub kind: String,
+    pub ability: String,
     pub until: f32,
+    pub mine: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -236,9 +253,32 @@ pub struct WinState {
     pub zone: Option<ZoneCard>,
     /// Battleground queue / match state (B10); `None` when idle.
     pub bg: Option<antediluvia_protocol::BgInfo>,
-    pub buffs: Vec<Buff>,
+    /// Latest aura list per entity (B2-3); dropped when the entity leaves.
+    pub auras: HashMap<u64, Vec<TimedAura>>,
     pub chat_tab: chattabs::ChatTab,
     pub social_tab: SocialTab,
+    /// How far each window's body is scrolled, kept across rebuilds (UI-03).
+    pub scroll: HashMap<Win, f32>,
+    /// Chat scrollback: lines of the current tab below the view (0 = newest).
+    pub chat_scroll: usize,
+    /// Latest auction-house lots (reply to `AuctionBrowse`).
+    pub auctions: Option<Vec<AuctionListing>>,
+    /// Item being put up for auction and its asking price.
+    pub ah_draft: Option<(String, u32)>,
+    /// Where the player dragged each window, from its home spot (UI-11).
+    pub offsets: HashMap<Win, (f32, f32)>,
+    /// A title-row drag in progress.
+    pub drag: Option<WinDrag>,
+}
+
+/// A window being dragged by its title row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WinDrag {
+    pub win: Win,
+    /// Cursor where the drag began.
+    pub start: Vec2,
+    /// The window's offset when it began.
+    pub from: (f32, f32),
 }
 
 impl Default for WinState {
@@ -267,9 +307,15 @@ impl Default for WinState {
             loot_left: 0.0,
             zone: None,
             bg: None,
-            buffs: Vec::new(),
+            auras: HashMap::new(),
             chat_tab: chattabs::ChatTab::All,
             social_tab: SocialTab::Friends,
+            scroll: HashMap::new(),
+            chat_scroll: 0,
+            auctions: None,
+            ah_draft: None,
+            offsets: HashMap::new(),
+            drag: None,
         }
     }
 }
@@ -284,6 +330,25 @@ impl WinState {
         self.open.retain(|o| *o != w);
         self.open.push(w);
         self.dirty = true;
+    }
+
+    /// Bring a window to the front without rebuilding it (click-to-raise).
+    /// False when it was already on top or is not open.
+    pub fn raise(&mut self, w: Win) -> bool {
+        match self.open.iter().position(|o| *o == w) {
+            Some(i) if i + 1 < self.open.len() => {
+                let w = self.open.remove(i);
+                self.open.push(w);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Draw order of an open window: later-opened (or raised) on top, all
+    /// above the HUD and below the game menu (50) and tooltips (100).
+    pub fn z_of(&self, w: Win) -> i32 {
+        10 + self.open.iter().position(|o| *o == w).unwrap_or(0) as i32
     }
 
     pub fn close(&mut self, w: Win) {
@@ -354,6 +419,40 @@ impl WinState {
             }
             _ => {}
         }
+        // "scroll 200": scroll the top window's body (wheel stand-in);
+        // "chatscroll 12": scroll the chat back 12 lines.
+        if let Some(n) = arg.strip_prefix("scroll ").and_then(|n| n.trim().parse::<f32>().ok()) {
+            if let Some(top) = self.open.last().copied() {
+                self.scroll.insert(top, n.max(0.0));
+                self.dirty = true;
+            }
+            return Vec::new();
+        }
+        // "learn warden_power": the spellbook's talent + button.
+        if let Some(id) = arg.strip_prefix("learn ") {
+            return vec![ClientMsg::LearnTalent { talent: id.trim().to_string() }];
+        }
+        // "ahlist": the List button on the drafted listing.
+        if arg == "ahlist" {
+            return match self.ah_draft.take() {
+                Some((item, price)) => {
+                    self.dirty = true;
+                    vec![ClientMsg::AuctionList { item, price }, ClientMsg::AuctionBrowse]
+                }
+                None => Vec::new(),
+            };
+        }
+        // "ahdraft bronze_sword": the right-click that drafts a listing.
+        if let Some(item) = arg.strip_prefix("ahdraft ") {
+            let item = item.trim().to_string();
+            self.ah_draft = Some((item.clone(), auction::default_price(&item)));
+            self.dirty = true;
+            return Vec::new();
+        }
+        if let Some(n) = arg.strip_prefix("chatscroll ").and_then(|n| n.trim().parse::<usize>().ok()) {
+            self.chat_scroll = n;
+            return Vec::new();
+        }
         if let Some(tab) = arg.strip_prefix("chat:") {
             if let Some(t) = chattabs::ChatTab::from_name(tab) {
                 self.chat_tab = t;
@@ -383,6 +482,11 @@ impl WinState {
 
     /// Reduce a snapshot to radar blips.
     pub fn radar(&mut self, entities: &[EntityState], my_id: Option<u64>) {
+        // Auras of entities that left the view go with them.
+        if !self.auras.is_empty() {
+            let here: std::collections::HashSet<u64> = entities.iter().map(|e| e.id).collect();
+            self.auras.retain(|id, _| here.contains(id) || Some(*id) == my_id);
+        }
         self.blips.clear();
         for e in entities {
             if Some(e.id) == my_id {
@@ -409,12 +513,23 @@ impl WinState {
         }
     }
 
-    /// One of our abilities fired: start its timed self-buffs.
-    pub fn on_ability(&mut self, ability: &str, now: f32) {
-        for b in buffs::buffs_of(ability, now) {
-            self.buffs.retain(|o| o.label != b.label);
-            self.buffs.push(b);
+    /// The server's aura list for `entity` replaces the last one; `secs`
+    /// become end times on the client clock.
+    pub fn set_auras(&mut self, entity: u64, auras: Vec<antediluvia_protocol::AuraInfo>, now: f32) {
+        let list: Vec<TimedAura> = auras
+            .into_iter()
+            .map(|a| TimedAura { kind: a.kind, ability: a.ability, until: now + a.secs.max(0.0), mine: a.mine })
+            .collect();
+        if list.is_empty() {
+            self.auras.remove(&entity);
+        } else {
+            self.auras.insert(entity, list);
         }
+    }
+
+    /// Auras on an entity (empty when none or no entity).
+    pub fn auras_of(&self, id: Option<u64>) -> &[TimedAura] {
+        id.and_then(|id| self.auras.get(&id)).map_or(&[], |v| v.as_slice())
     }
 }
 
@@ -425,6 +540,10 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
         ServerMsg::QuestBoard { place, quests } => {
             st.board = Some((place, quests));
             st.open(Win::Board);
+        }
+        ServerMsg::Auctions { listings } => {
+            st.auctions = Some(listings);
+            st.open(Win::Auction);
         }
         ServerMsg::FlightPaths { here, nodes } => {
             st.flights = Some((here, nodes));
@@ -484,6 +603,13 @@ pub enum Action {
     Send(Vec<ClientMsg>),
     SocialTab(SocialTab),
     ChatTab(chattabs::ChatTab),
+    /// Put a bag item on the auction listing line (UI-01).
+    AhDraft(String),
+    /// Raise or lower the listing price.
+    AhPrice(i64),
+    /// List the drafted item, then re-read the lots.
+    AhList,
+    AhCancel,
 }
 
 /// Left-click action of a button.
@@ -497,7 +623,13 @@ pub struct RightAction(pub Action);
 pub struct Tip(pub String);
 /// Root node of a window.
 #[derive(Component)]
-pub struct WinRoot;
+pub struct WinRoot(pub Win);
+/// A window's title row: drag it to move the window (UI-11).
+#[derive(Component)]
+pub struct DragHandle(pub Win);
+/// A window's scrolling body (everything under the title row).
+#[derive(Component)]
+pub struct WinBody(pub Win);
 /// The pointer over this node belongs to the UI, not the world.
 #[derive(Component)]
 pub struct Blocks;
@@ -522,6 +654,27 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
             st.dirty = true;
         }
         Action::ChatTab(t) => st.chat_tab = *t,
+        Action::AhDraft(item) => {
+            st.ah_draft = Some((item.clone(), auction::default_price(item)));
+            st.dirty = true;
+        }
+        Action::AhPrice(d) => {
+            if let Some((_, price)) = st.ah_draft.as_mut() {
+                *price = auction::step_price(*price, *d);
+                st.dirty = true;
+            }
+        }
+        Action::AhList => {
+            if let Some((item, price)) = st.ah_draft.take() {
+                tx.send(ClientMsg::AuctionList { item, price });
+                tx.send(ClientMsg::AuctionBrowse);
+                st.dirty = true;
+            }
+        }
+        Action::AhCancel => {
+            st.ah_draft = None;
+            st.dirty = true;
+        }
     }
 }
 
@@ -600,14 +753,16 @@ pub fn pretty(id: &str) -> String {
         .join(" ")
 }
 
-fn spawn_window(commands: &mut Commands, win: Win, screen: (f32, f32), body: impl FnOnce(&mut ChildBuilder)) {
+fn spawn_window(commands: &mut Commands, st: &WinState, win: Win, screen: (f32, f32), body: impl FnOnce(&mut ChildBuilder)) {
     let r = layout::rect(win, screen.0, screen.1);
+    let scroll = st.scroll.get(&win).copied().unwrap_or(0.0);
+    let (x, y) = layout::place(r, st.offsets.get(&win).copied().unwrap_or_default(), screen.0, screen.1);
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(r.x),
-                top: Val::Px(r.y),
+                left: Val::Px(x),
+                top: Val::Px(y),
                 width: Val::Px(r.w),
                 max_height: Val::Px(r.h),
                 flex_direction: FlexDirection::Column,
@@ -622,14 +777,44 @@ fn spawn_window(commands: &mut Commands, win: Win, screen: (f32, f32), body: imp
             Interaction::default(),
             FocusPolicy::Block,
             Blocks,
-            WinRoot,
+            WinRoot(win),
+            // Which window the wheel is over, even while a button inside it
+            // holds the hover (`scroll_windows`, click-to-raise).
+            RelativeCursorPosition::default(),
+            GlobalZIndex(st.z_of(win)),
         ))
         .with_children(|p| {
-            row(p, |r| {
+            // Title row: the drag handle (UI-11).
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::SpaceBetween,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                },
+                Interaction::default(),
+                DragHandle(win),
+            ))
+            .with_children(|r| {
                 text(r, win.title(), 17.0, GOLD);
                 button(r, "X", Action::Close(win), TEXT_DIM);
             });
-            body(p);
+            // The body scrolls; the title row stays put (UI-03). It may
+            // shrink below its content (min height 0) to fit the window.
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(5.0),
+                    min_height: Val::Px(0.0),
+                    flex_shrink: 1.0,
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                ScrollPosition { offset_x: 0.0, offset_y: scroll },
+                WinBody(win),
+            ))
+            .with_children(body);
         });
 }
 
@@ -690,6 +875,8 @@ fn fingerprint(s: &CharacterSheet) -> u64 {
     s.quests_done.len().hash(&mut h);
     s.discovered.len().hash(&mut h);
     s.reputation.hash(&mut h);
+    // Talent ranks: the spellbook's + rows (UI-07).
+    s.talents.hash(&mut h);
     s.professions.hash(&mut h);
     (s.gold, s.level, s.xp, s.rested_xp, s.pvp, s.talent_points, s.max_health, s.max_mana).hash(&mut h);
     s.class.map(|c| c.as_str()).hash(&mut h);
@@ -709,7 +896,7 @@ fn rebuild(
     mut last: Local<(u64, f32, f32, bool)>,
     mut map_bg: Local<Option<(Act, Handle<Image>)>>,
 ) {
-    let screen = windows.iter().next().map_or((1600.0, 900.0), |w| (w.width(), w.height()));
+    let screen = crate::shots::screen_size(windows.iter().next());
     let Some(sheet) = session.sheet.as_ref().filter(|_| session.builder.is_none()) else {
         for e in &roots {
             commands.entity(e).despawn_recursive();
@@ -731,7 +918,7 @@ fn rebuild(
     }
     let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()) };
     for w in st.open.clone() {
-        spawn_window(&mut commands, w, screen, |p| match w {
+        spawn_window(&mut commands, &st, w, screen, |p| match w {
             Win::Bags => bags::build(p, &ctx),
             Win::Character => charsheet::build(p, &ctx),
             Win::QuestLog => questlog::build(p, &ctx),
@@ -742,6 +929,8 @@ fn rebuild(
             Win::Board => board::build(p, &ctx),
             Win::Flight => flight::build(p, &ctx),
             Win::Social => social::build(p, &ctx),
+            Win::Auction => auction::build(p, &ctx),
+            Win::Keybinds => keybinds::build(p, &ctx),
         });
     }
 }
@@ -768,6 +957,101 @@ fn clicks(
     let busy = blockers.iter().any(|i| *i != Interaction::None);
     if st.pointer_busy != busy {
         st.pointer_busy = busy;
+    }
+}
+
+/// Pixels a wheel event scrolls a window by.
+pub fn wheel_px(unit: MouseScrollUnit, y: f32) -> f32 {
+    match unit {
+        MouseScrollUnit::Line => y * 40.0,
+        MouseScrollUnit::Pixel => y,
+    }
+}
+
+/// The window the wheel scrolls: the topmost open one under the pointer.
+pub fn scroll_target(open: &[Win], under_pointer: &[Win]) -> Option<Win> {
+    open.iter().rev().find(|w| under_pointer.contains(w)).copied()
+}
+
+/// Click-to-raise and title-row dragging (UI-11). A press anywhere on a
+/// window brings it to the front; a press on its title row drags it, kept
+/// on screen. Positions survive rebuilds (`WinState::offsets`).
+#[allow(clippy::type_complexity)]
+fn drag_windows(
+    buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut st: ResMut<WinState>,
+    handles: Query<(&Interaction, &DragHandle)>,
+    under: Query<(&WinRoot, &RelativeCursorPosition)>,
+    mut roots: Query<(&WinRoot, &mut Node, &mut GlobalZIndex)>,
+) {
+    let screen = crate::shots::screen_size(windows.iter().next());
+    let cursor = windows.iter().next().and_then(|w| w.cursor_position());
+    if buttons.just_pressed(MouseButton::Left) {
+        let hit: Vec<Win> = under.iter().filter(|(_, rc)| rc.mouse_over()).map(|(r, _)| r.0).collect();
+        if let Some(top) = scroll_target(&st.open, &hit) {
+            st.raise(top);
+        }
+        if let (Some(c), Some((_, h))) = (cursor, handles.iter().find(|(i, _)| **i == Interaction::Pressed)) {
+            let from = st.offsets.get(&h.0).copied().unwrap_or_default();
+            st.drag = Some(WinDrag { win: h.0, start: c, from });
+        }
+    }
+    if let Some(d) = st.drag {
+        if !buttons.pressed(MouseButton::Left) {
+            st.drag = None;
+        } else if let Some(c) = cursor {
+            let r = layout::rect(d.win, screen.0, screen.1);
+            let want = (d.from.0 + c.x - d.start.x, d.from.1 + c.y - d.start.y);
+            let (x, y) = layout::place(r, want, screen.0, screen.1);
+            let off = (x - r.x, y - r.y);
+            if st.offsets.get(&d.win) != Some(&off) {
+                st.offsets.insert(d.win, off);
+                for (root, mut node, _) in &mut roots {
+                    if root.0 == d.win {
+                        node.left = Val::Px(x);
+                        node.top = Val::Px(y);
+                    }
+                }
+            }
+        }
+    }
+    for (root, _, mut z) in &mut roots {
+        let want = st.z_of(root.0);
+        if z.0 != want {
+            z.0 = want;
+        }
+    }
+}
+
+/// Mouse wheel over a window scrolls its body (the camera ignores it, see
+/// `orbit_camera`). Offsets survive the window's rebuilds.
+fn scroll_windows(
+    mut wheel: EventReader<MouseWheel>,
+    mut st: ResMut<WinState>,
+    roots: Query<(&WinRoot, &RelativeCursorPosition)>,
+    mut bodies: Query<(&WinBody, &mut ScrollPosition)>,
+) {
+    // Keep the offsets the layout clamped (a list got shorter, say). Only
+    // changed ones: a body about to be rebuilt still holds the old offset
+    // and must not overwrite a new one (`ui scroll`, a rebuild).
+    for (b, sp) in &mut bodies {
+        if sp.is_changed() && st.scroll.get(&b.0).copied().unwrap_or(0.0) != sp.offset_y {
+            st.scroll.insert(b.0, sp.offset_y);
+        }
+    }
+    let dy: f32 = wheel.read().map(|w| wheel_px(w.unit, w.y)).sum();
+    if dy == 0.0 {
+        return;
+    }
+    let under: Vec<Win> = roots.iter().filter(|(_, rc)| rc.mouse_over()).map(|(r, _)| r.0).collect();
+    let Some(target) = scroll_target(&st.open, &under) else { return };
+    for (b, mut sp) in &mut bodies {
+        if b.0 == target {
+            // Wheel up (positive) moves towards the top of the list.
+            sp.offset_y = (sp.offset_y - dy).max(0.0);
+            st.scroll.insert(target, sp.offset_y);
+        }
     }
 }
 
@@ -801,11 +1085,27 @@ fn spawn_tooltip(mut commands: Commands) {
         });
 }
 
+/// A tooltip line starting with this is drawn in the warning colour
+/// (an unmet requirement); the marker itself is not shown.
+pub const WARN: char = '\u{7}';
+
+/// Tooltip text split into (line, is a warning), markers stripped.
+pub fn tip_lines(tip: &str) -> Vec<(String, bool)> {
+    tip.split('\n')
+        .map(|l| match l.strip_prefix(WARN) {
+            Some(rest) => (rest.to_string(), true),
+            None => (l.to_string(), false),
+        })
+        .collect()
+}
+
 fn tooltip(
+    mut commands: Commands,
     tips: Query<(&Interaction, &Tip)>,
     windows: Query<&Window>,
     mut root: Query<(&mut Node, &mut Visibility), With<TipRoot>>,
-    mut label: Query<&mut Text, With<TipText>>,
+    label: Query<Entity, With<TipText>>,
+    mut shown: Local<String>,
 ) {
     let Ok((mut node, mut vis)) = root.get_single_mut() else { return };
     let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c, w.width(), w.height())));
@@ -815,9 +1115,22 @@ fn tooltip(
             let (x, y) = layout::tip_pos(c.x, c.y, w, h);
             node.left = Val::Px(x);
             node.top = Val::Px(y);
-            if let Ok(mut t) = label.get_single_mut() {
-                if **t != tip.0 {
-                    **t = tip.0.clone();
+            // One span per line, so a line can be red (B2-9).
+            if *shown != tip.0 {
+                shown.clone_from(&tip.0);
+                if let Ok(l) = label.get_single() {
+                    commands.entity(l).despawn_descendants().with_children(|p| {
+                        let lines = tip_lines(&tip.0);
+                        let last = lines.len().saturating_sub(1);
+                        for (i, (line, warn)) in lines.into_iter().enumerate() {
+                            let text = if i < last { format!("{line}\n") } else { line };
+                            p.spawn((
+                                TextSpan::new(text),
+                                TextFont { font_size: 12.0, ..default() },
+                                TextColor(if warn { BAD } else { TEXT }),
+                            ));
+                        }
+                    });
                 }
             }
             *vis = Visibility::Inherited;
@@ -849,6 +1162,8 @@ impl Plugin for WinPlugin {
             )
             .add_systems(Update, hotkeys.before(crate::menu::menu_toggle))
             .add_systems(Update, (clicks, rebuild, hover, tooltip).chain().after(hotkeys))
+            // (buffs::update also fills the target frame's aura row.)
+            .add_systems(Update, (scroll_windows, chattabs::scroll_chat, drag_windows.after(clicks)))
             .add_systems(
                 Update,
                 (
@@ -911,6 +1226,10 @@ mod tests {
         assert_eq!(st.chat_tab, chattabs::ChatTab::Trade);
         st.autocmd("menu", a);
         assert!(st.want_menu);
+        st.autocmd("scroll 120", a);
+        assert_eq!(st.scroll.get(&Win::Board), Some(&120.0), "scrolls the top window");
+        st.autocmd("chatscroll 9", a);
+        assert_eq!(st.chat_scroll, 9);
         st.autocmd("close", a);
         assert!(st.open.is_empty());
         // Stand-ins for E, F and the first Accept button.
@@ -933,6 +1252,98 @@ mod tests {
             st.on_notice(&format!("You collected thing_{i}."));
         }
         assert_eq!(st.loot.len(), loot::KEEP);
+    }
+
+    /// UI-11: raising reorders without a rebuild, and the draw order
+    /// follows the stack (Escape then closes the raised window first).
+    #[test]
+    fn raise_brings_a_window_to_the_front() {
+        let mut st = WinState::default();
+        st.open(Win::Bags);
+        st.open(Win::Map);
+        st.dirty = false;
+        assert!(st.z_of(Win::Map) > st.z_of(Win::Bags));
+        assert!(st.raise(Win::Bags));
+        assert!(!st.dirty, "no rebuild for a raise");
+        assert_eq!(st.open, vec![Win::Map, Win::Bags]);
+        assert!(st.z_of(Win::Bags) > st.z_of(Win::Map));
+        assert!(!st.raise(Win::Bags), "already on top");
+        assert!(!st.raise(Win::Social), "not open");
+        assert!(st.close_top());
+        assert_eq!(st.open, vec![Win::Map]);
+        assert!(st.z_of(Win::Map) < 50, "under the game menu");
+    }
+
+    /// UI-03: the wheel scrolls the topmost window under the pointer.
+    #[test]
+    fn wheel_goes_to_the_top_window_under_the_pointer() {
+        let open = [Win::Bags, Win::Social, Win::Map];
+        assert_eq!(scroll_target(&open, &[Win::Bags, Win::Social]), Some(Win::Social));
+        assert_eq!(scroll_target(&open, &[Win::Bags]), Some(Win::Bags));
+        assert_eq!(scroll_target(&open, &[]), None);
+        assert_eq!(scroll_target(&[], &[Win::Bags]), None, "a closing window does not scroll");
+        assert_eq!(wheel_px(MouseScrollUnit::Line, 1.0), 40.0);
+        assert_eq!(wheel_px(MouseScrollUnit::Pixel, -12.0), -12.0);
+    }
+
+    /// Every system added for the UI batch builds its parameters without a
+    /// conflict (Bevy only reports B0001 when the app first runs).
+    #[test]
+    fn ui_systems_have_no_conflicting_queries() {
+        fn check<M>(sys: impl IntoSystem<(), (), M>) {
+            let mut world = World::new();
+            let mut s = IntoSystem::into_system(sys);
+            s.initialize(&mut world);
+        }
+        check(scroll_windows);
+        check(drag_windows);
+        check(crate::menu::menu_scroll);
+        check(crate::menu::menu_buttons);
+        check(crate::targeting::tab_key);
+        check(crate::fct::spawn_labels);
+        check(crate::fct::update_labels);
+        check(crate::targeting::sync_target);
+        check(crate::partyframes::update);
+        check(crate::win::buffs::update);
+        check(chattabs::scroll_chat);
+        check(clicks);
+        check(rebuild);
+        check(crate::ui::bar_clicks);
+        check(crate::ui::update_bar_state);
+        check(crate::ui::fit_hud);
+        check(crate::ui::update_ui_frames);
+        check(crate::ui::update_ui_panels);
+        check(crate::ui::update_target_frame);
+    }
+
+    /// B2-3: aura lists replace, count down from arrival, and leave with
+    /// their entity.
+    #[test]
+    fn auras_are_kept_per_entity_and_pruned() {
+        use antediluvia_protocol::AuraInfo;
+        let mut st = WinState::default();
+        let info = |kind: &str, secs: f32| AuraInfo { kind: kind.into(), ability: "barkskin".into(), secs, mine: true };
+        st.set_auras(7, vec![info("guard", 12.0)], 100.0);
+        st.set_auras(9, vec![info("dot", 4.0), info("slow", 2.0)], 100.0);
+        assert_eq!(st.auras_of(Some(7))[0].until, 112.0);
+        assert_eq!(st.auras_of(Some(9)).len(), 2);
+        assert!(st.auras_of(None).is_empty() && st.auras_of(Some(3)).is_empty());
+        st.set_auras(9, vec![], 101.0);
+        assert!(st.auras_of(Some(9)).is_empty(), "an empty list clears");
+        st.set_auras(9, vec![info("dot", 4.0)], 101.0);
+        // Entity 9 leaves the snapshot; 7 (me) stays even if absent.
+        st.radar(&[], Some(7));
+        assert!(st.auras_of(Some(9)).is_empty());
+        assert_eq!(st.auras_of(Some(7)).len(), 1);
+    }
+
+    #[test]
+    fn warning_lines_are_marked_and_stripped() {
+        let tip = format!("Bronze Sword\n{WARN}Requires level 9\nid: x");
+        assert_eq!(
+            tip_lines(&tip),
+            vec![("Bronze Sword".to_string(), false), ("Requires level 9".to_string(), true), ("id: x".to_string(), false)]
+        );
     }
 
     #[test]

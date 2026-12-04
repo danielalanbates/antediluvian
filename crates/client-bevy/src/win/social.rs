@@ -17,8 +17,9 @@ const TABS: [(SocialTab, &str); 5] = [
     (SocialTab::Channels, "Channels"),
 ];
 
-/// Rows a list tab shows before it says "and N more".
-pub const ROWS: usize = 12;
+/// Rows a list tab shows before it says "and N more". The body scrolls
+/// (UI-03); the server caps `/who` itself.
+pub const ROWS: usize = 100;
 
 /// Header count for a tab, e.g. "Friends (2/5 online)".
 pub fn tab_summary(tab: SocialTab, st: &super::WinState) -> String {
@@ -130,7 +131,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 if st.raid.is_empty() {
                     text(c, "Form a raid to gather up to 40. Raid chat: /ra text", 12.0, TEXT_DIM);
                 }
-                for name in st.raid.iter().take(20) {
+                for name in st.raid.iter() {
                     row(c, |r| {
                         let tag = if *name == st.raid_leader { " (leader)" } else { "" };
                         text(r, format!("{name}{tag}"), 12.0, if *name == st.raid_leader { GOLD } else { TEXT });
@@ -138,9 +139,6 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                             button(r, "Kick", send(ClientMsg::RaidKick { player: name.clone() }), TEXT_DIM);
                         }
                     });
-                }
-                if st.raid.len() > 20 {
-                    text(c, format!("...and {} more", st.raid.len() - 20), 11.0, TEXT_DIM);
                 }
             });
             row(p, |r| {
