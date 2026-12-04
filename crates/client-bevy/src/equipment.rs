@@ -79,12 +79,67 @@ const ITEM_NODES: &[&str] = &[
 ];
 
 /// Item id → rig node to show. Rigs missing the node just show bare hands.
-fn weapon_node(item: &str) -> Option<&'static str> {
+/// The hand-placed three first; every other weapon (the content-0.8 gear
+/// pool has dozens) borrows the nearest mesh the rigs carry by a keyword in
+/// its id (B2-9), so a new weapon is never bare hands.
+pub fn weapon_node(item: &str) -> Option<&'static str> {
     match item {
-        "bronze_sword" => Some("1H_Sword"),
-        "stone_axe" => Some("1H_Axe"),
-        "oak_staff" => Some("2H_Staff"),
-        _ => None,
+        "bronze_sword" => return Some("1H_Sword"),
+        "stone_axe" => return Some("1H_Axe"),
+        "oak_staff" => return Some("2H_Staff"),
+        _ => {}
+    }
+    let is_weapon = antediluvia_sim::world::item_def(item).is_some_and(|d| d.slot == "weapon");
+    let words: Vec<&str> = item.split(['_', ':']).collect();
+    let has = |keys: &[&str]| words.iter().any(|w| keys.contains(w));
+    let node = if has(&["greatsword", "claymore", "crusher"]) {
+        "2H_Sword"
+    } else if has(&["sword", "blade", "sabre", "saber", "scimitar", "falchion", "cutlass"]) {
+        "1H_Sword"
+    } else if has(&["greataxe", "poleaxe", "halberd"]) {
+        "2H_Axe"
+    } else if has(&["axe", "hatchet", "cleaver", "mace", "hammer", "maul", "club", "flail", "morningstar"]) {
+        // No blunt mesh in the pack: the axe reads closest in the hand.
+        "1H_Axe"
+    } else if has(&["staff", "rod", "wand", "stave", "spear", "lance", "pike", "trident", "glaive", "scepter", "sceptre"]) {
+        // Poles share the staff.
+        "2H_Staff"
+    } else if has(&["bow", "longbow", "shortbow", "crossbow", "sling"]) {
+        "1H_Crossbow"
+    } else if has(&["dagger", "knife", "dirk", "stiletto", "fang", "sickle"]) {
+        "Knife"
+    } else if is_weapon {
+        "1H_Sword"
+    } else {
+        return None;
+    };
+    Some(node)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B2-9: every weapon the game knows shows a mesh the rigs have.
+    #[test]
+    fn every_weapon_has_a_held_mesh() {
+        let mut n = 0;
+        for id in antediluvia_sim::world::ITEMS.iter().map(|d| d.id).chain(antediluvia_sim::gear::pool().iter().map(|g| g.def.id)) {
+            let Some(d) = antediluvia_sim::world::item_def(id) else { continue };
+            if d.slot != "weapon" {
+                continue;
+            }
+            let node = weapon_node(id).unwrap_or_else(|| panic!("{id} would be bare hands"));
+            assert!(ITEM_NODES.contains(&node), "{id} -> {node}");
+            n += 1;
+        }
+        assert!(n > 10, "only {n} weapons checked");
+        assert_eq!(weapon_node("rusty_dagger"), Some("Knife"));
+        assert_eq!(weapon_node("ash_spear"), Some("2H_Staff"));
+        assert_eq!(weapon_node("war_hammer"), Some("1H_Axe"));
+        assert_eq!(weapon_node("hunting_bow"), Some("1H_Crossbow"));
+        assert_eq!(weapon_node("bread"), None, "not a weapon");
+        assert_eq!(weapon_node("bronze_sword"), Some("1H_Sword"));
     }
 }
 
