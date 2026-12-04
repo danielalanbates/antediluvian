@@ -208,12 +208,27 @@ pub fn spawn_ui(commands: &mut Commands) {
 // ── Target frame (below the player frame): nearest hostile in range ─────────
 
 fn spawn_target_frame(commands: &mut Commands) {
+    // Left column under the player frame: party member frames (B2-5), then
+    // the target frame. The column has no `Interaction`; its frames do.
     commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(122.0),
+            left: Val::Px(14.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(6.0),
+            ..default()
+        })
+        .with_children(|col| {
+            crate::partyframes::spawn_slots(col);
+            spawn_target_frame_in(col);
+        });
+}
+
+fn spawn_target_frame_in(col: &mut ChildBuilder) {
+    col
         .spawn((
             Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(132.0),
-                left: Val::Px(14.0),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(8.0)),
                 row_gap: Val::Px(3.0),

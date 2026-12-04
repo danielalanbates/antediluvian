@@ -1302,6 +1302,9 @@ mod tests {
         check(crate::targeting::tab_key);
         check(crate::fct::spawn_labels);
         check(crate::fct::update_labels);
+        check(crate::targeting::sync_target);
+        check(crate::partyframes::update);
+        check(crate::win::buffs::update);
         check(chattabs::scroll_chat);
         check(clicks);
         check(rebuild);

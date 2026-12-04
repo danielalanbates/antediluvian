@@ -76,6 +76,33 @@ pub fn set_target(session: &mut Session, id: Option<u64>) {
         .map(|e| (e.label.clone(), e.hp, e.max));
 }
 
+/// What to tell the server (B2-4): `Some(target)` when the selection
+/// differs from what it last heard for this character. `last` is
+/// (character entity, target) as last sent, `None` before the first send;
+/// a fresh login starts from "no target" on the server.
+pub fn target_to_send(last: Option<(u64, Option<u64>)>, me: Option<u64>, target: Option<u64>) -> Option<Option<u64>> {
+    let me = me?;
+    let known = match last {
+        Some((who, t)) if who == me => t,
+        _ => None,
+    };
+    (known != target).then_some(target)
+}
+
+/// Send `ClientMsg::Target` whenever the selection changes: Tab, a click,
+/// the sticky re-pick, or a clear when the target died or left.
+pub fn sync_target(session: Res<Session>, tx: Res<crate::net::NetTx>, mut last: Local<Option<(u64, Option<u64>)>>) {
+    if let Some(target) = target_to_send(*last, session.my_id, session.target_id) {
+        tx.send(antediluvia_protocol::ClientMsg::Target { id: target });
+        *last = session.my_id.map(|me| (me, target));
+    } else if let (Some(me), Some((who, _))) = (session.my_id, *last) {
+        if who != me {
+            // Relogged with no target selected: the server agrees already.
+            *last = Some((me, session.target_id));
+        }
+    }
+}
+
 /// Tab cycles the target (not while typing or in the menu).
 pub fn tab_key(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>, menu_open: Res<crate::menu::MenuOpen>) {
     if !keys.just_pressed(KeyCode::Tab) || session.typing() || menu_open.0 {
@@ -122,6 +149,19 @@ mod tests {
         assert_eq!(pick_on_screen(Vec2::new(125.0, 100.0), &on), Some(2));
         assert_eq!(pick_on_screen(Vec2::new(90.0, 95.0), &on), Some(1));
         assert_eq!(pick_on_screen(Vec2::new(400.0, 400.0), &on), None);
+    }
+
+    /// B2-4: one message per change, none while logged out, and a relog
+    /// starts from no target.
+    #[test]
+    fn target_changes_are_sent_once() {
+        assert_eq!(target_to_send(None, None, Some(5)), None, "not logged in");
+        assert_eq!(target_to_send(None, Some(1), None), None, "nothing selected yet");
+        assert_eq!(target_to_send(None, Some(1), Some(5)), Some(Some(5)));
+        assert_eq!(target_to_send(Some((1, Some(5))), Some(1), Some(5)), None, "unchanged");
+        assert_eq!(target_to_send(Some((1, Some(5))), Some(1), Some(6)), Some(Some(6)));
+        assert_eq!(target_to_send(Some((1, Some(6))), Some(1), None), Some(None), "cleared");
+        assert_eq!(target_to_send(Some((1, Some(6))), Some(2), Some(6)), Some(Some(6)), "new login");
     }
 
     #[test]
