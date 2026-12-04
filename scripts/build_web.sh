@@ -101,7 +101,11 @@ fi
 echo "==> copying loader and assets"
 # Stamp the loader with a hash of the engine it was built against, so the host
 # can cache pkg/ indefinitely and a rebuild still busts it.
-STAMP=$(shasum -a 256 "$OUT/pkg/antediluvia_bg.wasm" | cut -c1-12)
+if command -v shasum >/dev/null 2>&1; then
+  STAMP=$(shasum -a 256 "$OUT/pkg/antediluvia_bg.wasm" | cut -c1-12)
+else
+  STAMP=$(sha256sum "$OUT/pkg/antediluvia_bg.wasm" | cut -c1-12)
+fi
 sed "s/__BUILD_STAMP__/$STAMP/g" "$ROOT/web/index.html" > "$OUT/index.html"
 grep -q "__BUILD_STAMP__" "$OUT/index.html" && { echo "FAIL: stamp not applied" >&2; exit 1; }
 echo "    build stamp: $STAMP"
