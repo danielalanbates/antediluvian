@@ -28,6 +28,7 @@ mod nameplates;
 mod targeting;
 mod crowd;
 mod track_ui;
+mod touch;
 mod audio;
 mod ambient;
 mod creaturegen;
@@ -472,6 +473,11 @@ fn main() {
             ..default()
         })
         .insert_resource(menu::MenuOpen::default())
+        .insert_resource(touch::TouchMode::default())
+        .insert_resource(touch::TouchMove::default())
+        .insert_resource(touch::TouchLookDelta::default())
+        .insert_resource(touch::TouchSlots::default())
+        .insert_resource(touch::TouchButtons::default())
         .add_event::<CombatEvt>()
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
@@ -492,7 +498,7 @@ fn main() {
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, crowd::log_crowd)
-        .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
+        .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient, touch::touch_startup))
         .add_systems(
             Update,
             (
@@ -515,6 +521,11 @@ fn main() {
                 menu::menu_toggle,
                 menu::menu_buttons,
                 menu::menu_hover,
+                // Touch first: it feeds TouchMove / TouchLookDelta to the
+                // input and camera systems below. Inert on desktop.
+                touch::touch_input.before(send_input).before(orbit_camera),
+                touch::touch_layout,
+                touch::overlay_poll,
             ),
         )
         .add_systems(
@@ -2415,6 +2426,7 @@ fn send_input(
     colliders: Res<PropColliders>,
     q_me: Query<&Transform, With<PlayerTag>>,
     menu_open: Res<menu::MenuOpen>,
+    touch_move: Res<touch::TouchMove>,
 ) {
     // Ground-plane position of the local player, for prop collision tests.
     let me_pos = q_me
@@ -2448,6 +2460,11 @@ fn send_input(
     if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
         s += 1;
     }
+    // Touch joystick (touch.rs), quantized onto the same grid and summed
+    // with the keys so both work at once.
+    let (tf, ts) = touch::quantize_stick(touch_move.0);
+    f = (f + tf).clamp(-1, 1);
+    s = (s + ts).clamp(-1, 1);
 
     // Re-send when the keys OR the camera yaw changed meaningfully while moving.
     let yaw_moved = (f, s) != (0, 0) && (orbit.yaw - *last_yaw).abs() > 0.03;
@@ -2753,11 +2770,19 @@ fn orbit_camera(
     wins: Res<win::WinState>,
     menu_open: Res<menu::MenuOpen>,
     mut drag_on_ui: Local<bool>,
+    mut touch_look: ResMut<touch::TouchLookDelta>,
 ) {
     if buttons.get_just_pressed().next().is_some() {
         *drag_on_ui = wins.pointer_busy || menu_open.0;
     }
     let (drag_ok, wheel_ok) = camera_owns_mouse(*drag_on_ui, wins.pointer_busy, menu_open.0);
+    // Touch drag on the right half (touch.rs fills TouchLookDelta). Same
+    // Orbit resource and pitch clamp as the mouse drag below.
+    if touch_look.0 != Vec2::ZERO {
+        orbit.yaw -= touch_look.0.x * 0.006;
+        orbit.pitch = (orbit.pitch + touch_look.0.y * 0.005).clamp(0.08, 1.35);
+        touch_look.0 = Vec2::ZERO;
+    }
     // Press-and-drag with ANY button orbits both axes — WoW-style. Left is
     // included because on a trackpad a plain press-drag is the natural gesture
     // and right-drag is awkward; a left press that doesn't travel far is
