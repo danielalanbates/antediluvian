@@ -439,8 +439,8 @@ pub fn touch_input(
     mut jump: ResMut<PlayerJump>,
     menu_open: Res<MenuOpen>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut game_visuals: Query<(&TouchGameBtn, &mut BackgroundColor)>,
-    mut builder_visuals: Query<(&TouchBuilderBtn, &mut BackgroundColor)>,
+    mut game_visuals: Query<(&TouchGameBtn, &mut BackgroundColor), Without<TouchBuilderBtn>>,
+    mut builder_visuals: Query<(&TouchBuilderBtn, &mut BackgroundColor), Without<TouchGameBtn>>,
 ) {
     let Ok(window) = windows.get_single() else {
         touch_events.clear();
@@ -587,8 +587,8 @@ pub fn touch_input(
 fn set_pressed_visual(
     role: SlotRole,
     pressed: bool,
-    game_visuals: &mut Query<(&TouchGameBtn, &mut BackgroundColor)>,
-    builder_visuals: &mut Query<(&TouchBuilderBtn, &mut BackgroundColor)>,
+    game_visuals: &mut Query<(&TouchGameBtn, &mut BackgroundColor), Without<TouchBuilderBtn>>,
+    builder_visuals: &mut Query<(&TouchBuilderBtn, &mut BackgroundColor), Without<TouchGameBtn>>,
 ) {
     let color = if pressed { BTN_BG_PRESSED } else { BTN_BG };
     match role {
@@ -738,11 +738,15 @@ pub fn touch_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut buttons: ResMut<TouchButtons>,
     slots: Res<TouchSlots>,
-    mut ui_root: Query<&mut Visibility, With<TouchUiRoot>>,
-    mut builder_root: Query<&mut Visibility, With<TouchBuilderRoot>>,
-    mut action_bar: Query<&mut Visibility, With<ActionBarAnchor>>,
-    mut joy_base: Query<(&mut Node, &mut Visibility), (With<JoystickBase>, Without<JoystickKnob>)>,
-    mut joy_knob: Query<(&mut Node, &mut Visibility), With<JoystickKnob>>,
+    // One ParamSet: these queries all borrow Visibility mutably, and Bevy
+    // rejects overlapping queries unless filters prove them disjoint.
+    mut visq: ParamSet<(
+        Query<&mut Visibility, With<TouchUiRoot>>,
+        Query<&mut Visibility, With<TouchBuilderRoot>>,
+        Query<&mut Visibility, With<ActionBarAnchor>>,
+        Query<(&mut Node, &mut Visibility), (With<JoystickBase>, Without<JoystickKnob>)>,
+        Query<(&mut Node, &mut Visibility), With<JoystickKnob>>,
+    )>,
 ) {
     let Ok(window) = windows.get_single() else {
         return;
@@ -766,14 +770,14 @@ pub fn touch_layout(
     let in_builder = session.builder.is_some();
     let ui_blocked =
         in_builder || session.dev_input.is_some() || session.chat_active || menu_open.0;
-    for mut v in ui_root.iter_mut() {
+    for mut v in visq.p0().iter_mut() {
         *v = if show && !ui_blocked {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
     }
-    for mut v in builder_root.iter_mut() {
+    for mut v in visq.p1().iter_mut() {
         *v = if show && in_builder {
             Visibility::Inherited
         } else {
@@ -782,7 +786,7 @@ pub fn touch_layout(
     }
     // The desktop action bar is replaced by the touch buttons; hiding it also
     // keeps it from overlapping the button cluster on narrow screens.
-    for mut v in action_bar.iter_mut() {
+    for mut v in visq.p2().iter_mut() {
         *v = if show {
             Visibility::Hidden
         } else {
@@ -796,7 +800,7 @@ pub fn touch_layout(
         .iter()
         .flatten()
         .find(|s| s.role == SlotRole::Joystick);
-    for (mut node, mut vis) in joy_base.iter_mut() {
+    for (mut node, mut vis) in visq.p3().iter_mut() {
         if let Some(s) = joy {
             node.left = Val::Px(s.start.x - JOY_RADIUS);
             node.top = Val::Px(s.start.y - JOY_RADIUS);
@@ -805,7 +809,7 @@ pub fn touch_layout(
             *vis = Visibility::Hidden;
         }
     }
-    for (mut node, mut vis) in joy_knob.iter_mut() {
+    for (mut node, mut vis) in visq.p4().iter_mut() {
         if let Some(s) = joy {
             let v = stick_vector(s.start, s.last);
             // Knob position mirrors the clamped deflection.
@@ -963,6 +967,19 @@ pub mod web_bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_systems_have_compatible_queries() {
+        // Bevy panics when a system's queries borrow the same component
+        // mutably without a filter that proves they never match the same
+        // entity. That only surfaces when the system is initialised, so
+        // initialise both systems against an empty world. The browser build
+        // hit this at runtime; the other tests here never build the schedule.
+        use bevy::ecs::system::{IntoSystem, System};
+        let mut world = World::new();
+        IntoSystem::into_system(touch_input).initialize(&mut world);
+        IntoSystem::into_system(touch_layout).initialize(&mut world);
+    }
 
     #[test]
     fn stick_is_zero_at_rest() {
