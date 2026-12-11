@@ -85,17 +85,28 @@ Build-host notes:
 - On an 8 GB Mac, build through `antediluvia-build/cargo-locked.sh`.
 - Do not use GitHub-hosted Actions for any of this (see `HANDOFF_MUSE.md`).
 
-## 6. Open items
+## 6. Verification status and open items
 
-- [ ] Visual check at 390×844 and 844×390 with real screenshots (Playwright,
-      `deviceScaleFactor: 2`, one run only, no loop).
-- [ ] Builder bottom sheet may overlap the builder panel's rows in portrait.
-      Decide whether to hide the panel's own rows on touch, or move the sheet.
-- [ ] Landscape HUD: check the desktop HUD and minimap do not collide with the
-      right-hand button cluster.
-- [ ] Real device test on iOS Safari and Android Chrome (audio resume, keyboard
-      overlay, safe-area insets).
+Done (branch `feature/mobile-0.8`, PR #10):
+
+- [x] `cargo test --release -p antediluvia-client-bevy --bins`: 198 of 198 pass (before the touch test additions; the touch module has 9 tests).
+- [x] `cargo check --target wasm32-unknown-unknown`: passes.
+- [x] Browser run of the wasm client at 390x844 and 844x390 (Chromium, touch emulation): no panics after `6263e9a`. Before that commit, Bevy panicked on conflicting queries (error B0001).
+
+Found by the browser run, not yet fixed:
+
+- [ ] **The character builder does not fit a phone, in either orientation.** It is a fixed-size desktop panel. In portrait its right side is cut off. In landscape the title and panel run past the right edge. The touch sheet (Row Up / Row Down / Random / Name / Create) sits on top of the panel's rows.
+- [ ] **Scaling the UI would also move the touch hit rects.** `UiScale` scales every Bevy UI node, but `touch.rs` hit-tests in logical pixels. Any builder fix has to scale the touch rects and the joystick by the same factor, or the buttons will not match what the player sees.
+- [ ] **The in-game HUD and touch buttons are not yet checked on a phone**, because the builder blocks the game screen. Getting past it needs a scripted name entry and Create tap.
+- [ ] Real device test on iOS Safari and Android Chrome (audio resume, keyboard overlay, safe-area insets).
 - [ ] Mirror to `antediluvian.batesai.org` after the PR is merged.
+
+Lessons for the next AI:
+
+- Native unit tests do not run the Bevy schedule. Bevy's query-conflict check only fires when a system is initialised, which is why `touch_systems_have_compatible_queries` exists. Keep it.
+- After any system change, run the wasm build and load it once in a headless browser. Native tests passed while the browser build panicked.
+- The wasm build must use `CARGO_PROFILE_DEV_OPT_LEVEL=1` for a quick local check (about 6 min). The release `wasm-release` profile is the shipping build and takes much longer.
+- `web/dist/` is a local build output and is not committed. Serve it with `python3 -m http.server`, and point `window.ANTEDILUVIA_SERVER` at `ws://127.0.0.1:8787` for a local server.
 
 ## 7. Rules that apply here
 
