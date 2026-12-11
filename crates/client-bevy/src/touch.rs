@@ -160,8 +160,8 @@ const GAME_BTNS: [GameBtnDef; 7] = [
         label: "2",
         w: 60.0,
         h: 60.0,
-        right: 180.0,
-        bottom: 100.0,
+        right: 108.0,
+        bottom: 176.0,
     },
     GameBtnDef {
         id: GameBtn::Mount,
@@ -176,8 +176,8 @@ const GAME_BTNS: [GameBtnDef; 7] = [
         label: "CHT",
         w: 60.0,
         h: 60.0,
-        right: 108.0,
-        bottom: 176.0,
+        right: 16.0,
+        bottom: 268.0,
     },
 ];
 
@@ -1020,51 +1020,75 @@ mod tests {
         assert_eq!(hit_rect(&rects, Vec2::new(95.0, 40.0)), None);
     }
 
-    #[test]
-    fn game_button_layout_has_no_overlaps() {
-        // Recompute rects for a 390x844 phone and check pairwise overlap.
-        let win = Vec2::new(390.0, 844.0);
-        let rects: Vec<Rect> = GAME_BTNS
+    /// Phone viewports the touch layout must hold: portrait and landscape.
+    const VIEWPORTS: [Vec2; 2] = [Vec2::new(390.0, 844.0), Vec2::new(844.0, 390.0)];
+
+    fn game_rects(win: Vec2) -> Vec<Rect> {
+        GAME_BTNS
             .iter()
             .map(|d| {
                 let x = win.x - d.right - d.w;
                 let y = win.y - d.bottom - d.h;
                 Rect::new(x, y, x + d.w, y + d.h)
             })
-            .collect();
-        for (i, a) in rects.iter().enumerate() {
-            // All buttons on screen.
-            assert!(a.min.x >= 0.0 && a.max.x <= win.x && a.min.y >= 0.0 && a.max.y <= win.y);
-            for (j, b) in rects.iter().enumerate() {
-                if i != j {
-                    assert!(
-                        a.max.x <= b.min.x
-                            || b.max.x <= a.min.x
-                            || a.max.y <= b.min.y
-                            || b.max.y <= a.min.y,
-                        "game buttons {i} and {j} overlap"
-                    );
+            .collect()
+    }
+
+    #[test]
+    fn game_button_layout_has_no_overlaps() {
+        for win in VIEWPORTS {
+            let rects = game_rects(win);
+            for (i, a) in rects.iter().enumerate() {
+                // All buttons on screen.
+                assert!(
+                    a.min.x >= 0.0 && a.max.x <= win.x && a.min.y >= 0.0 && a.max.y <= win.y,
+                    "game button {i} off screen at {win}"
+                );
+                for (j, b) in rects.iter().enumerate() {
+                    if i != j {
+                        assert!(
+                            a.max.x <= b.min.x
+                                || b.max.x <= a.min.x
+                                || a.max.y <= b.min.y
+                                || b.max.y <= a.min.y,
+                            "game buttons {i} and {j} overlap at {win}"
+                        );
+                    }
                 }
             }
         }
     }
 
     #[test]
-    fn builder_button_layout_fits_phone() {
-        let win = Vec2::new(390.0, 844.0);
-        for d in &BUILDER_BTNS {
-            let y = win.y - d.bottom - d.h;
-            assert!(
-                d.left >= 0.0 && d.left + d.w <= win.x,
-                "{} overflows horizontally",
-                d.label
-            );
-            assert!(
-                y >= 0.0 && y + d.h <= win.y,
-                "{} overflows vertically",
-                d.label
-            );
-            assert!(d.w >= 44.0 && d.h >= 44.0, "{} smaller than 44px", d.label);
+    fn game_buttons_stay_in_the_right_half() {
+        // The left half is the joystick; a button there would steal its touches.
+        for win in VIEWPORTS {
+            for (i, r) in game_rects(win).iter().enumerate() {
+                assert!(
+                    r.min.x >= win.x * 0.5,
+                    "game button {i} intrudes on the joystick half at {win}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn builder_button_layout_fits_phone_and_landscape() {
+        for win in VIEWPORTS {
+            for d in &BUILDER_BTNS {
+                let y = win.y - d.bottom - d.h;
+                assert!(
+                    d.left >= 0.0 && d.left + d.w <= win.x,
+                    "{} overflows horizontally at {win}",
+                    d.label
+                );
+                assert!(
+                    y >= 0.0 && y + d.h <= win.y,
+                    "{} overflows vertically at {win}",
+                    d.label
+                );
+                assert!(d.w >= 44.0 && d.h >= 44.0, "{} smaller than 44px", d.label);
+            }
         }
     }
 }
