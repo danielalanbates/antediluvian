@@ -47,8 +47,12 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "BinaryType",
     "CloseEvent",
+    "Document",
+    "Element",
     "ErrorEvent",
     "Event",
+    "HtmlElement",
+    "HtmlInputElement",
     "Location",
     "MessageEvent",
     "Storage",
