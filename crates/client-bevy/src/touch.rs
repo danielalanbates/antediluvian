@@ -21,6 +21,7 @@
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::math::Rect;
 use bevy::prelude::*;
+use bevy::ui::UiScale;
 use bevy::window::PrimaryWindow;
 
 use antediluvia_protocol::{Class, ClientMsg};
@@ -728,6 +729,40 @@ fn builder_try_submit(session: &mut Session, tx: &NetTx) {
 
 // ─── Layout / visibility ─────────────────────────────────────────────────────
 
+/// Builder panel design size in logical px, from `look/builder.rs`: the panel
+/// is 560 px wide at x = 8, and about 740 px tall. Estimated from the layout
+/// code; the browser run in docs/beta/MOBILE.md confirms it.
+pub const BUILDER_PANEL_W: f32 = 568.0;
+pub const BUILDER_PANEL_H: f32 = 748.0;
+/// Gap between the builder panel and the touch sheet when they sit side by side.
+const BUILDER_SHEET_GAP: f32 = 16.0;
+
+/// UI scale for the character builder: shrink the panel so it fits the window.
+/// Never grows past 1.0. Only applied in touch mode, so desktop is unchanged.
+pub fn builder_ui_scale(win: Vec2) -> f32 {
+    let by_w = (win.x - 16.0) / BUILDER_PANEL_W;
+    let by_h = (win.y - 16.0) / BUILDER_PANEL_H;
+    by_w.min(by_h).clamp(0.45, 1.0)
+}
+
+/// Left edge of the builder touch sheet, in screen px. Portrait: under the
+/// panel, at the left edge. Landscape: beside the panel, because the panel
+/// runs most of the screen height.
+fn builder_sheet_origin_x(win: Vec2, scale: f32) -> f32 {
+    if win.x > win.y {
+        BUILDER_PANEL_W * scale + BUILDER_SHEET_GAP
+    } else {
+        0.0
+    }
+}
+
+/// Screen rect of one builder sheet button at `scale`.
+fn builder_rect(def: &BuilderBtnDef, win: Vec2, scale: f32) -> Rect {
+    let x = builder_sheet_origin_x(win, scale) + def.left * scale;
+    let y = win.y - def.bottom * scale - def.h * scale;
+    Rect::new(x, y, x + def.w * scale, y + def.h * scale)
+}
+
 /// Per-frame: recompute button hit rects, toggle touch UI visibility, move
 /// the joystick visuals, and hide the desktop action bar while in touch mode.
 #[allow(clippy::too_many_arguments)]
@@ -738,6 +773,7 @@ pub fn touch_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut buttons: ResMut<TouchButtons>,
     slots: Res<TouchSlots>,
+    mut ui_scale: ResMut<UiScale>,
     // One ParamSet: these queries all borrow Visibility mutably, and Bevy
     // rejects overlapping queries unless filters prove them disjoint.
     mut visq: ParamSet<(
@@ -746,6 +782,7 @@ pub fn touch_layout(
         Query<&mut Visibility, With<ActionBarAnchor>>,
         Query<(&mut Node, &mut Visibility), (With<JoystickBase>, Without<JoystickKnob>)>,
         Query<(&mut Node, &mut Visibility), With<JoystickKnob>>,
+        Query<(&TouchBuilderBtn, &mut Node)>,
     )>,
 ) {
     let Ok(window) = windows.get_single() else {
@@ -758,9 +795,26 @@ pub fn touch_layout(
         let y = win.y - def.bottom - def.h;
         buttons.game_rects[i] = Rect::new(x, y, x + def.w, y + def.h);
     }
+    // Only the builder scales. The game keeps 1.0, so its buttons keep their
+    // 44 px minimum. Desktop never scales (touch_mode is off there).
+    let scale = if session.builder.is_some() && touch_mode.0 {
+        builder_ui_scale(win)
+    } else {
+        1.0
+    };
+    if ui_scale.0 != scale {
+        ui_scale.0 = scale;
+    }
     for (i, def) in BUILDER_BTNS.iter().enumerate() {
-        let y = win.y - def.bottom - def.h;
-        buttons.builder_rects[i] = Rect::new(def.left, y, def.left + def.w, y + def.h);
+        buttons.builder_rects[i] = builder_rect(def, win, scale);
+    }
+    let origin_x = builder_sheet_origin_x(win, scale);
+    for (btn, mut node) in visq.p5().iter_mut() {
+        if let Some(def) = BUILDER_BTNS.iter().find(|d| d.id == btn.0) {
+            // Node values are unscaled; UiScale multiplies them on screen.
+            node.left = Val::Px(origin_x / scale + def.left);
+            node.bottom = Val::Px(def.bottom);
+        }
     }
 
     let show = touch_mode.0;
@@ -979,6 +1033,37 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(touch_input).initialize(&mut world);
         IntoSystem::into_system(touch_layout).initialize(&mut world);
+    }
+
+    #[test]
+    fn builder_scale_fits_phones_and_never_grows() {
+        let portrait = builder_ui_scale(Vec2::new(390.0, 844.0));
+        let landscape = builder_ui_scale(Vec2::new(844.0, 390.0));
+        let desktop = builder_ui_scale(Vec2::new(1920.0, 1080.0));
+        assert!(portrait > 0.6 && portrait < 0.7, "portrait scale {portrait}");
+        assert!(landscape > 0.45 && landscape < 0.55, "landscape scale {landscape}");
+        assert_eq!(desktop, 1.0);
+    }
+
+    #[test]
+    fn builder_panel_and_sheet_do_not_overlap() {
+        for win in VIEWPORTS {
+            let s = builder_ui_scale(win);
+            let panel = Rect::new(8.0 * s, 8.0 * s, BUILDER_PANEL_W * s, BUILDER_PANEL_H * s);
+            for d in &BUILDER_BTNS {
+                let r = builder_rect(d, win, s);
+                assert!(
+                    r.min.x >= 0.0 && r.max.x <= win.x && r.min.y >= 0.0 && r.max.y <= win.y,
+                    "{} off screen at {win}",
+                    d.label
+                );
+                let overlaps = r.min.x < panel.max.x
+                    && panel.min.x < r.max.x
+                    && r.min.y < panel.max.y
+                    && panel.min.y < r.max.y;
+                assert!(!overlaps, "{} overlaps the builder panel at {win}", d.label);
+            }
+        }
     }
 
     #[test]
