@@ -786,7 +786,6 @@ pub fn touch_layout(
     )>,
 ) {
     let Ok(window) = windows.get_single() else {
-        info!("TOUCHDBG no primary window");
         return;
     };
     let win = Vec2::new(window.width(), window.height());
@@ -804,7 +803,6 @@ pub fn touch_layout(
         1.0
     };
     if ui_scale.0 != scale {
-        info!("TOUCHDBG scale {} -> {} win {:?} builder {} touch {}", ui_scale.0, scale, win, session.builder.is_some(), touch_mode.0);
         ui_scale.0 = scale;
     }
     for (i, def) in BUILDER_BTNS.iter().enumerate() {
