@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use bevy::ui::UiScale;
 use bevy::window::PrimaryWindow;
 
-use antediluvia_protocol::{Class, ClientMsg};
+use antediluvia_protocol::ClientMsg;
 
 #[cfg(target_arch = "wasm32")]
 use super::dispatch_chat_line;
@@ -752,6 +752,25 @@ pub fn builder_ui_scale(win: Vec2) -> f32 {
     by_w.min(by_h).clamp(0.45, 1.0)
 }
 
+/// UI scale for in-world touch play: shrinks desktop-sized HUD frames (player
+/// frame, minimap, chat box) and the right-side button cluster together so
+/// phones in portrait and landscape keep a wide clear view of the 3D world and
+/// zero HUD/button overlap. Desktop never scales (`TouchMode` is off).
+pub fn game_ui_scale(win: Vec2) -> f32 {
+    let by_w = win.x / 720.0;
+    let by_h = win.y / 520.0;
+    by_w.min(by_h).clamp(0.42, 1.0)
+}
+
+/// Screen rect of one in-world touch button at `scale`.
+fn game_rect(def: &GameBtnDef, win: Vec2, scale: f32) -> Rect {
+    let w = def.w * scale;
+    let h = def.h * scale;
+    let x = win.x - def.right * scale - w;
+    let y = win.y - def.bottom * scale - h;
+    Rect::new(x, y, x + w, y + h)
+}
+
 /// Left edge of the builder touch sheet, in screen px.
 /// Landscape: right-aligned inside the viewport so the rightmost buttons never
 /// clip off screen (even under high-DPR mobile viewports).
@@ -800,20 +819,18 @@ pub fn touch_layout(
     };
     let win = Vec2::new(window.width(), window.height());
 
-    for (i, def) in GAME_BTNS.iter().enumerate() {
-        let x = win.x - def.right - def.w;
-        let y = win.y - def.bottom - def.h;
-        buttons.game_rects[i] = Rect::new(x, y, x + def.w, y + def.h);
-    }
-    // Only the builder scales. The game keeps 1.0, so its buttons keep their
-    // 44 px minimum. Desktop never scales (touch_mode is off there).
-    let scale = if session.builder.is_some() && touch_mode.0 {
+    let scale = if !touch_mode.0 {
+        1.0
+    } else if session.builder.is_some() {
         builder_ui_scale(win)
     } else {
-        1.0
+        game_ui_scale(win)
     };
     if ui_scale.0 != scale {
         ui_scale.0 = scale;
+    }
+    for (i, def) in GAME_BTNS.iter().enumerate() {
+        buttons.game_rects[i] = game_rect(def, win, scale);
     }
     for (i, def) in BUILDER_BTNS.iter().enumerate() {
         buttons.builder_rects[i] = builder_rect(def, win, scale);
@@ -884,8 +901,9 @@ pub fn touch_layout(
         .find(|s| s.role == SlotRole::Joystick);
     for (mut node, mut vis) in visq.p3().iter_mut() {
         if let Some(s) = joy {
-            node.left = Val::Px(s.start.x - JOY_RADIUS);
-            node.top = Val::Px(s.start.y - JOY_RADIUS);
+            // Node values are unscaled; divide screen coords by `scale`.
+            node.left = Val::Px(s.start.x / scale - JOY_RADIUS);
+            node.top = Val::Px(s.start.y / scale - JOY_RADIUS);
             *vis = Visibility::Inherited;
         } else {
             *vis = Visibility::Hidden;
@@ -895,8 +913,8 @@ pub fn touch_layout(
         if let Some(s) = joy {
             let v = stick_vector(s.start, s.last);
             // Knob position mirrors the clamped deflection.
-            node.left = Val::Px(s.start.x + v.x * JOY_RADIUS - 24.0);
-            node.top = Val::Px(s.start.y - v.y * JOY_RADIUS - 24.0);
+            node.left = Val::Px(s.start.x / scale + v.x * JOY_RADIUS - 24.0);
+            node.top = Val::Px(s.start.y / scale - v.y * JOY_RADIUS - 24.0);
             *vis = Visibility::Inherited;
         } else {
             *vis = Visibility::Hidden;
@@ -1162,6 +1180,28 @@ mod tests {
                 Rect::new(x, y, x + d.w, y + d.h)
             })
             .collect()
+    }
+
+    #[test]
+    fn game_scale_fits_phones_and_keeps_buttons_on_screen() {
+        for win in [
+            Vec2::new(390.0, 844.0),
+            Vec2::new(844.0, 390.0),
+            Vec2::new(195.0, 422.0),
+            Vec2::new(422.0, 195.0),
+        ] {
+            let s = game_ui_scale(win);
+            assert!((0.42..=1.0).contains(&s), "scale {s} out of range for {win}");
+            for d in &GAME_BTNS {
+                let r = game_rect(d, win, s);
+                assert!(
+                    r.min.x >= 0.0 && r.max.x <= win.x && r.min.y >= 0.0 && r.max.y <= win.y,
+                    "scaled {} off screen at {win}: {r:?}",
+                    d.label
+                );
+            }
+        }
+        assert_eq!(game_ui_scale(Vec2::new(1280.0, 720.0)), 1.0);
     }
 
     #[test]
