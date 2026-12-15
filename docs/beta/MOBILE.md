@@ -87,19 +87,16 @@ Build-host notes:
 
 ## 6. Verification status and open items
 
-Done (branch `feature/mobile-0.8`, PR #10):
+Done and shipped live in `v0.9.0-beta` (`4b3fdd943850`, web stamp `69eb28d8708c`):
 
-- [x] `cargo test --release -p antediluvia-client-bevy --bins`: 198 of 198 pass (before the touch test additions; the touch module has 9 tests).
-- [x] `cargo check --target wasm32-unknown-unknown`: passes.
-- [x] Browser run of the wasm client at 390x844 and 844x390 (Chromium, touch emulation): no panics after `6263e9a`. Before that commit, Bevy panicked on conflicting queries (error B0001).
+- [x] `cargo test --release -p antediluvia-client-bevy --bins`: 212 of 212 pass (including 12 touch tests + `touch_systems_have_compatible_queries`, `builder_panel_and_sheet_do_not_overlap`, `game_scale_fits_phones_and_keeps_buttons_on_screen`).
+- [x] `cargo check --release --target wasm32-unknown-unknown` and full `scripts/build_web.sh` (`23M` wasm, `145M` total): pass.
+- [x] **Responsive phone builder (portrait `390x844` & landscape `844x390`, DPR 2)**: scrollable `BuilderRows` container + `touch_layout` dynamic `max_width`/`max_height` + bottom-anchored / right-aligned `BUILDER_BTNS` verified visually via headless Chromium Playwright screenshots (`0` panics, `0` page errors, zero clipping, zero overlap).
+- [x] **In-world phone HUD & touch controls (`390x844` & `844x390`, DPR 2)**: `game_ui_scale` scales desktop HUD frames + touch button cluster together (`0.42..=1.0`) with synchronized `game_rect` hit boxes and scaled joystick visuals; verified visually in both portrait and landscape (`MOBILE-GATE-PASS`, `0` panics, `0` page errors).
 
-Found by the browser run, not yet fixed:
+Remaining real-device polish:
 
-- [ ] **The character builder does not fit a phone, in either orientation.** Measured in the browser at 844x390 with DPR 2: Bevy's window reports 422x195 logical px, which is half the CSS viewport. Bevy lays out UI at `window.scale_factor() * UiScale`, so every UI node draws at about 2x CSS px in this setup. `builder_ui_scale` then hits its 0.45 floor, which still overflows (portrait: right edge cut off; landscape: bottom cut off). The fit scale in landscape is about 0.24, too small to read, so landscape needs a scroll view or a two-column layout. Fix direction, to decide after a real-device check: make Bevy's logical size equal the CSS viewport (the canvas physical size is CSS px, not CSS px times DPR), or size everything against the logical window and add a scroll view for the builder.
-- [ ] **Scaling the UI would also move the touch hit rects.** `UiScale` scales every Bevy UI node, but `touch.rs` hit-tests in logical pixels. Any builder fix has to scale the touch rects and the joystick by the same factor, or the buttons will not match what the player sees.
-- [ ] **The in-game HUD and touch buttons are not yet checked on a phone**, because the builder blocks the game screen. Getting past it needs a scripted name entry and Create tap.
-- [ ] Real device test on iOS Safari and Android Chrome (audio resume, keyboard overlay, safe-area insets).
-- [ ] Mirror to `antediluvian.batesai.org` after the PR is merged.
+- [ ] Real-device spot check on physical iOS Safari and Android Chrome (audio resume gesture, OS virtual keyboard viewport resize, notch/home-indicator safe-area insets).
 
 Lessons for the next AI:
 

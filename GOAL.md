@@ -20,29 +20,29 @@ Build a **world-class `.app` (and matching live web/server experience)** in Rust
 
 ---
 
-## 2. Current Live Production State (`v0.8.0-beta`, Protocol 18 — 2026-12-15)
+## 2. Current Live Production State (`v0.9.0-beta`, Protocol 18 — 2026-12-15)
 
-See `docs/beta/HANDOFF_2026-12-15.md` and `docs/beta/ROADMAP.md` for full evidence. Summary:
+See `docs/beta/HANDOFF_2026-12-15.md`, `docs/beta/MOBILE.md`, and `docs/beta/ROADMAP.md` for full evidence. Summary:
 
-| Requirement | Live in `v0.8.0-beta` (`main` / `beta-0.8` / `goal`) | Next Gaps (`v0.9.0-beta` Polish) |
+| Requirement | Live in `v0.9.0-beta` (`main` / `beta-0.8` / `goal`) | Next Gaps (`v0.10.0-beta` Polish) |
 |---|---|---|
 | **1,000 Players on Screen** | Binary delta snapshots + AoI grid + LOD crowd budget; 1,000 bots measured ~46-56 fps locally (22.5 KB/s) and 400 bots on staging VM at 3.1 ms/tick, 11.4 KB/s. | Profile & verify 1,000-player burst on a scaled hosted TLS shard + wasm client smoothness. |
-| **Classic MMORPG Systems** | 8 classes x 8 abilities, 20-rank talents, threat/aggro, ally heals, crits/misses, floating combat text (`B2-2`), auras (`B2-3`), target sync (`B2-4`), party frames (`B2-5`), hit reactions & cast anims (`B2-6`), Relic of Seth 3D arena markers (`B2-7`), Guild Roster `G` (`B2-8`), item level tooltips & weapon meshes (`B2-9`), quest-home map pins, AH, mail, trade, crafting, bank, repair, 40-raids. | Rebase & ship mobile touch controls (`PR #10`), tighten 720p character builder layout & hide action bar while builder is open, add need/greed group loot rolls. |
-| **PvP & Zones** | Opt-in toggle + enemy capital auto-flag + duels + Relic of Seth 10v10 BG with team-safe combat and 3D altar/banners/pylons/relic beacon (`bgfield.rs`). | True instanced BG zone (`Act::Arena`) isolated from Nephilim; expand BG queue/scoreboard polish. |
+| **Classic MMORPG Systems** | 8 classes x 8 abilities, 20-rank talents, threat/aggro, ally heals + emerald-gold heal VFX, high-contrast cooldown sweep, crits/misses, floating combat text (`B2-2`), auras (`B2-3`), target sync (`B2-4`), party frames (`B2-5`), hit reactions & cast anims (`B2-6`), Relic of Seth 3D arena markers (`B2-7`), Guild Roster `G` (`B2-8`), item level tooltips & weapon meshes (`B2-9`), quest-home map pins, AH, mail, trade, crafting, bank, repair, 40-raids, **mobile portrait/landscape touch controls + DOM keyboard overlay**. | Add Need/Greed group loot rolls, combat log tab polish, and physical iOS/Android Safari/Chrome spot-testing. |
+| **PvP & Zones** | Opt-in toggle + enemy capital auto-flag + duels + Relic of Seth 10v10 BG with team-safe combat, 3D altar/banners/pylons/relic beacon (`bgfield.rs`), **server-enforced arena walls + wild mob repulsion**, and clickable `Leave BG` button. | True instanced BG zone (`Act::Arena`) isolated from Nephilim; dedicated arena terrain/structures. |
 | **Locations & Quests** | 5 acts, 200 POIs, caves, 102 authored quests (9-quest main story per act unlocking cross-act flight paths) + ~950 board quests + single-spawn quest-home pins (`worldmap.rs` / `questlog.rs`). | Wire `C17+` lore compendium expansions (`docs/ANTEDILUVIAN_LORE_RESEARCH.md`), richer NPC dialogue & ambient music transitions. |
-| **Terrain, Mobs & Character Builder** | 12 landform families (6,956 counted terrain/prop meshes), 1,473 mob silhouette variants, 207 character look options + live preview, distinct B09 class rig defaults; Blender + MPFB2 pipeline in `tools/charpipeline/`. | Author bespoke hero armor/hair/class GLB assets via `tools/charpipeline/` to push visual fidelity to flagship MMO quality. |
-| **Apple Login & Account Continuity** | Esc-menu account key display/copy/restore (`OPS-01`); `Sign in with Apple` native helper archived in `archive/apple-sign-in/` (dropped when Apple Developer Program lapsed). | Implement Web Sign in with Apple / email magic-link or passkey auth on `batesai.org`, and restore native macOS SIWA entitlement once Apple Developer signing is active. |
-| **Beta Readiness & Live Ops** | **LIVE**: Proto-18 prod server (`d6ae211761d4`), live `/play/` (`a878c193de29`, 249s live Playwright gate PASS, 0 panics), `/Applications/Antediluvia.app` (`0.8.0-beta`) + `Antediluvia-0.8.0-beta.zip`, live `batesai.org/antediluvia/manifest.json` (`200 OK`), dev panel + DB backups. | Continue iterative `v0.9.0-beta` polish passes through `docs/beta/RELEASE.md` without breaking live `/play/`. |
+| **Terrain, Mobs & Character Builder** | 12 landform families (6,956 counted terrain/prop meshes), 1,473 mob silhouette variants, **218 character look options across 15 lines (`~4.8e14` combinations)** in a **responsive scrollable builder** (verified at `1280x720`, `390x844`, `844x390` with pre-login HUD hidden), distinct B09 class rigs; Blender + MPFB2 pipeline in `tools/charpipeline/`. | Author bespoke hero armor/hair/class GLB assets via `tools/charpipeline/` to push visual fidelity to flagship MMO quality. |
+| **Apple Login & Account Continuity** | Esc-menu account key display/copy/restore (`OPS-01`); `Sign in with Apple` native helper archived in `archive/apple-sign-in/` (dropped when Apple Developer Program lapsed). | Implement WebAuthn passkey / email magic-link account linking on `batesai.org` (and Web Sign in with Apple when Apple Developer Services ID is renewed) + server-side account token verification. |
+| **Beta Readiness & Live Ops** | **LIVE**: Proto-18 prod server (`4b3fdd943850`), live `/play/` (`69eb28d8708c`), `/Applications/Antediluvia.app` (`0.9.0-beta`, ad-hoc signed) + `Antediluvia-0.9.0-beta.zip`, live `batesai.org/antediluvia/manifest.json` (`200 OK`), dev panel + DB backups. | Continue iterative `v0.10.0-beta` polish passes through `docs/beta/RELEASE.md` without breaking live `/play/`. |
 
 ---
 
-## 3. Immediate Next Execution Order for Muse (`v0.9.0-beta`)
+## 3. Immediate Next Execution Order for Muse (`v0.10.0-beta`)
 
-1. **720p Builder Fit & HUD Polish**:
-   - Make the 14-row character builder panel fit cleanly at `1280x720` (compact/two-column or scrollable) so "Enter world" & "Randomise" never clip below the viewport, and hide the bottom action bar while `session.builder.is_some()`.
-2. **Mobile Touch Controls (`PR #10`)**:
-   - Rebase `feature/mobile-0.8` onto `beta-0.8`, verify `cargo test --release -p antediluvia-client-bevy --bins` + `wasm32-unknown-unknown` build + Playwright mobile (`390x844` & `844x390`) visual gate.
-3. **Cross-Device Account Auth & Apple Login**:
-   - Add WebAuthn passkey / email magic-link (and Web Sign in with Apple when Apple Developer Services ID is renewed) on `batesai.org` so browser and `.app` players share one account seamlessly.
-4. **Hero Art & Arena Instancing**:
-   - Use `tools/charpipeline/` (Blender/MPFB2) to upgrade bespoke class silhouettes/armor, isolate Relic of Seth into a dedicated arena instance, and run a 1,000-bot TLS soak on a scaled staging shard.
+1. **Cross-Device Account Auth & Apple Login Pathway**:
+   - Add WebAuthn passkey / email magic-link account linking on `batesai.org` + server-side account token verification (and hook in Web Sign in with Apple once Apple Developer Services ID is renewed) so browser and `.app` players share one account seamlessly.
+2. **Group Loot (Need/Greed) & Classic Dungeon/Raid Polish**:
+   - Add Need/Greed/Pass roll UI for party/raid drops, party leader loot threshold controls, and combat-log filtering.
+3. **True Battleground Instancing & Audio Ambience**:
+   - Isolate Relic of Seth into a dedicated arena zone/instance with bespoke arena props/structures, plus zone-keyed ambient music & combat sting transitions.
+4. **Hero Art Pipeline & 1,000-Player Hosted TLS Benchmark**:
+   - Use `tools/charpipeline/` (Blender/MPFB2) to author bespoke hero class armor/silhouettes and run a 1,000-bot TLS soak on a scaled staging shard.
