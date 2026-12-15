@@ -3,9 +3,9 @@
 Copyright (c) 2026 Daniel Bates / Bates LLC. All rights reserved.  
 Source-available under PolyForm Noncommercial 1.0.0 with a 10% commercial-revenue rider (`LICENSE`).  
 Live Open Beta: https://batesai.org/play/ · Project Page: https://batesai.org/antediluvia · Support: help@batesai.org  
-Public Repo: https://github.com/danielalanbates/antediluvian (`main` = live prod proto 17; `beta-0.8` / `goal` = active proto 18)  
+Public Repo: https://github.com/danielalanbates/antediluvian (`main` = live prod `v0.8.0-beta` proto 18; `beta-0.8` / `goal` = active integration)  
 Private Mirror: https://github.com/danielalanbates/antediluvian.batesai.org  
-Website Repo (Private): https://github.com/danielalanbates/website (`play.lock.json`)
+Website Repo (Private): https://github.com/danielalanbates/website (`play.lock.json`, `public/antediluvia/manifest.json`)
 
 ---
 
