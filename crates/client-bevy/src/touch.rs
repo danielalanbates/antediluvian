@@ -30,7 +30,7 @@ use antediluvia_protocol::{Class, ClientMsg};
 use super::dispatch_chat_line;
 use super::menu::MenuOpen;
 use super::net::NetTx;
-use super::look::builder::{create_message, randomise, step, ROWS};
+use super::look::builder::{create_message, randomise, step, BuilderUi, ROWS};
 use super::ui::{tile_msg, ActionBarAnchor, Cooldowns};
 use super::{PlayerJump, Session};
 
@@ -191,15 +191,20 @@ struct BuilderBtnDef {
     bottom: f32,
 }
 
-/// Bottom sheet over the builder preview; `left`/`bottom` anchored.
+/// Width of the 4-button row in `BUILDER_BTNS` (`12 + 84*4 + 8*3 + 12`).
+const BUILDER_SHEET_W: f32 = 384.0;
+
+/// Bottom sheet for the builder preview; `left`/`bottom` anchored near the
+/// bottom edge so the scrollable builder panel sits cleanly above (portrait)
+/// or beside (landscape) it without overlapping or clipping.
 const BUILDER_BTNS: [BuilderBtnDef; 7] = [
-    BuilderBtnDef { id: BuilderBtn::RowUp, label: "Row Up", w: 84.0, h: 48.0, left: 12.0, bottom: 190.0 },
-    BuilderBtnDef { id: BuilderBtn::RowDown, label: "Row Down", w: 84.0, h: 48.0, left: 104.0, bottom: 190.0 },
-    BuilderBtnDef { id: BuilderBtn::Prev, label: "Value -", w: 84.0, h: 48.0, left: 196.0, bottom: 190.0 },
-    BuilderBtnDef { id: BuilderBtn::Next, label: "Value +", w: 84.0, h: 48.0, left: 288.0, bottom: 190.0 },
-    BuilderBtnDef { id: BuilderBtn::Random, label: "Random", w: 120.0, h: 48.0, left: 12.0, bottom: 134.0 },
-    BuilderBtnDef { id: BuilderBtn::Name, label: "Name", w: 120.0, h: 48.0, left: 140.0, bottom: 134.0 },
-    BuilderBtnDef { id: BuilderBtn::Create, label: "Create", w: 104.0, h: 48.0, left: 268.0, bottom: 134.0 },
+    BuilderBtnDef { id: BuilderBtn::RowUp, label: "Row Up", w: 84.0, h: 48.0, left: 12.0, bottom: 68.0 },
+    BuilderBtnDef { id: BuilderBtn::RowDown, label: "Row Down", w: 84.0, h: 48.0, left: 104.0, bottom: 68.0 },
+    BuilderBtnDef { id: BuilderBtn::Prev, label: "Value -", w: 84.0, h: 48.0, left: 196.0, bottom: 68.0 },
+    BuilderBtnDef { id: BuilderBtn::Next, label: "Value +", w: 84.0, h: 48.0, left: 288.0, bottom: 68.0 },
+    BuilderBtnDef { id: BuilderBtn::Random, label: "Random", w: 120.0, h: 48.0, left: 12.0, bottom: 12.0 },
+    BuilderBtnDef { id: BuilderBtn::Name, label: "Name", w: 120.0, h: 48.0, left: 140.0, bottom: 12.0 },
+    BuilderBtnDef { id: BuilderBtn::Create, label: "Create", w: 104.0, h: 48.0, left: 268.0, bottom: 12.0 },
 ];
 
 /// Screen-space hit rects for the buttons, recomputed every frame from the
@@ -747,14 +752,16 @@ pub fn builder_ui_scale(win: Vec2) -> f32 {
     by_w.min(by_h).clamp(0.45, 1.0)
 }
 
-/// Left edge of the builder touch sheet, in screen px. Portrait: under the
-/// panel, at the left edge. Landscape: beside the panel, because the panel
-/// runs most of the screen height.
+/// Left edge of the builder touch sheet, in screen px.
+/// Landscape: right-aligned inside the viewport so the rightmost buttons never
+/// clip off screen (even under high-DPR mobile viewports).
+/// Portrait: horizontally centred beneath the builder panel.
 fn builder_sheet_origin_x(win: Vec2, scale: f32) -> f32 {
+    let sheet_w = BUILDER_SHEET_W * scale;
     if win.x > win.y {
-        BUILDER_PANEL_W * scale + BUILDER_SHEET_GAP
+        (win.x - sheet_w - 8.0).max(BUILDER_PANEL_W * scale + BUILDER_SHEET_GAP).min((win.x - sheet_w).max(0.0))
     } else {
-        0.0
+        ((win.x - sheet_w) * 0.5).max(0.0)
     }
 }
 
@@ -785,6 +792,7 @@ pub fn touch_layout(
         Query<(&mut Node, &mut Visibility), (With<JoystickBase>, Without<JoystickKnob>)>,
         Query<(&mut Node, &mut Visibility), With<JoystickKnob>>,
         Query<(&TouchBuilderBtn, &mut Node)>,
+        Query<&mut Node, (With<BuilderUi>, Without<TouchBuilderBtn>, Without<JoystickBase>, Without<JoystickKnob>)>,
     )>,
 ) {
     let Ok(window) = windows.get_single() else {
@@ -816,6 +824,22 @@ pub fn touch_layout(
             // Node values are unscaled; UiScale multiplies them on screen.
             node.left = Val::Px(origin_x / scale + def.left);
             node.bottom = Val::Px(def.bottom);
+        }
+    }
+    // Keep the scrollable builder panel clear of the touch button sheet in both
+    // phone orientations while leaving desktop unchanged.
+    for mut panel in visq.p6().iter_mut() {
+        if touch_mode.0 && session.builder.is_some() {
+            if win.x > win.y {
+                panel.max_width = Val::Vw(55.0);
+                panel.max_height = Val::Vh(96.0);
+            } else {
+                panel.max_width = Val::Vw(96.0);
+                panel.max_height = Val::Vh(76.0);
+            }
+        } else {
+            panel.max_width = Val::Vw(96.0);
+            panel.max_height = Val::Vh(97.0);
         }
     }
 
