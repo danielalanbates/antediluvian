@@ -4,10 +4,10 @@
 //! first line, then one row per player (caps / kills / deaths), then the
 //! honor line. Queue from the Esc menu or `/bg`; leave with `/bg leave`.
 
-use antediluvia_protocol::BgInfo;
+use antediluvia_protocol::{BgInfo, ClientMsg};
 use bevy::prelude::*;
 
-use super::{WinState, GOLD, TEXT};
+use super::{button, Action, WinState, GOLD, TEXT};
 use crate::ui::{set_text, set_vis};
 
 const ROWS: usize = 24;
@@ -80,6 +80,14 @@ pub(crate) fn spawn(mut commands: Commands) {
                 let (size, color) = if i == 0 { (16.0, GOLD) } else { (13.0, TEXT) };
                 col.spawn((Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), BgLine(i)));
             }
+            col.spawn(Node {
+                margin: UiRect::top(Val::Px(4.0)),
+                flex_direction: FlexDirection::Row,
+                ..default()
+            })
+            .with_children(|r| {
+                button(r, "Leave BG", Action::Send(vec![ClientMsg::BgLeave]), TEXT);
+            });
         });
 }
 

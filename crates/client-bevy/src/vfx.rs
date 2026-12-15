@@ -39,7 +39,7 @@ pub fn init_vfx(
     let vfx = VfxAssets {
         mesh: meshes.add(Sphere::new(7.5)),
         cast: mat(Color::srgba(1.0, 0.55, 0.15, 0.95), &mut materials),
-        heal: mat(Color::srgba(1.0, 0.95, 0.55, 0.95), &mut materials),
+        heal: mat(Color::srgba(0.32, 1.0, 0.56, 0.95), &mut materials),
         hit: mat(Color::srgba(0.95, 0.15, 0.10, 0.95), &mut materials),
         die: mat(Color::srgba(0.55, 0.55, 0.58, 0.9), &mut materials),
         levelup: mat(Color::srgba(1.0, 0.85, 0.25, 0.95), &mut materials),

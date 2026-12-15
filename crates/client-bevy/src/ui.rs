@@ -62,9 +62,9 @@ const TEXT_COLOR: Color = Color::srgb(0.92, 0.90, 0.85);
 const TEXT_DIM: Color = Color::srgb(0.62, 0.60, 0.55);
 const GOLD_ACCENT: Color = Color::srgb(0.98, 0.90, 0.55);
 // Dark enough that a recovering ability reads at a glance (UI-12).
-const COOLDOWN_OVERLAY: Color = Color::srgba(0.06, 0.06, 0.08, 0.78);
-/// The sweep's leading edge.
-const COOLDOWN_EDGE: Color = Color::srgb(1.0, 0.93, 0.62);
+const COOLDOWN_OVERLAY: Color = Color::srgba(0.04, 0.04, 0.07, 0.84);
+/// The sweep's leading edge (high-contrast bright gold-white).
+const COOLDOWN_EDGE: Color = Color::srgb(1.0, 0.96, 0.72);
 /// Tile border while the ability is not learned yet.
 const LOCKED_BORDER: Color = Color::srgb(0.24, 0.24, 0.27);
 /// Tile border while there is not enough mana / stamina for it.
@@ -107,6 +107,11 @@ pub struct MpFill;
 pub struct MpText;
 #[derive(Component)]
 pub struct XpFill;
+
+/// Marker on the always-on HUD roots (unit frame, action bar, chat) so they
+/// hide cleanly while the full-screen character builder is open.
+#[derive(Component)]
+pub struct HudPreLogin;
 
 // Action bar.
 #[derive(Component)]
@@ -279,7 +284,7 @@ fn spawn_player_frame(commands: &mut Commands) {
             width: Val::Px(236.0),
             ..default()
         })
-        .insert((BackgroundColor(PANEL), Interaction::default(), Blocks))
+        .insert((BackgroundColor(PANEL), Interaction::default(), Blocks, HudPreLogin))
         .with_children(|frame| {
             // ─ Name + Level row ─
             frame
@@ -405,7 +410,7 @@ fn spawn_action_bar(commands: &mut Commands) {
                     padding: UiRect::all(Val::Px(6.0)),
                     ..default()
                 })
-                .insert((BackgroundColor(PANEL), Interaction::default(), Blocks))
+                .insert((BackgroundColor(PANEL), Interaction::default(), Blocks, HudPreLogin))
                 .with_children(|bar| {
                     for slot in 0..BAR_TILES as u8 {
                         let key_label = match slot {
@@ -489,7 +494,7 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
                 o.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(2.0),
+                        height: Val::Px(3.0),
                         position_type: PositionType::Absolute,
                         left: Val::Px(0.0),
                         top: Val::Px(0.0),
@@ -576,6 +581,7 @@ fn spawn_chat(commands: &mut Commands) {
                 ..default()
             },
             ChatRoot,
+            HudPreLogin,
         ))
         .with_children(|chat| {
             // Log area.
@@ -758,6 +764,19 @@ pub fn bar_clicks(
             }
             tx.send(msg);
         }
+    }
+}
+
+/// Hide the in-world HUD while the character builder is active (or before
+/// login completes) so unit frames and action-bar tiles never bleed behind
+/// the character creation panel.
+pub fn toggle_hud_for_builder(
+    session: Res<Session>,
+    mut hud: Query<&mut Visibility, With<HudPreLogin>>,
+) {
+    let show = session.builder.is_none() && session.sheet.is_some();
+    for mut v in &mut hud {
+        set_vis(&mut v, show);
     }
 }
 

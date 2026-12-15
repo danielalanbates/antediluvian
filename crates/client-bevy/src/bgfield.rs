@@ -13,16 +13,12 @@
 use std::f32::consts::FRAC_PI_2;
 
 use antediluvia_protocol::BgInfo;
-use antediluvia_sim::battleground::{self, ARENA_ACT, TOUCH};
+use antediluvia_sim::battleground::{self, ARENA_ACT, FIELD_HALF_X, FIELD_HALF_Y, TOUCH};
 use bevy::prelude::*;
 
 use crate::terrain::terrain_height;
 use crate::win::WinState;
 use crate::Session;
-
-/// Half-extents of the visual perimeter ring around `altar(slot)`.
-pub const FIELD_HALF_X: f32 = 410.0;
-pub const FIELD_HALF_Y: f32 = 250.0;
 
 /// Root marker for the spawned battleground arena geometry for `slot`.
 #[derive(Component)]

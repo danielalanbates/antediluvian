@@ -42,6 +42,10 @@ pub const TOUCH: f32 = 45.0;
 /// The arenas lie in the far south-west of this act, away from its quests.
 pub const ARENA_ACT: Act = Act::Nephilim;
 pub const TEAM_NAMES: [&str; 2] = ["Sethite", "Cainite"];
+/// Half-extents of each battleground arena rectangle around `altar(slot)`.
+/// Shared with the client (`bgfield.rs`) so visual pylons match server walls.
+pub const FIELD_HALF_X: f32 = 410.0;
+pub const FIELD_HALF_Y: f32 = 250.0;
 
 /// Arena slot `slot`'s altar (the field centre).
 pub fn altar(slot: u32) -> Vec2 {
@@ -51,6 +55,43 @@ pub fn altar(slot: u32) -> Vec2 {
 /// Team banner (spawn and capture point).
 pub fn banner(slot: u32, team: u8) -> Vec2 {
     altar(slot) + Vec2::new(if team == 0 { -320.0 } else { 320.0 }, 0.0)
+}
+
+/// Keep a match participant inside `slot`'s arena boundaries.
+pub fn clamp_to_arena(slot: u32, pos: Vec2) -> Vec2 {
+    let c = altar(slot);
+    Vec2::new(
+        pos.x.clamp(c.x - FIELD_HALF_X, c.x + FIELD_HALF_X),
+        pos.y.clamp(c.y - FIELD_HALF_Y, c.y + FIELD_HALF_Y),
+    )
+}
+
+/// True when `pos` lies inside or on the boundary of `slot`'s arena padded outward by `pad`.
+pub fn in_arena(slot: u32, pos: Vec2, pad: f32) -> bool {
+    let c = altar(slot);
+    (pos.x - c.x).abs() <= FIELD_HALF_X + pad && (pos.y - c.y).abs() <= FIELD_HALF_Y + pad
+}
+
+/// If a wandering wild mob/wildlife enters `slot`'s arena (plus `pad`), return
+/// the nearest point just outside the arena wall; otherwise `None`.
+pub fn repel_from_arena(slot: u32, pos: Vec2, pad: f32) -> Option<Vec2> {
+    let c = altar(slot);
+    let hx = FIELD_HALF_X + pad;
+    let hy = FIELD_HALF_Y + pad;
+    let dx = pos.x - c.x;
+    let dy = pos.y - c.y;
+    if dx.abs() >= hx || dy.abs() >= hy {
+        return None;
+    }
+    let push_x = hx - dx.abs();
+    let push_y = hy - dy.abs();
+    if push_x <= push_y {
+        let sign = if dx >= 0.0 { 1.0 } else { -1.0 };
+        Some(Vec2::new(c.x + sign * hx, pos.y))
+    } else {
+        let sign = if dy >= 0.0 { 1.0 } else { -1.0 };
+        Some(Vec2::new(pos.x, c.y + sign * hy))
+    }
 }
 
 // ── queue ───────────────────────────────────────────────────────────────
@@ -455,6 +496,43 @@ impl World {
     pub fn bg_sheet_mut(&mut self, act: Act, id: EntityId) -> Option<&mut CharacterSheet> {
         self.zones.get_mut(&act)?.entities.get_mut(&id)?.sheet.as_mut()
     }
+
+    /// Enforce active battleground arena boundaries: clamp match participants
+    /// inside `slot`'s perimeter walls, and repel wild Nephilim mobs/wildlife
+    /// so non-match creatures never wander onto an active Relic of Seth field.
+    pub fn bg_enforce_arena(&mut self, slot: u32, match_entities: &[EntityId]) {
+        let Some(z) = self.zones.get_mut(&ARENA_ACT) else { return };
+        let mut refile = Vec::new();
+        for &id in match_entities {
+            if let Some(e) = z.entities.get_mut(&id) {
+                let clamped = clamp_to_arena(slot, e.pos);
+                if clamped != e.pos {
+                    e.pos = clamped;
+                    refile.push(id);
+                }
+            }
+        }
+        let mob_ids: Vec<EntityId> = z
+            .entities
+            .iter()
+            .filter_map(|(&id, e)| {
+                matches!(e.kind, antediluvia_protocol::EntityKind::Enemy | antediluvia_protocol::EntityKind::Wildlife)
+                    .then_some(id)
+            })
+            .collect();
+        for id in mob_ids {
+            if let Some(e) = z.entities.get_mut(&id) {
+                if let Some(out) = repel_from_arena(slot, e.pos, 30.0) {
+                    e.pos = out;
+                    e.intent = Vec2::ZERO;
+                    refile.push(id);
+                }
+            }
+        }
+        for id in refile {
+            z.refile_entity(id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -463,6 +541,20 @@ mod tests {
 
     fn q(owner: u64, lin: Option<&str>) -> QueueEntry {
         QueueEntry { owner, name: format!("P{owner}"), lineage: lin.map(String::from), waited: 0.0 }
+    }
+
+    #[test]
+    fn arena_walls_clamp_players_and_repel_wild_mobs() {
+        let slot = 1;
+        let a = altar(slot);
+        let far = a + Vec2::new(FIELD_HALF_X + 200.0, -FIELD_HALF_Y - 120.0);
+        let clamped = clamp_to_arena(slot, far);
+        assert_eq!(clamped, Vec2::new(a.x + FIELD_HALF_X, a.y - FIELD_HALF_Y));
+        assert!(in_arena(slot, a, 0.0));
+        assert!(!in_arena(slot, far, 0.0));
+        let pushed = repel_from_arena(slot, a + Vec2::new(10.0, 200.0), 30.0).unwrap();
+        assert!(!in_arena(slot, pushed, 29.0));
+        assert_eq!(repel_from_arena(slot, far, 30.0), None);
     }
 
     #[test]

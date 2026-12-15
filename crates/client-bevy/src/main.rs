@@ -29,6 +29,7 @@ mod nameplates;
 mod targeting;
 mod crowd;
 mod track_ui;
+mod touch;
 mod audio;
 mod ambient;
 mod creaturegen;
@@ -474,6 +475,11 @@ fn main() {
             ..default()
         })
         .insert_resource(menu::MenuOpen::default())
+        .insert_resource(touch::TouchMode::default())
+        .insert_resource(touch::TouchMove::default())
+        .insert_resource(touch::TouchLookDelta::default())
+        .insert_resource(touch::TouchSlots::default())
+        .insert_resource(touch::TouchButtons::default())
         .add_event::<CombatEvt>()
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
@@ -494,7 +500,7 @@ fn main() {
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, crowd::log_crowd)
-        .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
+        .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient, touch::touch_startup))
         .add_systems(
             Update,
             (
@@ -545,6 +551,19 @@ fn main() {
             ),
         )
         .add_systems(Update, update_hit_flinch.after(smooth_motion))
+        .add_systems(
+            Update,
+            (
+                // Touch first: it feeds TouchMove / TouchLookDelta to input and
+                // camera systems. Inert on desktop.
+                touch::touch_input.before(send_input).before(orbit_camera),
+                ui::toggle_hud_for_builder,
+                touch::touch_layout.after(ui::toggle_hud_for_builder),
+                touch::overlay_poll,
+                look::builder::scroll_builder_rows,
+                spawn_heal_vfx.after(receive_from_server),
+            ),
+        )
         .run();
 }
 
@@ -737,6 +756,8 @@ pub struct Session {
     pub gcd: (f32, f32),
     /// Cast in progress: (ability id, start, end).
     pub cast: Option<(String, f32, f32)>,
+    /// Server entity ids that just received a heal this frame (for `vfx.heal` bursts).
+    pub heal_vfx: Vec<u64>,
 }
 
 pub use look::builder::Builder;
@@ -789,6 +810,7 @@ impl Default for Session {
             ability_cd: std::collections::HashMap::new(),
             gcd: (0.0, 0.0),
             cast: None,
+            heal_vfx: Vec::new(),
         }
     }
 }
@@ -2265,8 +2287,11 @@ fn receive_from_server(
             }
             // Auras on us or on what we hit (B2-3).
             ServerMsg::Auras { entity, auras } => wins.set_auras(entity, auras, time.elapsed_secs()),
-            // Floating combat text (B2-2).
+            // Floating combat text (B2-2) and emerald-gold heal bursts.
             ServerMsg::CombatText { src, dst, amount, flags } => {
+                if (flags & antediluvia_protocol::fct::HEAL) != 0 && amount > 0 {
+                    session.heal_vfx.push(dst);
+                }
                 fct_q.0.push(fct::Pending { src, dst, amount, flags });
             }
             // Answer to the heartbeat (net.rs, B2-1).
@@ -2468,6 +2493,7 @@ fn send_input(
     colliders: Res<PropColliders>,
     q_me: Query<&Transform, With<PlayerTag>>,
     menu_open: Res<menu::MenuOpen>,
+    touch_move: Res<touch::TouchMove>,
 ) {
     // Ground-plane position of the local player, for prop collision tests.
     let me_pos = q_me
@@ -2501,6 +2527,11 @@ fn send_input(
     if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
         s += 1;
     }
+    // Touch joystick (touch.rs), quantized onto the same grid and summed
+    // with the keys so both work at once.
+    let (tf, ts) = touch::quantize_stick(touch_move.0);
+    f = (f + tf).clamp(-1, 1);
+    s = (s + ts).clamp(-1, 1);
 
     // Re-send when the keys OR the camera yaw changed meaningfully while moving.
     let yaw_moved = (f, s) != (0, 0) && (orbit.yaw - *last_yaw).abs() > 0.03;
@@ -2806,11 +2837,19 @@ fn orbit_camera(
     wins: Res<win::WinState>,
     menu_open: Res<menu::MenuOpen>,
     mut drag_on_ui: Local<bool>,
+    mut touch_look: ResMut<touch::TouchLookDelta>,
 ) {
     if buttons.get_just_pressed().next().is_some() {
         *drag_on_ui = wins.pointer_busy || menu_open.0;
     }
     let (drag_ok, wheel_ok) = camera_owns_mouse(*drag_on_ui, wins.pointer_busy, menu_open.0);
+    // Touch drag on the right half (touch.rs fills TouchLookDelta). Same
+    // Orbit resource and pitch clamp as the mouse drag below.
+    if touch_look.0 != Vec2::ZERO {
+        orbit.yaw -= touch_look.0.x * 0.006;
+        orbit.pitch = (orbit.pitch + touch_look.0.y * 0.005).clamp(0.08, 1.35);
+        touch_look.0 = Vec2::ZERO;
+    }
     // Press-and-drag with ANY button orbits both axes — WoW-style. Left is
     // included because on a trackpad a plain press-drag is the natural gesture
     // and right-drag is awkward; a left press that doesn't travel far is
@@ -3221,6 +3260,26 @@ fn apply_combat_events(
                 mv.attack_until = now + 2.5;
             }
             EventKind::Hit | EventKind::LevelUp => {}
+        }
+    }
+}
+
+/// Spawn rising emerald-gold heal bursts whenever `CombatText` reports a heal.
+fn spawn_heal_vfx(
+    mut commands: Commands,
+    mut session: ResMut<Session>,
+    map: Res<EntityMap>,
+    transforms: Query<&Transform>,
+    vfx: Res<VfxAssets>,
+) {
+    for dst in session.heal_vfx.drain(..) {
+        if let Some(p) = map
+            .0
+            .get(&dst)
+            .and_then(|m| transforms.get(m.root).ok())
+            .map(|t| t.translation + Vec3::Y * 26.0)
+        {
+            spawn_burst(&mut commands, &vfx, vfx.heal.clone(), p, 18, 95.0, 0.72, 0.75);
         }
     }
 }
