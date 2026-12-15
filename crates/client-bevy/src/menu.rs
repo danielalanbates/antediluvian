@@ -40,6 +40,10 @@ pub(crate) enum MenuCmd {
     AccountKey,
     /// Switch this browser to another account key (OPS-01).
     UseKey,
+    /// Toggle sound mute in-game.
+    ToggleMute,
+    /// Step master sound volume down (-1) or up (+1).
+    Volume(i8),
 }
 
 // ─── Design tokens (match ui.rs) ─────────────────────────────────────────────
@@ -59,6 +63,7 @@ pub(crate) fn menu_toggle(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     session: Res<Session>,
+    audio: Res<crate::audio::AudioAssets>,
     mut menu_open: ResMut<MenuOpen>,
     roots: Query<Entity, With<MenuRoot>>,
     mut wins: ResMut<crate::win::WinState>,
@@ -87,7 +92,7 @@ pub(crate) fn menu_toggle(
         commands.entity(e).despawn_recursive();
     }
     if menu_open.0 {
-        build_menu(&mut commands, &session);
+        build_menu(&mut commands, &session, &audio);
     }
 }
 
@@ -99,6 +104,7 @@ pub(crate) fn menu_buttons(
     roots: Query<Entity, With<MenuRoot>>,
     mut wins: ResMut<crate::win::WinState>,
     mut session: ResMut<Session>,
+    mut audio: ResMut<crate::audio::AudioAssets>,
 ) {
     for (interaction, action) in &mut q {
         if *interaction != Interaction::Pressed {
@@ -159,6 +165,20 @@ pub(crate) fn menu_buttons(
                 tx.send(if *join { ClientMsg::BgQueue } else { ClientMsg::BgLeave });
                 close_menu(&mut commands, &mut menu_open, &roots);
             }
+            MenuCmd::ToggleMute => {
+                audio.toggle_mute();
+                for e in &roots {
+                    commands.entity(e).despawn_recursive();
+                }
+                build_menu(&mut commands, &session, &audio);
+            }
+            MenuCmd::Volume(step) => {
+                audio.step_volume(*step as f32 * 0.25);
+                for e in &roots {
+                    commands.entity(e).despawn_recursive();
+                }
+                build_menu(&mut commands, &session, &audio);
+            }
         }
     }
 }
@@ -179,7 +199,7 @@ fn close_menu(
     }
 }
 
-fn build_menu(commands: &mut Commands, session: &Session) {
+fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::AudioAssets) {
     let (title, sub) = match &session.sheet {
         Some(s) => {
             let class = s.class.map(|c| c.as_str()).unwrap_or("classless");
@@ -246,6 +266,34 @@ fn build_menu(commands: &mut Commands, session: &Session) {
                     TextFont { font_size: 12.0, ..default() },
                     TextColor(TEXT_DIM),
                 ));
+
+                // ── Quick windows (touch- and newcomer-friendly) ──
+                panel
+                    .spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() })
+                    .with_children(|row| {
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Character), "Char (C)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Bags), "Bags (B)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::QuestLog), "Quests (L)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Map), "Map (M)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Spellbook), "Spells (P)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Guild), "Guild (G)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Social), "Social (O)", GOLD, true);
+                    });
+
+                // ── Audio controls (mute + volume) ──
+                let pct = (audio.volume * 100.0).round() as i32;
+                let sound_lbl = if audio.muted || pct == 0 {
+                    "Sound: MUTED - click to unmute".to_string()
+                } else {
+                    format!("Sound: ON ({pct}%) - click to mute")
+                };
+                panel
+                    .spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() })
+                    .with_children(|row| {
+                        menu_button(row, MenuCmd::ToggleMute, &sound_lbl, GOLD, true);
+                        menu_button(row, MenuCmd::Volume(-1), "Vol -", TEXT_DIM, true);
+                        menu_button(row, MenuCmd::Volume(1), "Vol +", TEXT_DIM, true);
+                    });
 
                 // ── PvP opt-in/out ──
                 let pvp_on = session.sheet.as_ref().is_some_and(|s| s.pvp);

@@ -2266,6 +2266,9 @@ fn receive_from_server(
                     if let Some(m) = map.0.get_mut(&src) {
                         m.dying_until = time.elapsed_secs() + CORPSE_LINGER_SECS;
                     }
+                } else if kind == EventKind::LevelUp && session.my_id == Some(src) {
+                    let lvl = session.sheet.as_ref().map_or(2, |s| s.level);
+                    session.banner = Some((format!("LEVEL UP!  Level {lvl} Reached"), 4.5));
                 }
                 combat.send(CombatEvt { kind, src, dst });
             }
@@ -2287,10 +2290,15 @@ fn receive_from_server(
             }
             // Auras on us or on what we hit (B2-3).
             ServerMsg::Auras { entity, auras } => wins.set_auras(entity, auras, time.elapsed_secs()),
-            // Floating combat text (B2-2) and emerald-gold heal bursts.
+            // Floating combat text (B2-2), emerald-gold heal bursts, and Combat Log tab.
             ServerMsg::CombatText { src, dst, amount, flags } => {
                 if (flags & antediluvia_protocol::fct::HEAL) != 0 && amount > 0 {
                     session.heal_vfx.push(dst);
+                }
+                let src_me = session.my_id == Some(src);
+                let dst_me = session.my_id == Some(dst);
+                if let Some(line) = win::chattabs::format_combat_log(src_me, dst_me, amount, flags) {
+                    push_chat(&mut session, line);
                 }
                 fct_q.0.push(fct::Pending { src, dst, amount, flags });
             }

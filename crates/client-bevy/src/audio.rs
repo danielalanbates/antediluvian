@@ -28,9 +28,67 @@ pub struct AudioAssets {
     pub click: Handle<AudioSource>,
     ambient: Vec<(Act, Handle<AudioSource>)>,
     pub muted: bool,
+    /// User volume multiplier in `0.0..=1.5` (applied on top of `MASTER_VOLUME`).
+    pub volume: f32,
     /// Monotone counter driving the deterministic pitch wobble.
     pub seq: u32,
 }
+
+impl AudioAssets {
+    /// Combined master gain (`0.0` when muted).
+    pub fn effective_gain(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            MASTER_VOLUME * self.volume.clamp(0.0, 1.5)
+        }
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        persist_prefs(self.muted, self.volume);
+    }
+
+    pub fn step_volume(&mut self, delta: f32) {
+        self.volume = ((self.volume + delta) * 4.0).round().clamp(0.0, 6.0) / 4.0;
+        if self.volume > 0.0 {
+            self.muted = false;
+        }
+        persist_prefs(self.muted, self.volume);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_prefs() -> (bool, f32) {
+    let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return (false, 1.0);
+    };
+    let muted = store.get_item("antediluvia_muted").ok().flatten().is_some_and(|v| v == "1");
+    let vol = store
+        .get_item("antediluvia_vol")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map(|v| v.clamp(0.0, 1.5))
+        .unwrap_or(1.0);
+    (muted, vol)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_prefs() -> (bool, f32) {
+    (false, 1.0)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn persist_prefs(muted: bool, volume: f32) {
+    if let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = store.set_item("antediluvia_muted", if muted { "1" } else { "0" });
+        let _ = store.set_item("antediluvia_vol", &format!("{volume:.2}"));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_prefs(_muted: bool, _volume: f32) {}
 
 /// A looping ambient bed for one act; `target` is the volume the fader eases
 /// toward (0.0 while fading out, then despawn).
@@ -42,6 +100,8 @@ pub struct AmbientBed {
 
 pub fn init_audio_assets(mut commands: Commands, assets: Res<AssetServer>) {
     let load = |p: &str| assets.load::<AudioSource>(p.to_string());
+    let (saved_muted, saved_vol) = load_prefs();
+    let env_muted = std::env::var("ANTEDILUVIA_MUTE").is_ok_and(|v| v == "1");
     commands.insert_resource(AudioAssets {
         attack: vec![load("audio/sfx/attack_0.ogg"), load("audio/sfx/attack_1.ogg")],
         cast: vec![load("audio/sfx/cast_0.ogg"), load("audio/sfx/cast_1.ogg")],
@@ -57,7 +117,8 @@ pub fn init_audio_assets(mut commands: Commands, assets: Res<AssetServer>) {
             .iter()
             .map(|a| (*a, load(&format!("audio/ambient/{}.ogg", a.as_str()))))
             .collect(),
-        muted: std::env::var("ANTEDILUVIA_MUTE").is_ok_and(|v| v == "1"),
+        muted: env_muted || saved_muted,
+        volume: saved_vol,
         seq: 0,
     });
 }
@@ -69,7 +130,8 @@ pub fn one_shot(
     pool: Pool,
     dist: f32,
 ) {
-    if audio.muted {
+    let gain = audio.effective_gain();
+    if gain <= 0.0 {
         return;
     }
     audio.seq = audio.seq.wrapping_add(1);
@@ -87,7 +149,7 @@ pub fn one_shot(
     let pitch = 0.9 + 0.2 * ((n.wrapping_mul(2654435761) >> 16) & 0xFF) as f32 / 255.0;
     let vol = (1.0 / (1.0 + dist / 400.0)).clamp(0.05, 1.0)
         * if pool == Pool::Click { 0.5 } else { 0.9 }
-        * MASTER_VOLUME;
+        * gain;
     commands.spawn((
         AudioPlayer::new(h),
         PlaybackSettings::DESPAWN
@@ -115,13 +177,21 @@ pub fn ambient_system(
     time: Res<Time>,
     mut beds: Query<(Entity, &mut AmbientBed, Option<&AudioSink>)>,
 ) {
-    if audio.muted {
+    let gain = audio.effective_gain();
+    if gain <= 0.0 {
+        for (_, _, sink) in &mut beds {
+            if let Some(sink) = sink {
+                if sink.volume() > 0.0 {
+                    sink.set_volume(0.0);
+                }
+            }
+        }
         return;
     }
     // Night = sun below the horizon (same 0..1 clock the atmosphere uses).
     let tod = session.time_of_day;
     let night = !(0.25..0.75).contains(&tod);
-    let full = (if night { 0.28 } else { 0.4 }) * MASTER_VOLUME;
+    let full = (if night { 0.28 } else { 0.4 }) * gain;
 
     let mut have_current = false;
     for (ent, mut bed, sink) in &mut beds {
@@ -153,5 +223,42 @@ pub fn ambient_system(
                 AmbientBed { act: session.act, target: full },
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_audio() -> AudioAssets {
+        AudioAssets {
+            attack: vec![],
+            cast: vec![],
+            hit: vec![],
+            die: vec![],
+            levelup: Handle::default(),
+            click: Handle::default(),
+            ambient: vec![],
+            muted: false,
+            volume: 1.0,
+            seq: 0,
+        }
+    }
+
+    #[test]
+    fn volume_steps_clamp_and_mute_silences_gain() {
+        let mut a = stub_audio();
+        assert!((a.effective_gain() - MASTER_VOLUME).abs() < 1e-6);
+        a.toggle_mute();
+        assert_eq!(a.effective_gain(), 0.0);
+        // Raising volume unmutes automatically and steps cleanly by 0.25.
+        a.step_volume(0.25);
+        assert!(!a.muted);
+        assert!((a.volume - 1.25).abs() < 1e-6);
+        a.step_volume(10.0);
+        assert!((a.volume - 1.5).abs() < 1e-6);
+        a.step_volume(-10.0);
+        assert_eq!(a.volume, 0.0);
+        assert_eq!(a.effective_gain(), 0.0);
     }
 }

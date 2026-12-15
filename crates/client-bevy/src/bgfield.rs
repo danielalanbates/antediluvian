@@ -44,6 +44,19 @@ pub fn field_pylons(slot: u32) -> Vec<(f32, f32)> {
     out
 }
 
+/// Four perimeter stone curb wall segments `(center, width_x, depth_z)` matching
+/// the server-enforced arena boundaries (`FIELD_HALF_X` × `FIELD_HALF_Y`).
+pub fn field_wall_segments(slot: u32) -> [(Vec2, f32, f32); 4] {
+    let c = battleground::altar(slot);
+    let wall_t = 8.0;
+    [
+        (Vec2::new(c.x, c.y - FIELD_HALF_Y), FIELD_HALF_X * 2.0, wall_t),
+        (Vec2::new(c.x, c.y + FIELD_HALF_Y), FIELD_HALF_X * 2.0, wall_t),
+        (Vec2::new(c.x - FIELD_HALF_X, c.y), wall_t, FIELD_HALF_Y * 2.0),
+        (Vec2::new(c.x + FIELD_HALF_X, c.y), wall_t, FIELD_HALF_Y * 2.0),
+    ]
+}
+
 /// 3D world position for the Relic orb given `info`, terrain height at
 /// `(relic_x, relic_y)`, and elapsed clock seconds for gentle bobbing.
 pub fn relic_world_pos(info: &BgInfo, ground_y: f32, elapsed: f32) -> Vec3 {
@@ -139,6 +152,31 @@ fn spawn_banner(
                 MeshMaterial3d(ring_mat),
                 Transform::from_xyz(0.0, 2.5, 0.0),
             ));
+            // Twin glowing team braziers flanking the capture standard.
+            let brazier_stone = meshes.add(Cylinder::new(6.0, 18.0));
+            let flame_orb = meshes.add(Sphere::new(6.5));
+            let flame_mat = mats.add(StandardMaterial {
+                base_color: flag_color,
+                emissive: LinearRgba::from(flag_color) * 1.8,
+                unlit: true,
+                ..default()
+            });
+            for dz in [-34.0, 34.0] {
+                b.spawn((
+                    Mesh3d(brazier_stone.clone()),
+                    MeshMaterial3d(mats.add(StandardMaterial {
+                        base_color: Color::srgb(0.32, 0.30, 0.28),
+                        perceptual_roughness: 0.85,
+                        ..default()
+                    })),
+                    Transform::from_xyz(0.0, 9.0, dz),
+                ));
+                b.spawn((
+                    Mesh3d(flame_orb.clone()),
+                    MeshMaterial3d(flame_mat.clone()),
+                    Transform::from_xyz(0.0, 22.0, dz),
+                ));
+            }
         });
 }
 
@@ -201,21 +239,26 @@ fn spawn_arena(
             BgArenaRoot { slot },
         ))
         .with_children(|root| {
-            // Central Altar of Seth (two stepped stone cylinders + capture ring).
+            // Central Altar of Seth (three stepped sanctuary tiers + capture ring).
             root.spawn((
                 Transform::from_xyz(altar_pos.x, altar_y, altar_pos.y),
                 Visibility::default(),
             ))
             .with_children(|a| {
                 a.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(48.0, 6.0))),
+                    MeshMaterial3d(stone_mat.clone()),
+                    Transform::from_xyz(0.0, 3.0, 0.0),
+                ));
+                a.spawn((
                     Mesh3d(meshes.add(Cylinder::new(34.0, 10.0))),
                     MeshMaterial3d(stone_mat.clone()),
-                    Transform::from_xyz(0.0, 5.0, 0.0),
+                    Transform::from_xyz(0.0, 8.0, 0.0),
                 ));
                 a.spawn((
                     Mesh3d(meshes.add(Cylinder::new(20.0, 16.0))),
                     MeshMaterial3d(stone_mat.clone()),
-                    Transform::from_xyz(0.0, 16.0, 0.0),
+                    Transform::from_xyz(0.0, 19.0, 0.0),
                 ));
                 a.spawn((
                     Mesh3d(meshes.add(Torus::new(TOUCH - 2.0, TOUCH + 2.0))),
@@ -244,7 +287,7 @@ fn spawn_arena(
                 Color::srgba(0.96, 0.24, 0.18, 0.68),
             );
 
-            // Perimeter boundary pylons.
+            // Perimeter boundary pylons + low stone curb walls matching server bounds.
             for (px, py) in field_pylons(slot) {
                 let h = terrain_height(ARENA_ACT, px, py);
                 root.spawn((
@@ -256,6 +299,14 @@ fn spawn_arena(
                     Mesh3d(pylon_cap_mesh.clone()),
                     MeshMaterial3d(pylon_cap_mat.clone()),
                     Transform::from_xyz(px, h + 58.0, py),
+                ));
+            }
+            for (wc, wx, wz) in field_wall_segments(slot) {
+                let h = terrain_height(ARENA_ACT, wc.x, wc.y);
+                root.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(wx, 12.0, wz))),
+                    MeshMaterial3d(stone_mat.clone()),
+                    Transform::from_xyz(wc.x, h + 4.0, wc.y),
                 ));
             }
 
@@ -389,5 +440,16 @@ mod tests {
         let dropped = relic_world_pos(&sample_bg("live", "dropped", 0), 10.0, 0.0);
         let carried = relic_world_pos(&sample_bg("live", "carried", 0), 10.0, 0.0);
         assert!(dropped.y < on_altar.y && on_altar.y < carried.y);
+    }
+
+    #[test]
+    fn perimeter_walls_match_server_arena_extents() {
+        let segs = field_wall_segments(1);
+        let a = battleground::altar(1);
+        assert_eq!(segs.len(), 4);
+        assert!((segs[0].0.y - (a.y - FIELD_HALF_Y)).abs() < 1e-3);
+        assert!((segs[1].0.y - (a.y + FIELD_HALF_Y)).abs() < 1e-3);
+        assert!((segs[2].0.x - (a.x - FIELD_HALF_X)).abs() < 1e-3);
+        assert!((segs[3].0.x - (a.x + FIELD_HALF_X)).abs() < 1e-3);
     }
 }

@@ -110,9 +110,63 @@ pub fn classify(line: &str) -> ChatTab {
     ChatTab::Log
 }
 
+/// Prefix for structured combat-log entries routed exclusively to `ChatTab::Log`.
+pub const COMBAT_PREFIX: &str = "[Combat] ";
+
+/// Format a `ServerMsg::CombatText` event involving the local player for the
+/// `Log` tab. Returns `None` for ambient third-party combat so 1,000-player
+/// crowds never flood the player's chat history.
+pub fn format_combat_log(src_me: bool, dst_me: bool, amount: i32, flags: u8) -> Option<String> {
+    if !src_me && !dst_me {
+        return None;
+    }
+    use antediluvia_protocol::fct;
+    let crit = (flags & fct::CRIT) != 0;
+    if (flags & fct::HEAL) != 0 && amount > 0 {
+        let suffix = if crit { " (critical!)" } else { "" };
+        return Some(match (src_me, dst_me) {
+            (true, true) => format!("{COMBAT_PREFIX}You heal yourself for +{amount}{suffix}."),
+            (true, false) => format!("{COMBAT_PREFIX}You heal an ally for +{amount}{suffix}."),
+            (false, true) => format!("{COMBAT_PREFIX}You are healed for +{amount}{suffix}."),
+            _ => return None,
+        });
+    }
+    if (flags & fct::MISS) != 0 {
+        return Some(if src_me {
+            format!("{COMBAT_PREFIX}Your attack misses.")
+        } else {
+            format!("{COMBAT_PREFIX}An attack misses you.")
+        });
+    }
+    if (flags & fct::ABSORB) != 0 {
+        return Some(if src_me {
+            format!("{COMBAT_PREFIX}Your attack is absorbed.")
+        } else {
+            format!("{COMBAT_PREFIX}Your ward absorbs an attack.")
+        });
+    }
+    if amount <= 0 {
+        return None;
+    }
+    let dot = (flags & fct::DOT) != 0;
+    Some(match (src_me, dst_me, crit, dot) {
+        (true, _, true, _) => format!("{COMBAT_PREFIX}You critically hit for {amount} damage!"),
+        (true, _, false, true) => format!("{COMBAT_PREFIX}Your affliction ticks for {amount} damage."),
+        (true, _, false, false) => format!("{COMBAT_PREFIX}You hit for {amount} damage."),
+        (false, true, true, _) => format!("{COMBAT_PREFIX}You suffer a {amount} critical hit!"),
+        (false, true, false, true) => format!("{COMBAT_PREFIX}You suffer {amount} periodic damage."),
+        (false, true, false, false) => format!("{COMBAT_PREFIX}You take {amount} damage."),
+        _ => return None,
+    })
+}
+
 /// Does the tab show this line? Local feedback (`chatcmd::LOCAL`) shows on
-/// every tab: it answers whatever was just typed, wherever.
+/// every tab: it answers whatever was just typed, wherever. Structured
+/// `[Combat] ` entries stay on `ChatTab::Log` so `All` stays readable.
 pub fn shows(tab: ChatTab, line: &str) -> bool {
+    if line.starts_with(COMBAT_PREFIX) {
+        return tab == ChatTab::Log;
+    }
     tab == ChatTab::All || line.starts_with(crate::chatcmd::LOCAL) || classify(line) == tab
 }
 
@@ -371,5 +425,21 @@ mod tests {
             assert_eq!(ChatTab::from_name(t.label()), Some(t));
         }
         assert_eq!(ChatTab::from_name("nope"), None);
+    }
+
+    #[test]
+    fn combat_log_formats_and_stays_on_log_tab() {
+        use antediluvia_protocol::fct;
+        assert_eq!(format_combat_log(false, false, 20, 0), None);
+        let crit = format_combat_log(true, false, 42, fct::CRIT).unwrap();
+        assert!(crit.starts_with(COMBAT_PREFIX) && crit.contains("42"));
+        assert!(shows(ChatTab::Log, &crit));
+        assert!(!shows(ChatTab::All, &crit));
+        let heal = format_combat_log(true, true, 36, fct::HEAL).unwrap();
+        assert!(heal.contains("+36"));
+        let absorb = format_combat_log(false, true, 0, fct::ABSORB).unwrap();
+        assert!(absorb.contains("absorbs"));
+        let dot = format_combat_log(true, false, 11, fct::DOT).unwrap();
+        assert!(dot.contains("11"));
     }
 }
