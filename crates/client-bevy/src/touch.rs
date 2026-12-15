@@ -97,6 +97,7 @@ pub enum GameBtn {
     Ability2,
     Mount,
     Chat,
+    Menu,
 }
 
 /// Character-builder touch buttons.
@@ -123,7 +124,7 @@ struct GameBtnDef {
 /// Right-side cluster; all ≥44 px. Positions are `right`/`bottom` offsets in
 /// logical px — the same constants drive both the Bevy layout and the manual
 /// hit-testing, so they cannot drift apart.
-const GAME_BTNS: [GameBtnDef; 7] = [
+const GAME_BTNS: [GameBtnDef; 8] = [
     GameBtnDef {
         id: GameBtn::Attack,
         label: "ATK",
@@ -180,6 +181,14 @@ const GAME_BTNS: [GameBtnDef; 7] = [
         right: 16.0,
         bottom: 268.0,
     },
+    GameBtnDef {
+        id: GameBtn::Menu,
+        label: "MNU",
+        w: 60.0,
+        h: 60.0,
+        right: 108.0,
+        bottom: 252.0,
+    },
 ];
 
 struct BuilderBtnDef {
@@ -211,7 +220,7 @@ const BUILDER_BTNS: [BuilderBtnDef; 7] = [
 /// layout constants and the window size. Origin is top-left, logical px.
 #[derive(Resource, Default)]
 pub struct TouchButtons {
-    game_rects: [Rect; 7],
+    game_rects: [Rect; 8],
     builder_rects: [Rect; 13],
 }
 
@@ -446,6 +455,7 @@ pub fn touch_input(
     mut cooldowns: ResMut<Cooldowns>,
     mut jump: ResMut<PlayerJump>,
     menu_open: Res<MenuOpen>,
+    mut wins: ResMut<crate::win::WinState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut game_visuals: Query<(&TouchGameBtn, &mut BackgroundColor), Without<TouchBuilderBtn>>,
     mut builder_visuals: Query<(&TouchBuilderBtn, &mut BackgroundColor), Without<TouchGameBtn>>,
@@ -562,6 +572,7 @@ pub fn touch_input(
                                     &mut jump,
                                     &mut slots,
                                     &mut touch_move,
+                                    &mut wins,
                                 );
                             }
                         }
@@ -640,6 +651,7 @@ fn dispatch_game_btn(
     jump: &mut PlayerJump,
     slots: &mut TouchSlots,
     touch_move: &mut TouchMove,
+    wins: &mut crate::win::WinState,
 ) {
     let now = time.elapsed_secs();
     match id {
@@ -682,6 +694,11 @@ fn dispatch_game_btn(
                 #[cfg(target_arch = "wasm32")]
                 web_bridge::overlay_show(web_bridge::MODE_CHAT, "Say something…");
             }
+        }
+        // Identical to Escape: opens the game menu with windows, PvP, BG, Sound & Account Key.
+        GameBtn::Menu => {
+            clear_joystick(slots, touch_move);
+            wins.want_menu = true;
         }
     }
 }
