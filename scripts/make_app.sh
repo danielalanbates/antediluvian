@@ -31,7 +31,8 @@ cp scripts/app/Info.plist "$APP/Contents/"
 cp scripts/app/launcher.sh "$APP/Contents/MacOS/Antediluvia"
 chmod +x "$APP/Contents/MacOS/Antediluvia"
 cp scripts/app/AppIcon.icns "$APP/Contents/Resources/"
-cp target/release/antediluvia-server target/release/antediluvia-client-bevy \
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+cp "$TARGET_DIR/release/antediluvia-server" "$TARGET_DIR/release/antediluvia-client-bevy" \
    "$APP/Contents/Resources/"
 
 # Default shard baked into the bundle: the public world over TLS, the same

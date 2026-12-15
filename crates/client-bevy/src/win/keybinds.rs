@@ -28,6 +28,7 @@ pub const BINDINGS: &[(&str, &str)] = &[
     ("P", "spellbook and talents"),
     ("M", "world map"),
     ("O", "social"),
+    ("G", "guild roster"),
     ("K", "this list of keys and commands"),
     ("Esc", "close the top window, else the game menu"),
     ("Drag a window's title", "move the window"),

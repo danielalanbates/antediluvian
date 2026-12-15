@@ -18,7 +18,9 @@ STAMP=$(sed -n 's/^stamp \([0-9a-f]*\)$/\1/p' "$DIST/build.txt")
 PROTO=$(sed -n 's/^protocol \([0-9]*\)$/\1/p' "$DIST/build.txt")
 [ -n "$STAMP" ] || { echo "FAIL: no stamp in build.txt" >&2; exit 1; }
 FILES=$(find "$DIST" -type f | wc -l | tr -d ' ')
-OUT="target/antediluvia-web-$STAMP.tar.gz"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+mkdir -p "$TARGET_DIR"
+OUT="$TARGET_DIR/antediluvia-web-$STAMP.tar.gz"
 # No macOS metadata (._ AppleDouble files) in the archive.
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT" --format ustar --uid 0 --gid 0 -C "$DIST" .
 if command -v shasum >/dev/null 2>&1; then

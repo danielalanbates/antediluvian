@@ -25,6 +25,7 @@ pub mod chattabs;
 pub mod death;
 pub mod devpanel;
 pub mod flight;
+pub mod guild;
 pub mod keybinds;
 pub mod layout;
 pub mod loot;
@@ -81,12 +82,13 @@ pub enum Win {
     Board,
     Flight,
     Social,
+    Guild,
     Auction,
     Keybinds,
 }
 
 impl Win {
-    pub const ALL: [Win; 12] = [
+    pub const ALL: [Win; 13] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -97,6 +99,7 @@ impl Win {
         Win::Board,
         Win::Flight,
         Win::Social,
+        Win::Guild,
         Win::Auction,
         Win::Keybinds,
     ];
@@ -113,6 +116,7 @@ impl Win {
             Win::Board => "Notice Board",
             Win::Flight => "Flight Master",
             Win::Social => "Social",
+            Win::Guild => "Guild",
             Win::Auction => "Auction House",
             Win::Keybinds => "Keys and Commands",
         }
@@ -131,6 +135,7 @@ impl Win {
             Win::Board => "board",
             Win::Flight => "flight",
             Win::Social => "social",
+            Win::Guild => "guild",
             Win::Auction => "auction",
             Win::Keybinds => "keys",
         }
@@ -146,6 +151,7 @@ impl Win {
             "worldmap" => Some(Win::Map),
             "flights" => Some(Win::Flight),
             "friends" | "who" | "raid" => Some(Win::Social),
+            "guildroster" | "roster" => Some(Win::Guild),
             "ah" | "auctions" | "auctionhouse" => Some(Win::Auction),
             "keybinds" | "bindings" | "help" | "commands" => Some(Win::Keybinds),
             _ => None,
@@ -161,6 +167,7 @@ impl Win {
             Win::Spellbook => Some(KeyCode::KeyP),
             Win::Map => Some(KeyCode::KeyM),
             Win::Social => Some(KeyCode::KeyO),
+            Win::Guild => Some(KeyCode::KeyG),
             Win::Keybinds => Some(KeyCode::KeyK),
             _ => None,
         }
@@ -170,6 +177,7 @@ impl Win {
     fn on_open(self) -> Vec<ClientMsg> {
         match self {
             Win::Social => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }, ClientMsg::ChannelList],
+            Win::Guild => vec![ClientMsg::GuildRoster],
             Win::Auction => vec![ClientMsg::AuctionBrowse],
             _ => Vec::new(),
         }
@@ -242,6 +250,9 @@ pub struct WinState {
     pub who_total: u32,
     pub raid_leader: String,
     pub raid: Vec<String>,
+    pub guild_name: String,
+    pub guild_members: Vec<String>,
+    pub guild_online: Vec<bool>,
     pub channels_joined: Vec<String>,
     pub channels_available: Vec<String>,
     /// Most recent drops, newest last.
@@ -300,6 +311,9 @@ impl Default for WinState {
             who_total: 0,
             raid_leader: String::new(),
             raid: Vec::new(),
+            guild_name: String::new(),
+            guild_members: Vec::new(),
+            guild_online: Vec::new(),
             channels_joined: Vec::new(),
             channels_available: Vec::new(),
             loot: VecDeque::new(),
@@ -583,6 +597,20 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
             st.dirty = true;
             if !st.is_open(Win::Social) {
                 crate::track_ui::on_server_msg(msg, session);
+            }
+        }
+        ServerMsg::GuildInfo { name, members, online } => {
+            st.guild_name = name.clone();
+            st.guild_members = members.clone();
+            st.guild_online = online;
+            st.dirty = true;
+            if !st.is_open(Win::Guild) {
+                let line = if name.is_empty() {
+                    "Left guild.".to_string()
+                } else {
+                    format!("<{name}>: {}", members.join(", "))
+                };
+                crate::push_chat(session, line);
             }
         }
         // The bags and character sheet compute rarity and wear from the sheet
@@ -929,6 +957,7 @@ fn rebuild(
             Win::Board => board::build(p, &ctx),
             Win::Flight => flight::build(p, &ctx),
             Win::Social => social::build(p, &ctx),
+            Win::Guild => guild::build(p, &ctx),
             Win::Auction => auction::build(p, &ctx),
             Win::Keybinds => keybinds::build(p, &ctx),
         });

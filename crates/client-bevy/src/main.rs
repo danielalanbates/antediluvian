@@ -20,6 +20,7 @@
 mod account;
 mod atmosphere;
 mod beta;
+mod bgfield;
 mod castbar;
 mod chatcmd;
 mod partyframes;
@@ -428,6 +429,7 @@ fn main() {
         .add_plugins(shots::ShotsPlugin)
         .add_plugins(perf::PerfPlugin)
         .add_plugins(win::WinPlugin)
+        .add_plugins(bgfield::BgFieldPlugin)
         .add_plugins(beta::BetaPlugin)
         .add_plugins(terrain_material::TerrainMaterialPlugin)
         .init_resource::<lighting::EnvMaps>()
@@ -542,6 +544,7 @@ fn main() {
                 smooth_motion,
             ),
         )
+        .add_systems(Update, update_hit_flinch.after(smooth_motion))
         .run();
 }
 
@@ -582,10 +585,55 @@ struct RigClips {
     run: Handle<AnimationClip>,
     attack: Handle<AnimationClip>,
     death: Handle<AnimationClip>,
+    hit: Option<Handle<AnimationClip>>,
+    cast: Option<Handle<AnimationClip>>,
+}
+
+/// Short procedural hit-reaction impulse applied to an entity's model child on
+/// `EventKind::Hit` (B2-6): gives instant visual feedback on every entity,
+/// including wildlife and procedurally generated creatures without a hit clip.
+#[derive(Component)]
+struct HitFlinch {
+    started: f32,
+}
+
+const FLINCH_SECS: f32 = 0.22;
+
+/// Pure recoil curve for [`HitFlinch`]: returns `(pitch_rad, scale_mul)`.
+/// Peaks fast at ~25% of [`FLINCH_SECS`] then eases back to neutral.
+fn flinch_curve(elapsed: f32) -> (f32, Vec3) {
+    if elapsed <= 0.0 || elapsed >= FLINCH_SECS {
+        return (0.0, Vec3::ONE);
+    }
+    let t = elapsed / FLINCH_SECS;
+    let env = if t < 0.25 {
+        t / 0.25
+    } else {
+        1.0 - (t - 0.25) / 0.75
+    };
+    let pitch = -0.22 * env;
+    let squash = Vec3::new(1.0 + 0.08 * env, 1.0 - 0.08 * env, 1.0 + 0.08 * env);
+    (pitch, squash)
+}
+
+/// Optional `(hit, cast)` glTF animation indices for a rig asset (B2-6).
+fn extra_clips(file: &str) -> (Option<usize>, Option<usize>) {
+    if file.starts_with("models/characters/") {
+        // KayKit Adventurers: 34 = Hit_A, 62 = Spellcast_Shoot.
+        (Some(34), Some(62))
+    } else if file.starts_with("models/enemies/Skeleton_") {
+        // KayKit Skeletons: 38 = Hit_A, 77 = Spellcast_Shoot.
+        (Some(38), Some(77))
+    } else if file.starts_with("models/humanoids/") {
+        // Quaternius Ultimate Animated Characters: 6 = RecieveHit.
+        (Some(6), None)
+    } else {
+        (None, None)
+    }
 }
 
 /// A `ServerMsg::Event` forwarded out of the network drain for the animation
-/// systems (remote swings, casts, deaths).
+/// systems (remote swings, casts, hits, deaths).
 #[derive(Event)]
 struct CombatEvt {
     kind: EventKind,
@@ -602,6 +650,8 @@ struct RigAnim {
     run: AnimationNodeIndex,
     attack: AnimationNodeIndex,
     death: AnimationNodeIndex,
+    hit: Option<AnimationNodeIndex>,
+    cast: Option<AnimationNodeIndex>,
 }
 
 /// On a character's root: movement-derived animation state. `rig` points at
@@ -907,11 +957,11 @@ fn rig_for(e: &EntityState) -> (&'static str, [usize; 4], f32) {
                 Some("hunter") => ("models/characters/Rogue.glb", 1),
                 Some("priest") => ("models/characters/Knight.glb", 62),
                 Some("mage") => ("models/characters/Mage.glb", 62),
-                // B09 classes reuse the four adventurer rigs until they get
-                // art of their own (attack clip: 1 = slice, 8 = chop, 62 = cast).
-                Some("wanderer") => ("models/characters/Rogue.glb", 1),
+                // B09 classes use distinct adventurer silhouettes (attack clip:
+                // 1 = slice, 8 = chop, 62 = cast).
+                Some("wanderer") => ("models/characters/Rogue_Hooded.glb", 1),
                 Some("herald") => ("models/characters/Knight.glb", 8),
-                Some("warden") => ("models/characters/Mage.glb", 62),
+                Some("warden") => ("models/characters/Barbarian.glb", 62),
                 Some("occultist") => ("models/characters/Mage.glb", 62),
                 _ => ("models/characters/Knight.glb", 1),
             };
@@ -1940,11 +1990,14 @@ fn spawn_visual(
             if let Some(l) = player_look {
                 stretch = look::body_scale(l);
             }
+            let (i_hit, i_cast) = extra_clips(file);
             let clips = RigClips {
                 idle: asset_server.load(GltfAssetLabel::Animation(i_idle).from_asset(file)),
                 run: asset_server.load(GltfAssetLabel::Animation(i_run).from_asset(file)),
                 attack: asset_server.load(GltfAssetLabel::Animation(i_attack).from_asset(file)),
                 death: asset_server.load(GltfAssetLabel::Animation(i_death).from_asset(file)),
+                hit: i_hit.map(|i| asset_server.load(GltfAssetLabel::Animation(i).from_asset(file))),
+                cast: i_cast.map(|i| asset_server.load(GltfAssetLabel::Animation(i).from_asset(file))),
             };
             let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(file));
             let mut m = Entity::PLACEHOLDER;
@@ -2169,8 +2222,8 @@ fn receive_from_server(
                 session.time_of_day = time_of_day;
                 latest = Some(entities);
             }
-            ServerMsg::GuildInfo { name, members, .. } => {
-                push_chat(&mut session, format!("<{name}>: {}", members.join(", ")));
+            msg @ ServerMsg::GuildInfo { .. } => {
+                win::on_server_msg(msg, &mut session, &mut wins);
             }
             ServerMsg::PartyInfo { members } => {
                 session.party = members.clone();
@@ -2827,12 +2880,23 @@ fn attach_rigs(
         let Some(rig_ent) = rig_ent else { continue };
         let Ok(rc) = clips.get(rig_ent) else { continue };
 
-        let (graph, nodes) = AnimationGraph::from_clips([
+        let mut clip_list = vec![
             rc.idle.clone(),
             rc.run.clone(),
             rc.attack.clone(),
             rc.death.clone(),
-        ]);
+        ];
+        let hit_idx = rc.hit.as_ref().map(|h| {
+            let idx = clip_list.len();
+            clip_list.push(h.clone());
+            idx
+        });
+        let cast_idx = rc.cast.as_ref().map(|c| {
+            let idx = clip_list.len();
+            clip_list.push(c.clone());
+            idx
+        });
+        let (graph, nodes) = AnimationGraph::from_clips(clip_list);
         let mut transitions = AnimationTransitions::new();
         transitions.play(&mut player, nodes[0], Duration::ZERO).repeat();
         // The scene can be despawned (AoI cull / zone travel) in the same frame
@@ -2846,6 +2910,8 @@ fn attach_rigs(
             run: nodes[1],
             attack: nodes[2],
             death: nodes[3],
+            hit: hit_idx.map(|i| nodes[i]),
+            cast: cast_idx.map(|i| nodes[i]),
         });
     }
 }
@@ -2882,22 +2948,36 @@ fn animate_movement(
     }
 }
 
-/// Play the local player's attack animation as a one-shot when an attack or
-/// cast key is pressed. (Remote attacks aren't evented by the server yet —
-/// documented as art-chunk follow-up work.)
+/// Play the local player's attack/cast animation immediately when an action-bar
+/// ability key (1-9, 0) is pressed (never on Space/jump or while typing).
 fn trigger_attack_anim(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    session: Res<Session>,
     mut me: Query<&mut Mover, With<PlayerTag>>,
     rigs: Query<&RigAnim>,
     mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
     mut commands: Commands,
     mut audio: ResMut<AudioAssets>,
 ) {
-    let swung = keys.just_pressed(KeyCode::Space)
-        || keys.just_pressed(KeyCode::Digit1)
-        || keys.just_pressed(KeyCode::Digit2);
-    if !swung {
+    if session.chat_active || session.builder.is_some() || session.dev_input.is_some() {
+        return;
+    }
+    let primary = keys.just_pressed(KeyCode::Digit1);
+    let ability = [
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::Digit0,
+    ]
+    .into_iter()
+    .any(|k| keys.just_pressed(k));
+    if !primary && !ability {
         return;
     }
     // UI click for the bar press itself (C12).
@@ -2905,7 +2985,8 @@ fn trigger_attack_anim(
     let Ok(mut mv) = me.get_single_mut() else { return };
     let Ok(rig) = rigs.get(mv.rig) else { return };
     let Ok((mut player, mut trans)) = players.get_mut(rig.player) else { return };
-    trans.play(&mut player, rig.attack, Duration::from_millis(40));
+    let node = if ability { rig.cast.unwrap_or(rig.attack) } else { rig.attack };
+    trans.play(&mut player, node, Duration::from_millis(40));
     mv.attack_until = time.elapsed_secs() + 0.7;
 }
 
@@ -3077,9 +3158,28 @@ fn apply_combat_events(
             }
             EventKind::Attack => {}
         }
-        if session.my_id == Some(ev.src)
-            && matches!(ev.kind, EventKind::Attack | EventKind::Cast)
-        {
+        // B2-6: Hit reactions apply to `ev.dst` (including the local player).
+        if ev.kind == EventKind::Hit {
+            if let Some(dst_id) = ev.dst {
+                if let Some(m) = map.0.get(&dst_id) {
+                    if let Some(model_ent) = m.model {
+                        commands.entity(model_ent).try_insert(HitFlinch { started: now });
+                    }
+                    if let Ok(mut mv) = movers.get_mut(m.root) {
+                        // Never interrupt an active swing, cast, or death clip.
+                        if now >= mv.attack_until {
+                            if let Ok(rig) = rigs.get(mv.rig) {
+                                if let Some(hit_node) = rig.hit {
+                                    if let Ok((mut player, mut trans)) = players.get_mut(rig.player) {
+                                        trans.play(&mut player, hit_node, Duration::from_millis(60));
+                                        mv.attack_until = now + 0.35;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             continue;
         }
         let Some(m) = map.0.get_mut(&ev.src) else { continue };
@@ -3089,6 +3189,15 @@ fn apply_combat_events(
             m.dying_until = m.dying_until.max(now + CORPSE_LINGER_SECS);
         }
         let Ok(mut mv) = movers.get_mut(m.root) else { continue };
+        // If the local player just triggered their own key-press anim a moment
+        // ago, don't restart it when the server echo arrives; mouse-click attacks
+        // (which don't go through `trigger_attack_anim`) still play cleanly.
+        if session.my_id == Some(ev.src)
+            && matches!(ev.kind, EventKind::Attack | EventKind::Cast)
+            && now + 0.35 < mv.attack_until
+        {
+            continue;
+        }
         if ev.kind == EventKind::Die {
             // Generated bodies have no death clip; their gait system topples
             // them. Harmless on rigged entities, which never query it.
@@ -3097,8 +3206,13 @@ fn apply_combat_events(
         let Ok(rig) = rigs.get(mv.rig) else { continue };
         let Ok((mut player, mut trans)) = players.get_mut(rig.player) else { continue };
         match ev.kind {
-            EventKind::Attack | EventKind::Cast => {
+            EventKind::Attack => {
                 trans.play(&mut player, rig.attack, Duration::from_millis(100));
+                mv.attack_until = now + 0.9;
+            }
+            EventKind::Cast => {
+                let node = rig.cast.unwrap_or(rig.attack);
+                trans.play(&mut player, node, Duration::from_millis(80));
                 mv.attack_until = now + 0.9;
             }
             EventKind::Die => {
@@ -3107,6 +3221,29 @@ fn apply_combat_events(
                 mv.attack_until = now + 2.5;
             }
             EventKind::Hit | EventKind::LevelUp => {}
+        }
+    }
+}
+
+/// Drive short recoil tilt + squash pulse on entities struck by a blow (B2-6).
+fn update_hit_flinch(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut q: Query<(Entity, &HitFlinch, &mut Transform)>,
+) {
+    let now = time.elapsed_secs();
+    for (ent, flinch, mut tf) in &mut q {
+        let elapsed = now - flinch.started;
+        if elapsed >= FLINCH_SECS {
+            tf.scale = Vec3::ONE;
+            let (yaw, _, _) = tf.rotation.to_euler(EulerRot::YXZ);
+            tf.rotation = Quat::from_rotation_y(yaw);
+            commands.entity(ent).remove::<HitFlinch>();
+        } else {
+            let (pitch, scale) = flinch_curve(elapsed);
+            tf.scale = scale;
+            let (yaw, _, _) = tf.rotation.to_euler(EulerRot::YXZ);
+            tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
         }
     }
 }
@@ -3367,5 +3504,43 @@ mod quaternius_rig_tests {
             }
         }
         assert!(checked >= 20);
+    }
+
+    #[test]
+    fn extra_hit_and_cast_clip_indices_exist() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let files = [
+            "models/characters/Barbarian.glb",
+            "models/characters/Knight.glb",
+            "models/characters/Mage.glb",
+            "models/characters/Rogue.glb",
+            "models/characters/Rogue_Hooded.glb",
+            "models/enemies/Skeleton_Mage.glb",
+            "models/enemies/Skeleton_Minion.glb",
+            "models/enemies/Skeleton_Rogue.glb",
+            "models/enemies/Skeleton_Warrior.glb",
+            "models/humanoids/Goblin_Male.glb",
+            "models/humanoids/Viking_Female.glb",
+        ];
+        for file in files {
+            let n = clip_count(&root.join(file));
+            let (hit, cast) = super::extra_clips(file);
+            assert!(hit.is_some(), "{file} should have a hit clip");
+            if let Some(h) = hit {
+                assert!(n > h, "{file} has {n} clips, hit={h}");
+            }
+            if let Some(c) = cast {
+                assert!(n > c, "{file} has {n} clips, cast={c}");
+            }
+        }
+    }
+
+    #[test]
+    fn hit_flinch_curve_peaks_and_returns_to_neutral() {
+        assert_eq!(super::flinch_curve(0.0), (0.0, super::Vec3::ONE));
+        let (peak_pitch, peak_scale) = super::flinch_curve(super::FLINCH_SECS * 0.25);
+        assert!(peak_pitch < -0.15, "expected backward tilt at peak: {peak_pitch}");
+        assert!(peak_scale.y < 1.0 && peak_scale.x > 1.0, "expected squash at peak: {peak_scale:?}");
+        assert_eq!(super::flinch_curve(super::FLINCH_SECS), (0.0, super::Vec3::ONE));
     }
 }

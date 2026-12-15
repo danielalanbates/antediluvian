@@ -28,8 +28,9 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 OUT="$ROOT/web/dist"
 CRATE=antediluvia-client-bevy
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 # The [[bin]] name keeps its dashes, so this is not the usual underscored path.
-WASM="$ROOT/target/wasm32-unknown-unknown/wasm-release/${CRATE}.wasm"
+WASM="$TARGET_DIR/wasm32-unknown-unknown/wasm-release/${CRATE}.wasm"
 MAX_BYTES=$((25 * 1024 * 1024))
 
 have_dir() { [ -d "$1" ]; }

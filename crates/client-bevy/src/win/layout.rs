@@ -34,6 +34,7 @@ fn pref(win: Win) -> (f32, f32, u8) {
         Win::Map => (604.0, 700.0, 2),
         Win::Loot => (260.0, 260.0, 2),
         Win::Social => (380.0, 520.0, 3),
+        Win::Guild => (380.0, 520.0, 3),
         Win::Bags => (336.0, 420.0, 3),
         Win::Auction => (440.0, 560.0, 1),
         Win::Keybinds => (560.0, 620.0, 2),
@@ -66,7 +67,7 @@ pub fn rect(win: Win, sw: f32, sh: f32) -> Rect {
     // window takes the space to their left.
     let (x, y) = match win {
         Win::Bags => (x, (sh - BOTTOM.min(sh * 0.2) - h).max(top)),
-        Win::Social => (x - 350.0, top),
+        Win::Social | Win::Guild => (x - 350.0, top),
         Win::Loot => (x, (sh * 0.5).min(sh - h - MARGIN)),
         _ => (x, top),
     };
