@@ -209,6 +209,26 @@ pub fn autocmd(b: &mut Builder, arg: &str) {
 pub struct BuilderUi;
 
 #[derive(Component)]
+pub struct BuilderRows;
+
+/// Scroll offset (px) that keeps `row` visible inside a scrollable list of
+/// `view_h` px height where each row takes `row_h` px.
+pub fn builder_scroll_y(row: usize, row_h: f32, view_h: f32, cur: f32) -> f32 {
+    if view_h <= 0.0 || row_h <= 0.0 {
+        return 0.0;
+    }
+    let top = row as f32 * row_h;
+    let bot = top + row_h;
+    if top < cur {
+        top.max(0.0)
+    } else if bot > cur + view_h {
+        (bot - view_h).max(0.0)
+    } else {
+        cur.max(0.0)
+    }
+}
+
+#[derive(Component)]
 pub struct BuilderPreview {
     outfit: u32,
 }
@@ -281,52 +301,54 @@ fn spawn_screen(commands: &mut Commands) {
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                // Covers the (empty) unit frame the pre-login HUD still draws.
                 left: Val::Px(8.0),
                 top: Val::Px(8.0),
-                width: Val::Px(560.0),
+                width: Val::Px(548.0),
+                max_width: Val::Vw(96.0),
+                max_height: Val::Vh(97.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(3.0),
-                padding: UiRect::all(Val::Px(18.0)),
+                row_gap: Val::Px(2.0),
+                padding: UiRect::all(Val::Px(12.0)),
                 border: UiRect::all(Val::Px(2.0)),
+                overflow: Overflow::clip(),
                 ..default()
             },
             BackgroundColor(PANEL),
             BorderColor(EDGE),
             BorderRadius::all(Val::Px(8.0)),
-            // In front of the HUD panels the pre-login screen still draws.
             GlobalZIndex(50),
             BuilderUi,
         ))
         .with_children(|p| {
-            // Title with the open-beta tag beside it, and the beta's one
-            // promise underneath: a new player reads both before anything else.
-            p.spawn(Node {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(12.0),
-                ..default()
-            })
-            .with_children(|r| {
-                label(r, "Create your character", 28.0, GOLD, None);
-                crate::beta::tag(r, 13.0);
-            });
-            label(p, crate::beta::NOTE, 12.0, crate::beta::NOTE_COLOR, None);
-            label(p, "Type a name.  Up / Down pick a line,  Left / Right change it,  or click the arrows.", 12.0, DIM, None);
-            // Name line.
+            // Pinned header: title, open-beta tag, and name input.
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(10.0),
-                margin: UiRect::vertical(Val::Px(6.0)),
+                flex_shrink: 0.0,
                 ..default()
             })
             .with_children(|r| {
-                label(r, "Name", 17.0, TEXT, Some(128.0));
+                label(r, "Create your character", 24.0, GOLD, None);
+                crate::beta::tag(r, 12.0);
+            });
+            label(p, crate::beta::NOTE, 11.0, crate::beta::NOTE_COLOR, None);
+            label(p, "Type a name.  Up / Down pick a line,  Left / Right change it,  or click the arrows.", 11.0, DIM, None);
+            // Name line.
+            p.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(8.0),
+                margin: UiRect::vertical(Val::Px(4.0)),
+                flex_shrink: 0.0,
+                ..default()
+            })
+            .with_children(|r| {
+                label(r, "Name", 15.0, TEXT, Some(118.0));
                 r.spawn((
                     Node {
-                        width: Val::Px(210.0),
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        width: Val::Px(200.0),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
@@ -334,70 +356,95 @@ fn spawn_screen(commands: &mut Commands) {
                     BorderColor(EDGE),
                 ))
                 .with_children(|bx| {
-                    bx.spawn((Text::new("_"), TextFont { font_size: 18.0, ..default() }, TextColor(GOLD), Slot::Name));
+                    bx.spawn((Text::new("_"), TextFont { font_size: 16.0, ..default() }, TextColor(GOLD), Slot::Name));
                 });
-                r.spawn((Text::new(""), TextFont { font_size: 12.0, ..default() }, TextColor(DIM), Slot::NameStatus));
+                r.spawn((Text::new(""), TextFont { font_size: 11.0, ..default() }, TextColor(DIM), Slot::NameStatus));
             });
-            for (i, row) in ROWS.iter().enumerate() {
-                p.spawn((
-                    Button,
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(8.0),
-                        padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(ROW_OFF),
-                    BorderRadius::all(Val::Px(4.0)),
-                    RowLine(i),
-                    Press::Select(i),
-                ))
-                .with_children(|r| {
-                    label(r, row_label(*row), 15.0, TEXT, Some(124.0));
-                    button(r, "<", Press::Step(i, -1), 14.0, 9.0);
-                    r.spawn((
-                        Node { width: Val::Px(16.0), height: Val::Px(16.0), border: UiRect::all(Val::Px(1.0)), ..default() },
-                        BackgroundColor(Color::BLACK),
-                        BorderColor(Color::srgb(0.0, 0.0, 0.0)),
-                        RowSwatch(i),
-                    ));
-                    r.spawn((
-                        Text::new(""),
-                        TextFont { font_size: 15.0, ..default() },
-                        TextColor(GOLD),
-                        Node { width: Val::Px(250.0), ..default() },
-                        Slot::Value(i),
-                    ));
-                    r.spawn((
-                        Text::new(""),
-                        TextFont { font_size: 12.0, ..default() },
-                        TextColor(DIM),
-                        Node { width: Val::Px(46.0), ..default() },
-                        Slot::Count(i),
-                    ));
-                    button(r, ">", Press::Step(i, 1), 14.0, 9.0);
-                });
-            }
+            // Scrollable customization list: fits all 14 rows at 720p+ and
+            // scrolls cleanly on compact viewports without clipping buttons.
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(1.0),
+                    min_height: Val::Px(0.0),
+                    flex_shrink: 1.0,
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                ScrollPosition::default(),
+                BuilderRows,
+            ))
+            .with_children(|list| {
+                for (i, row) in ROWS.iter().enumerate() {
+                    list.spawn((
+                        Button,
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
+                            padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(ROW_OFF),
+                        BorderRadius::all(Val::Px(4.0)),
+                        RowLine(i),
+                        Press::Select(i),
+                    ))
+                    .with_children(|r| {
+                        label(r, row_label(*row), 13.5, TEXT, Some(118.0));
+                        button(r, "<", Press::Step(i, -1), 13.0, 8.0);
+                        r.spawn((
+                            Node { width: Val::Px(14.0), height: Val::Px(14.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+                            BackgroundColor(Color::BLACK),
+                            BorderColor(Color::srgb(0.0, 0.0, 0.0)),
+                            RowSwatch(i),
+                        ));
+                        r.spawn((
+                            Text::new(""),
+                            TextFont { font_size: 13.5, ..default() },
+                            TextColor(GOLD),
+                            Node { width: Val::Px(246.0), ..default() },
+                            Slot::Value(i),
+                        ));
+                        r.spawn((
+                            Text::new(""),
+                            TextFont { font_size: 11.5, ..default() },
+                            TextColor(DIM),
+                            Node { width: Val::Px(42.0), ..default() },
+                            Slot::Count(i),
+                        ));
+                        button(r, ">", Press::Step(i, 1), 13.0, 8.0);
+                    });
+                }
+            });
+            // Pinned footer: class blurb, action buttons, status, combo count.
             p.spawn((
                 Text::new(""),
-                TextFont { font_size: 12.0, ..default() },
+                TextFont { font_size: 11.5, ..default() },
                 TextColor(DIM),
-                Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
+                Node { margin: UiRect::top(Val::Px(4.0)), flex_shrink: 0.0, ..default() },
                 Slot::Blurb,
             ));
             p.spawn(Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(12.0),
-                margin: UiRect::top(Val::Px(8.0)),
+                column_gap: Val::Px(10.0),
+                margin: UiRect::top(Val::Px(5.0)),
                 align_items: AlignItems::Center,
+                flex_shrink: 0.0,
                 ..default()
             })
             .with_children(|r| {
-                button(r, "Randomise  (F5)", Press::Random, 15.0, 14.0);
-                button(r, "Enter the world  (Enter)", Press::Create, 15.0, 14.0);
+                button(r, "Randomise  (F5)", Press::Random, 14.0, 12.0);
+                button(r, "Enter the world  (Enter)", Press::Create, 14.0, 12.0);
             });
-            p.spawn((Text::new(""), TextFont { font_size: 14.0, ..default() }, TextColor(BAD), Slot::Status));
+            p.spawn((
+                Text::new(""),
+                TextFont { font_size: 12.5, ..default() },
+                TextColor(BAD),
+                Node { flex_shrink: 0.0, ..default() },
+                Slot::Status,
+            ));
             label(
                 p,
                 &format!(
@@ -406,7 +453,7 @@ fn spawn_screen(commands: &mut Commands) {
                     ROWS.len(),
                     Look::combinations() as f64
                 ),
-                11.0,
+                10.5,
                 DIM,
                 None,
             );
@@ -622,9 +669,55 @@ pub fn builder_screen(
     }
 }
 
+/// Keep the active builder row scrolled into view and allow mouse-wheel
+/// scrolling over the customization list on compact viewports.
+pub fn scroll_builder_rows(
+    session: Res<crate::Session>,
+    mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
+    mut rows_q: Query<(&mut ScrollPosition, &ComputedNode), With<BuilderRows>>,
+    mut last_row: Local<Option<usize>>,
+) {
+    let Some(b) = session.builder.as_ref() else {
+        *last_row = None;
+        wheel.clear();
+        return;
+    };
+    let Ok((mut sp, computed)) = rows_q.get_single_mut() else {
+        wheel.clear();
+        return;
+    };
+    let dy: f32 = wheel
+        .read()
+        .map(|w| match w.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => w.y * 32.0,
+            bevy::input::mouse::MouseScrollUnit::Pixel => w.y,
+        })
+        .sum();
+    if dy != 0.0 {
+        sp.offset_y = (sp.offset_y - dy).max(0.0);
+    }
+    if *last_row != Some(b.row) {
+        *last_row = Some(b.row);
+        let view_h = computed.size().y;
+        let row_h = 26.0;
+        if view_h > row_h {
+            sp.offset_y = builder_scroll_y(b.row, row_h, view_h, sp.offset_y);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builder_scroll_keeps_selected_row_in_view() {
+        assert_eq!(builder_scroll_y(0, 26.0, 200.0, 0.0), 0.0);
+        // Row 10 spans [260, 286]: scrolls down to 86 so it lands at the bottom.
+        assert_eq!(builder_scroll_y(10, 26.0, 200.0, 0.0), 86.0);
+        // Moving back up to row 2 (top=52 < cur=86) scrolls back up to 52.
+        assert_eq!(builder_scroll_y(2, 26.0, 200.0, 86.0), 52.0);
+    }
 
     #[test]
     fn every_look_field_and_the_outfit_have_a_line() {

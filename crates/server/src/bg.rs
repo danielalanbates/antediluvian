@@ -299,11 +299,20 @@ pub(crate) fn tick(world: &mut World, conns: &mut HashMap<u64, Conn>) {
             }
         }
         let mut views = BTreeMap::new();
+        let mut active_ents = Vec::with_capacity(m.players.len());
         for o in m.players.keys() {
             if let Some((act, ent)) = crate::conn_entity(conns, *o) {
                 if act == ARENA_ACT {
+                    active_ents.push(ent);
                     world.bg_hold_dead(act, ent);
                     world.set_pvp_flag(act, ent, true);
+                }
+            }
+        }
+        world.bg_enforce_arena(m.slot, &active_ents);
+        for o in m.players.keys() {
+            if let Some((act, ent)) = crate::conn_entity(conns, *o) {
+                if act == ARENA_ACT {
                     if let Some(v) = world.bg_view(act, ent) {
                         views.insert(*o, v);
                     }
@@ -528,6 +537,39 @@ mod tests {
         // Fresh process-wide state for the travel case (same test: shared state).
         *bg() = Bg::default();
         travelling_off_the_field_leaves_the_match();
+
+        *bg() = Bg::default();
+        arena_walls_clamp_and_repel_during_tick();
+    }
+
+    /// Arena boundaries keep combatants inside the field and push wild mobs out.
+    fn arena_walls_clamp_and_repel_during_tick() {
+        let mut r = Rig::new();
+        r.login(21, "Jared", Act::Eden, Vec2::new(10.0, 10.0), Some("sethite"));
+        r.login(22, "Lamech", Act::Eden, Vec2::new(20.0, 10.0), Some("cainite"));
+        r.send(21, ClientMsg::BgQueue);
+        r.send(22, ClientMsg::BgQueue);
+        r.ticks((bgs::QUEUE_FILL_SECS * TICK_HZ as f32) as usize + 2);
+        let slot = bg().matches.iter().find(|m| m.players.contains_key(&21)).unwrap().slot;
+        let altar = bgs::altar(slot);
+        // Push Jared well outside the north-east arena wall; one tick clamps him inside.
+        r.walk_to(21, altar + Vec2::new(bgs::FIELD_HALF_X + 200.0, bgs::FIELD_HALF_Y + 150.0));
+        // Drag a wild enemy into the middle of the arena; one tick repels it outside.
+        let wild_id = {
+            let zone = r.world.zones.get_mut(&ARENA_ACT).unwrap();
+            let (&eid, e) = zone
+                .entities
+                .iter_mut()
+                .find(|(_, e)| e.kind == antediluvia_protocol::EntityKind::Enemy)
+                .expect("arena act has wild enemies");
+            e.pos = altar;
+            eid
+        };
+        r.ticks(1);
+        let (_, pos, _, _) = r.at(21);
+        assert!(bgs::in_arena(slot, pos, 0.0), "combatant should be clamped inside arena: {pos:?}");
+        let wild_pos = r.world.zones[&ARENA_ACT].entities[&wild_id].pos;
+        assert!(!bgs::in_arena(slot, wild_pos, 0.0), "wild mob should be repelled outside arena: {wild_pos:?}");
     }
 
     /// Travelling to another zone mid-match leaves the match: the relic is
