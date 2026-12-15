@@ -544,9 +544,14 @@ mod tests {
             assert_eq!(credit(i), 0, "player {} must not get credit", i + 1);
             assert_eq!(xp(i), 0);
         }
-        // Loot and kill gold go to the killer alone.
-        assert!(after[0].gold > before[0].gold && after[0].inventory.len() > before[0].inventory.len());
-        for i in 1..42 {
+        // Group loot (CL-04): the purse (2 coin in Eden) is split among the
+        // credited members, exactly one of them gets the drop, and nobody
+        // outside the kill gets anything.
+        let coin: u32 = (0..39).map(|i| after[i].gold - before[i].gold).sum();
+        assert_eq!(coin, 2, "the whole purse, no more");
+        let looted = (0..39).filter(|&i| after[i].inventory.len() > before[i].inventory.len()).count();
+        assert_eq!(looted, 1, "exactly one member loots");
+        for i in 39..42 {
             assert_eq!(after[i].gold, before[i].gold);
             assert_eq!(after[i].inventory, before[i].inventory);
         }

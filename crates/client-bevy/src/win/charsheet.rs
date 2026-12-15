@@ -71,7 +71,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 Interaction::default(),
                 Blocks,
                 Tip(match s.equipment.get(slot) {
-                    Some(item) => bags::item_tip(s, item, false).replace("\nRight-click to equip", ""),
+                    Some(item) => bags::item_tip(s, item, None).replace("\nRight-click to equip", ""),
                     None => format!("{}: empty", pretty(slot)),
                 }),
             ))

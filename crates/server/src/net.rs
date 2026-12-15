@@ -7,8 +7,17 @@ use crate::GameCmd;
 use antediluvia_protocol::{ClientMsg, ServerMsg};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+
+/// The writer pings an idle socket this often; browsers and tungstenite
+/// answer pings by themselves, so no client change is needed.
+const PING_EVERY: Duration = Duration::from_secs(15);
+/// A socket that sends nothing at all (not even a pong) for this long is dead
+/// (Wi-Fi gone, laptop asleep). Without this the character stayed "online" and
+/// the player's reconnect was refused.
+const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub async fn handle_connection(id: u64, stream: TcpStream, game: mpsc::UnboundedSender<GameCmd>) {
     let peer = stream.peer_addr().ok();
@@ -30,7 +39,21 @@ pub async fn handle_connection(id: u64, stream: TcpStream, game: mpsc::Unbounded
 
     // Writer task: serialize ServerMsgs to the socket.
     let writer = tokio::spawn(async move {
-        while let Some(out) = out_rx.recv().await {
+        let mut ping = tokio::time::interval(PING_EVERY);
+        ping.tick().await; // the first tick fires at once
+        loop {
+            let out = tokio::select! {
+                o = out_rx.recv() => match o {
+                    Some(o) => o,
+                    None => break,
+                },
+                _ = ping.tick() => {
+                    if write.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
             let frame = match out {
                 crate::Out::Msg(msg) => match serde_json::to_string(&msg) {
                     Ok(t) => Message::Text(t.into()),
@@ -52,7 +75,15 @@ pub async fn handle_connection(id: u64, stream: TcpStream, game: mpsc::Unbounded
     });
 
     // Reader loop: decode ClientMsgs and forward to the game loop.
-    while let Some(frame) = read.next().await {
+    loop {
+        let frame = match tokio::time::timeout(READ_TIMEOUT, read.next()).await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(_) => {
+                tracing::info!(conn = id, "no traffic for {}s: dropping", READ_TIMEOUT.as_secs());
+                break;
+            }
+        };
         match frame {
             Ok(Message::Text(txt)) => match serde_json::from_str::<ClientMsg>(&txt) {
                 Ok(msg) => {

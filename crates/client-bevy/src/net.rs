@@ -82,6 +82,19 @@ fn mark_down() {
     set_link(if link() == Link::Open || link() == Link::Closed { Link::Closed } else { Link::Failed });
 }
 
+/// Seconds between heartbeat `Ping`s (B2-1). Cloudflare closes a WebSocket
+/// that carries no data for ~100 s: a player who spent two minutes in the
+/// character builder was cut off (measured on 2026-11-30; the server's own
+/// protocol-level pings did not keep the proxy's connection alive). The
+/// client therefore sends a real message well inside that, from the moment
+/// the socket opens, logged in or not. The server answers `Pong`.
+pub const HEARTBEAT_SECS: u64 = 25;
+
+/// The heartbeat frame, pre-serialized.
+pub(crate) fn ping_json() -> String {
+    serde_json::to_string(&ClientMsg::Ping).unwrap_or_else(|_| r#"{"t":"ping"}"#.to_string())
+}
+
 /// The `Login` every connection opens with, pre-serialized. The account id
 /// travels in the protocol's `apple_id` field (a historical name: it is any
 /// opaque per-player id, see `crate::launch_config`).
@@ -201,8 +214,18 @@ mod native {
                         let _ = sink.send(Message::Text(txt.into())).await;
                     }
 
+                    // Heartbeat (B2-1): first beat one period after opening.
+                    let period = std::time::Duration::from_secs(HEARTBEAT_SECS);
+                    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
                     loop {
                         tokio::select! {
+                            _ = beat.tick() => {
+                                if sink.send(Message::Text(ping_json().into())).await.is_err() {
+                                    break;
+                                }
+                            },
                             outbound = rx_client.recv() => match outbound {
                                 Some(msg) => {
                                     if let Ok(txt) = serde_json::to_string(&msg) {
@@ -375,6 +398,26 @@ mod web {
             on_close.forget();
         }
 
+        // --- heartbeat (B2-1): a Ping every HEARTBEAT_SECS while open ---
+        {
+            let ws_beat = ws.clone();
+            let ping = ping_json();
+            let beat = Closure::<dyn FnMut()>::new(move || {
+                if ws_beat.ready_state() == WebSocket::OPEN {
+                    if let Err(e) = ws_beat.send_with_str(&ping) {
+                        warn!("[net] heartbeat failed: {e:?}");
+                    }
+                }
+            });
+            if let Some(w) = web_sys::window() {
+                let ms = (HEARTBEAT_SECS * 1000) as i32;
+                if w.set_interval_with_callback_and_timeout_and_arguments_0(beat.as_ref().unchecked_ref(), ms).is_err() {
+                    error!("[net] could not start the heartbeat timer");
+                }
+            }
+            beat.forget();
+        }
+
         // --- outbound: Bevy channel -> browser socket ---
         {
             let ws = ws.clone();
@@ -402,6 +445,21 @@ mod web {
 pub use native::start_network;
 #[cfg(target_arch = "wasm32")]
 pub use web::start_network;
+
+#[cfg(test)]
+mod heartbeat_tests {
+    use super::*;
+
+    /// B2-1: the heartbeat is a message the server answers, sent well
+    /// inside Cloudflare's ~100 s idle limit (three beats fit in it).
+    #[test]
+    fn heartbeat_is_a_ping_inside_the_proxy_idle_limit() {
+        let msg: ClientMsg = serde_json::from_str(&ping_json()).unwrap();
+        assert!(matches!(msg, ClientMsg::Ping));
+        assert!(HEARTBEAT_SECS * 3 < 100, "{HEARTBEAT_SECS}s");
+        assert!(HEARTBEAT_SECS >= 10, "not a flood");
+    }
+}
 
 #[cfg(test)]
 mod wire_tests {

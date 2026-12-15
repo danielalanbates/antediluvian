@@ -1,0 +1,562 @@
+[
+ {
+  "id": "flint_edged_sickle",
+  "act": "eden",
+  "kind": "blade",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "cherub_singed_blade",
+  "act": "eden",
+  "kind": "blade",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "almond_wood_rod",
+  "act": "eden",
+  "kind": "staff",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "staff_of_the_four_rivers",
+  "act": "eden",
+  "kind": "staff",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "tanned_goatskin_jerkin",
+  "act": "eden",
+  "kind": "chest",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "garment_of_the_tillers",
+  "act": "eden",
+  "kind": "chest",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "reed_woven_leggings",
+  "act": "eden",
+  "kind": "legs",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "leggings_of_the_east_gate",
+  "act": "eden",
+  "kind": "legs",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "shepherds_hood",
+  "act": "eden",
+  "kind": "head",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "havilah_gold_circlet",
+  "act": "eden",
+  "kind": "head",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "plaited_reed_bracers",
+  "act": "eden",
+  "kind": "wrist",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "bdellium_bracers",
+  "act": "eden",
+  "kind": "wrist",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "wool_shepherds_cloak",
+  "act": "eden",
+  "kind": "back",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "cloak_of_the_garden_wall",
+  "act": "eden",
+  "kind": "back",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "onyx_stone_pendant",
+  "act": "eden",
+  "kind": "neck",
+  "tier": 1,
+  "level": 2
+ },
+ {
+  "id": "amulet_of_abels_flock",
+  "act": "eden",
+  "kind": "neck",
+  "tier": 2,
+  "level": 8
+ },
+ {
+  "id": "hermon_iron_knife",
+  "act": "hermon",
+  "kind": "blade",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "blade_of_the_fallen_star",
+  "act": "hermon",
+  "kind": "blade",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "cedar_of_hermon_staff",
+  "act": "hermon",
+  "kind": "staff",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "staff_of_the_two_hundred",
+  "act": "hermon",
+  "kind": "staff",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "snowhide_tunic",
+  "act": "hermon",
+  "kind": "chest",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "vestment_of_jareds_house",
+  "act": "hermon",
+  "kind": "chest",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "goatwool_leggings",
+  "act": "hermon",
+  "kind": "legs",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "greaves_of_the_summit_path",
+  "act": "hermon",
+  "kind": "legs",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "frost_rimed_cap",
+  "act": "hermon",
+  "kind": "head",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "crown_of_the_oath_breakers",
+  "act": "hermon",
+  "kind": "head",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "cultist_root_bands",
+  "act": "hermon",
+  "kind": "wrist",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "bracers_of_semjazas_bane",
+  "act": "hermon",
+  "kind": "wrist",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "mountain_wolf_pelt",
+  "act": "hermon",
+  "kind": "back",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "mantle_of_enochs_vigil",
+  "act": "hermon",
+  "kind": "back",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "dew_of_hermon_vial",
+  "act": "hermon",
+  "kind": "neck",
+  "tier": 1,
+  "level": 14
+ },
+ {
+  "id": "star_iron_torque",
+  "act": "hermon",
+  "kind": "neck",
+  "tier": 2,
+  "level": 20
+ },
+ {
+  "id": "giant_tooth_dagger",
+  "act": "nephilim",
+  "kind": "blade",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "cleaver_of_the_wastes",
+  "act": "nephilim",
+  "kind": "blade",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "bone_totem_staff",
+  "act": "nephilim",
+  "kind": "staff",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "staff_of_mahaways_flight",
+  "act": "nephilim",
+  "kind": "staff",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "refugee_hide_coat",
+  "act": "nephilim",
+  "kind": "chest",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "hauberk_of_giant_scales",
+  "act": "nephilim",
+  "kind": "chest",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "dust_wrapped_leggings",
+  "act": "nephilim",
+  "kind": "legs",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "greaves_of_the_trampled_plain",
+  "act": "nephilim",
+  "kind": "legs",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "skull_cap_of_the_pits",
+  "act": "nephilim",
+  "kind": "head",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "helm_of_ohyahs_dream",
+  "act": "nephilim",
+  "kind": "head",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "canyon_leather_bracers",
+  "act": "nephilim",
+  "kind": "wrist",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "bracers_of_the_war_bands",
+  "act": "nephilim",
+  "kind": "wrist",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "red_dust_cloak",
+  "act": "nephilim",
+  "kind": "back",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "cloak_of_three_roots",
+  "act": "nephilim",
+  "kind": "back",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "drinkers_fang_necklace",
+  "act": "nephilim",
+  "kind": "neck",
+  "tier": 1,
+  "level": 26
+ },
+ {
+  "id": "amulet_of_the_dream_tablet",
+  "act": "nephilim",
+  "kind": "neck",
+  "tier": 2,
+  "level": 32
+ },
+ {
+  "id": "slum_forged_shortsword",
+  "act": "enoch",
+  "kind": "blade",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "tubal_cains_masterwork",
+  "act": "enoch",
+  "kind": "blade",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "ziggurat_reed_staff",
+  "act": "enoch",
+  "kind": "staff",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "staff_of_penemues_ink",
+  "act": "enoch",
+  "kind": "staff",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "smog_cloth_robe",
+  "act": "enoch",
+  "kind": "chest",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "citadel_scale_cuirass",
+  "act": "enoch",
+  "kind": "chest",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "furnace_tenders_breeches",
+  "act": "enoch",
+  "kind": "legs",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "legguards_of_lamechs_guard",
+  "act": "enoch",
+  "kind": "legs",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "ash_filter_mask",
+  "act": "enoch",
+  "kind": "head",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "helm_of_the_first_city",
+  "act": "enoch",
+  "kind": "head",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "bronze_chain_cuffs",
+  "act": "enoch",
+  "kind": "wrist",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "bracers_of_the_seventy_and_seven",
+  "act": "enoch",
+  "kind": "wrist",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "sewer_runners_cape",
+  "act": "enoch",
+  "kind": "back",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "mantle_of_methuselah",
+  "act": "enoch",
+  "kind": "back",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "debt_tablet_charm",
+  "act": "enoch",
+  "kind": "neck",
+  "tier": 1,
+  "level": 38
+ },
+ {
+  "id": "pendant_of_enochs_books",
+  "act": "enoch",
+  "kind": "neck",
+  "tier": 2,
+  "level": 44
+ },
+ {
+  "id": "tar_black_cutlass",
+  "act": "flood",
+  "kind": "blade",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "leviathan_bone_glaive",
+  "act": "flood",
+  "kind": "blade",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "gopher_wood_staff",
+  "act": "flood",
+  "kind": "staff",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "staff_of_the_windows_of_heaven",
+  "act": "flood",
+  "kind": "staff",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "pitch_sealed_coat",
+  "act": "flood",
+  "kind": "chest",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "breastplate_of_the_covenant_rain",
+  "act": "flood",
+  "kind": "chest",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "marsh_wader_leggings",
+  "act": "flood",
+  "kind": "legs",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "greaves_of_the_ark_ramp",
+  "act": "flood",
+  "kind": "legs",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "rain_soaked_hood",
+  "act": "flood",
+  "kind": "head",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "helm_of_the_deep_fountains",
+  "act": "flood",
+  "kind": "head",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "barnacle_bracers",
+  "act": "flood",
+  "kind": "wrist",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "bracers_of_the_forty_days",
+  "act": "flood",
+  "kind": "wrist",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "oilskin_mantle",
+  "act": "flood",
+  "kind": "back",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "cloak_of_the_dove",
+  "act": "flood",
+  "kind": "back",
+  "tier": 2,
+  "level": 56
+ },
+ {
+  "id": "river_pearl_necklace",
+  "act": "flood",
+  "kind": "neck",
+  "tier": 1,
+  "level": 50
+ },
+ {
+  "id": "rainbow_shard_amulet",
+  "act": "flood",
+  "kind": "neck",
+  "tier": 2,
+  "level": 56
+ }
+]

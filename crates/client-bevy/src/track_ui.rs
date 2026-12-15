@@ -1,20 +1,14 @@
 // Copyright (c) 2026 Daniel Bates / Bates LLC. All rights reserved.
 //! Text-level client binding for the beta server track (B05-B08): the new
-//! server messages print into the chat log (and the zone-in banner), and a
-//! set of slash commands sends the new client messages. Windows (board,
-//! raid frames, flight map, friends panel) are a later job; this makes every
-//! feature reachable and visible in the meantime.
+//! server messages print into the chat log (and the zone-in banner). The
+//! slash commands that send the new client messages live in `chatcmd`.
 
-use antediluvia_protocol::{ClientMsg, ServerMsg};
+use antediluvia_protocol::ServerMsg;
 
-use crate::net::NetTx;
 use crate::Session;
 
 fn log(session: &mut Session, line: String) {
-    if session.chat_log.len() >= crate::CHAT_KEEP {
-        session.chat_log.pop_front();
-    }
-    session.chat_log.push_back(line);
+    crate::push_chat(session, line);
 }
 
 /// Show one of the track's server messages. Unknown messages are ignored.
@@ -86,60 +80,4 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session) {
         }
         _ => {}
     }
-}
-
-/// Slash commands for the track. Returns true when `text` was one of them.
-pub(crate) fn slash(text: &str, tx: &NetTx) -> bool {
-    let (cmd, rest) = match text.split_once(' ') {
-        Some((c, r)) => (c, r.trim()),
-        None => (text, ""),
-    };
-    let arg = || rest.to_string();
-    let msg = match (cmd, rest.is_empty()) {
-        ("/board", true) => ClientMsg::QuestBoard,
-        ("/accept", false) => ClientMsg::QuestAccept { id: arg() },
-        ("/turnin", false) => ClientMsg::QuestTurnIn { id: arg() },
-        ("/abandon", false) => ClientMsg::QuestAbandon { id: arg() },
-        ("/raid", true) => ClientMsg::RaidCreate,
-        ("/rinvite", false) => ClientMsg::RaidInvite { player: arg() },
-        ("/raccept", true) => ClientMsg::RaidAccept,
-        ("/rleave", true) => ClientMsg::RaidLeave,
-        ("/rkick", false) => ClientMsg::RaidKick { player: arg() },
-        ("/ra", false) => ClientMsg::RaidChat { text: arg() },
-        ("/join", false) => ClientMsg::ChannelJoin { channel: arg() },
-        ("/leave", false) => ClientMsg::ChannelLeave { channel: arg() },
-        ("/channels", true) => ClientMsg::ChannelList,
-        ("/general" | "/trade" | "/lfg" | "/zone", false) => {
-            ClientMsg::ChannelSay { channel: cmd[1..].to_string(), text: arg() }
-        }
-        ("/w" | "/whisper", false) => {
-            let Some((to, body)) = rest.split_once(' ') else { return true };
-            ClientMsg::Whisper { to: to.to_string(), text: body.trim().to_string() }
-        }
-        ("/friend", false) => ClientMsg::FriendAdd { player: arg() },
-        ("/unfriend", false) => ClientMsg::FriendRemove { player: arg() },
-        ("/ignore", false) => ClientMsg::IgnoreAdd { player: arg() },
-        ("/unignore", false) => ClientMsg::IgnoreRemove { player: arg() },
-        ("/friends", true) => ClientMsg::FriendList,
-        ("/e" | "/emote", false) => {
-            let (emote, target) = match rest.split_once(' ') {
-                Some((e, t)) => (e.to_string(), Some(t.trim().to_string())),
-                None => (arg(), None),
-            };
-            ClientMsg::Emote { emote, target }
-        }
-        ("/who", _) => ClientMsg::Who { filter: (!rest.is_empty()).then(arg) },
-        ("/flights", true) => ClientMsg::FlightList,
-        ("/fly", false) => ClientMsg::FlightTake { node: arg() },
-        ("/release", true) => ClientMsg::ReleaseSpirit,
-        ("/repair", true) => ClientMsg::Repair,
-        ("/gear", true) => ClientMsg::GearInfo,
-        // B10 battleground.
-        ("/bg", true) => ClientMsg::BgQueue,
-        ("/bg", false) if rest == "leave" => ClientMsg::BgLeave,
-        ("/bgbuy", false) => ClientMsg::BgBuy { item: arg() },
-        _ => return false,
-    };
-    tx.send(msg);
-    true
 }

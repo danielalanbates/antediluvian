@@ -31,6 +31,34 @@ pub fn quest_gate(act: Act, tier: u32) -> u32 {
     lo + tier.min(2) * 4
 }
 
+/// Level of the open country at `pos`: the bottom of the act's band at the
+/// inn, its top at the edge of the map. In Eden the Gate of the garden,
+/// where every character starts, counts as a second "inn" (the Gate road
+/// is starting country too). Notice boards post their recommended level on
+/// this curve and legacy quest mobs fight at it (CP-03/CP-04): the farther
+/// from where you started, the harder the land.
+pub fn zone_level(act: Act, pos: glam::Vec2) -> u32 {
+    let (lo, hi) = crate::mobs::act_band(act);
+    let mut dist = pos.length();
+    if act == Act::Eden {
+        dist = dist.min(pos.distance(crate::world::GATE_OF_EDEN));
+    }
+    let frac = (dist / (antediluvia_protocol::WORLD_BOUNDS * 0.9)).clamp(0.0, 1.0);
+    (lo + (frac * (hi - lo) as f32).round() as u32).min(hi)
+}
+
+/// CP-15: XP for content of `content_level` earned at `level`. Full while
+/// the character is at most 3 levels above it, then 20% less for every
+/// further level, never under 10%. Applies to kills and quests.
+pub fn outlevel_xp(xp: u32, level: u32, content_level: u32) -> u32 {
+    if xp == 0 {
+        return 0;
+    }
+    let over = level.saturating_sub(content_level + 3);
+    let pct = 100u32.saturating_sub(20 * over).max(10);
+    ((xp as u64 * pct as u64 / 100) as u32).max(1)
+}
+
 /// Tags of the act's opening quest chain: their first camp spawns just
 /// outside the safe ring instead of anywhere in the zone.
 pub fn starter_tag(act: Act, tag: &str) -> bool {
@@ -108,6 +136,20 @@ mod tests {
         }
         // The old 1.35x curve overflowed u32 well before 60; this one is tiny.
         assert!(xp_to_next(59) < 20_000);
+    }
+
+    #[test]
+    fn outleveled_content_pays_less_down_to_a_tenth() {
+        assert_eq!(outlevel_xp(100, 5, 5), 100);
+        assert_eq!(outlevel_xp(100, 1, 9), 100, "under-levelled is never penalised");
+        assert_eq!(outlevel_xp(100, 8, 5), 100, "+3 is still full");
+        assert_eq!(outlevel_xp(100, 9, 5), 80);
+        assert_eq!(outlevel_xp(100, 10, 5), 60);
+        assert_eq!(outlevel_xp(100, 12, 5), 20);
+        assert_eq!(outlevel_xp(100, 13, 5), 10);
+        assert_eq!(outlevel_xp(100, 60, 1), 10, "floor");
+        assert_eq!(outlevel_xp(3, 60, 1), 1, "never rounds to nothing");
+        assert_eq!(outlevel_xp(0, 60, 1), 0);
     }
 
     #[test]

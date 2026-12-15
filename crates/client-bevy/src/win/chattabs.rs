@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 use super::{Action, Blocks, WinAction, WinState, BORDER, BTN, GOLD, TEXT_DIM};
@@ -72,6 +73,9 @@ impl ChatTab {
 
 /// Which tab a logged line belongs to (every line also shows under All).
 pub fn classify(line: &str) -> ChatTab {
+    if line.starts_with(crate::chatcmd::LOCAL) {
+        return ChatTab::Log;
+    }
     for (prefix, tab) in [
         ("[general] ", ChatTab::General),
         ("[trade] ", ChatTab::Trade),
@@ -106,17 +110,91 @@ pub fn classify(line: &str) -> ChatTab {
     ChatTab::Log
 }
 
-/// The last `n` lines of the log that the tab shows.
-pub fn visible<'a>(log: &'a VecDeque<String>, tab: ChatTab, n: usize) -> Vec<&'a str> {
-    let mut out: Vec<&str> = log
-        .iter()
-        .rev()
-        .filter(|l| tab == ChatTab::All || classify(l) == tab)
-        .take(n)
-        .map(String::as_str)
-        .collect();
-    out.reverse();
-    out
+/// Does the tab show this line? Local feedback (`chatcmd::LOCAL`) shows on
+/// every tab: it answers whatever was just typed, wherever.
+pub fn shows(tab: ChatTab, line: &str) -> bool {
+    tab == ChatTab::All || line.starts_with(crate::chatcmd::LOCAL) || classify(line) == tab
+}
+
+/// A window of the tab's lines: `n` lines ending `below` lines above the
+/// newest (0 = the newest at the bottom). Returns the lines and how many
+/// newer lines sit below them; `below` is clamped so the view stays full.
+pub fn visible_window<'a>(log: &'a VecDeque<String>, tab: ChatTab, n: usize, below: usize) -> (Vec<&'a str>, usize) {
+    let lines: Vec<&str> = log.iter().filter(|l| shows(tab, l)).map(String::as_str).collect();
+    let below = below.min(lines.len().saturating_sub(n));
+    let end = lines.len() - below;
+    (lines[end.saturating_sub(n)..end].to_vec(), below)
+}
+
+/// Lines a scrolled-back view must move up by so it stays on the same text
+/// when `new_lines` lines arrived (only those this tab shows count).
+pub fn anchor_shift(log: &VecDeque<String>, tab: ChatTab, new_lines: u64) -> usize {
+    log.iter().rev().take(new_lines.min(log.len() as u64) as usize).filter(|l| shows(tab, l)).count()
+}
+
+/// Lines one wheel event scrolls the chat by (positive = towards older).
+pub fn wheel_lines(unit: MouseScrollUnit, y: f32, carry: &mut f32) -> isize {
+    *carry += match unit {
+        MouseScrollUnit::Line => y * 3.0,
+        MouseScrollUnit::Pixel => y / 16.0,
+    };
+    let whole = carry.trunc();
+    *carry -= whole;
+    whole as isize
+}
+
+/// Lines shown in the chat panel.
+pub const CHAT_LINES: usize = 8;
+
+/// Chat scrollback (UI-03): the wheel over the chat log, or PageUp /
+/// PageDown, moves through the kept history. A scrolled-back view stays on
+/// its text as new lines arrive; switching tabs returns to the newest.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scroll_chat(
+    mut wheel: EventReader<MouseWheel>,
+    keys: Res<ButtonInput<KeyCode>>,
+    session: Res<Session>,
+    mut st: ResMut<WinState>,
+    panel: Query<&Interaction, With<crate::ui::ChatLogPanel>>,
+    mut carry: Local<f32>,
+    mut seen: Local<(u64, Option<ChatTab>)>,
+) {
+    let total = session.chat_total;
+    if seen.1 != Some(st.chat_tab) {
+        // A new tab starts at its newest line.
+        if seen.1.is_some() && st.chat_scroll != 0 {
+            st.chat_scroll = 0;
+        }
+        seen.1 = Some(st.chat_tab);
+    }
+    if total > seen.0 && st.chat_scroll > 0 {
+        let shift = anchor_shift(&session.chat_log, st.chat_tab, total - seen.0);
+        st.chat_scroll += shift;
+    }
+    seen.0 = total;
+    let over = panel.iter().any(|i| *i != Interaction::None);
+    let mut delta: isize = 0;
+    for w in wheel.read() {
+        if over {
+            delta += wheel_lines(w.unit, w.y, &mut carry);
+        }
+    }
+    if session.builder.is_none() {
+        if keys.just_pressed(KeyCode::PageUp) {
+            delta += CHAT_LINES as isize - 1;
+        }
+        if keys.just_pressed(KeyCode::PageDown) {
+            delta -= CHAT_LINES as isize - 1;
+        }
+    }
+    if delta != 0 {
+        let lines = session.chat_log.iter().filter(|l| shows(st.chat_tab, l)).count();
+        let max = lines.saturating_sub(CHAT_LINES) as isize;
+        let next = (st.chat_scroll as isize + delta).clamp(0, max) as usize;
+        if next != st.chat_scroll {
+            st.chat_scroll = next;
+        }
+    }
 }
 
 /// Typed text as it should be dispatched from a tab: plain text on a channel
@@ -232,11 +310,50 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(visible(&log, ChatTab::All, 8).len(), 5);
-        assert_eq!(visible(&log, ChatTab::Say, 8), ["Abel: one", "Abel: two"]);
-        assert_eq!(visible(&log, ChatTab::Trade, 1), ["[trade] Cain: more"]);
-        assert!(visible(&log, ChatTab::Whisper, 8).is_empty());
-        assert_eq!(visible(&log, ChatTab::All, 2), ["Abel: two", "[trade] Cain: more"]);
+        assert_eq!(visible_window(&log, ChatTab::All, 8, 0).0.len(), 5);
+        assert_eq!(visible_window(&log, ChatTab::Say, 8, 0).0, ["Abel: one", "Abel: two"]);
+        assert_eq!(visible_window(&log, ChatTab::Trade, 1, 0).0, ["[trade] Cain: more"]);
+        assert!(visible_window(&log, ChatTab::Whisper, 8, 0).0.is_empty());
+        assert_eq!(visible_window(&log, ChatTab::All, 2, 0).0, ["Abel: two", "[trade] Cain: more"]);
+    }
+
+    /// Feedback to a typed command shows on whatever tab it was typed on.
+    #[test]
+    fn local_feedback_shows_on_every_tab() {
+        let log: VecDeque<String> = ["[trade] Cain: ore", "> Unknown command /wisper. Type /help."]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for tab in ChatTab::ALL {
+            assert!(visible_window(&log, tab, 8, 0).0.iter().any(|l| l.contains("Unknown command")), "{tab:?}");
+        }
+        assert_eq!(classify("> Usage - /w NAME TEXT"), ChatTab::Log);
+    }
+
+    /// UI-03: the chat scrolls back through history and stays put while
+    /// new lines arrive.
+    #[test]
+    fn chat_scrollback_windows_and_anchoring() {
+        let mut log: VecDeque<String> = (0..20).map(|i| format!("Abel: line {i}")).collect();
+        let (v, below) = visible_window(&log, ChatTab::All, 8, 0);
+        assert_eq!((v.first().copied(), v.last().copied(), below), (Some("Abel: line 12"), Some("Abel: line 19"), 0));
+        let (v, below) = visible_window(&log, ChatTab::All, 8, 5);
+        assert_eq!((v.last().copied(), below), (Some("Abel: line 14"), 5));
+        // Past the oldest line the view clamps, still full.
+        let (v, below) = visible_window(&log, ChatTab::All, 8, 99);
+        assert_eq!((v.len(), v[0], below), (8, "Abel: line 0", 12));
+        // Short logs show what there is.
+        let short: VecDeque<String> = ["Abel: hi".to_string()].into();
+        assert_eq!(visible_window(&short, ChatTab::All, 8, 3), (vec!["Abel: hi"], 0));
+        // Two new lines, one of them on the tab: a Say view moves up by one.
+        log.push_back("Abel: new".into());
+        log.push_back("[trade] Cain: ore".into());
+        assert_eq!(anchor_shift(&log, ChatTab::Say, 2), 1);
+        assert_eq!(anchor_shift(&log, ChatTab::All, 2), 2);
+        let mut carry = 0.0;
+        assert_eq!(wheel_lines(MouseScrollUnit::Line, 1.0, &mut carry), 3);
+        assert_eq!(wheel_lines(MouseScrollUnit::Pixel, 10.0, &mut carry), 0);
+        assert_eq!(wheel_lines(MouseScrollUnit::Pixel, 10.0, &mut carry), 1, "pixels add up");
     }
 
     #[test]

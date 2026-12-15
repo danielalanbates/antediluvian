@@ -124,6 +124,16 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 button(r, "Abandon", Action::Send(vec![ClientMsg::QuestAbandon { id: id.clone() }]), TEXT_DIM);
             });
             text(c, objective_line(def, s), 12.0, if done { GOOD } else { TEXT });
+            if !done && questgen::gen_quest(id).is_none() {
+                let tag = match def.objective {
+                    Objective::Kill { target, .. } => Some(target),
+                    Objective::Collect { source, .. } => Some(source),
+                    _ => None,
+                };
+                if let Some((place, _)) = tag.and_then(|t| questgen::quest_home(def.act, t)) {
+                    text(c, format!("Area: near {place}"), 11.0, TEXT_DIM);
+                }
+            }
             if !compact {
                 text(c, blurb(def.offer, 110), 11.0, TEXT_DIM);
             }

@@ -120,6 +120,15 @@
       // query only works on a page served from localhost: the browser gate.)
       window.ANTEDILUVIA_SERVER = '';
 
+      // Tab targets the next enemy in game. The client lets the browser keep
+      // its own keys (Ctrl+W, F5...), so without this Tab would move focus
+      // off the game canvas and the keyboard would stop reaching it.
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab' && document.activeElement?.tagName === 'CANVAS') {
+          e.preventDefault();
+        }
+      });
+
       // Quote this in bug reports; it names the exact engine build.
       document.getElementById('build').textContent = `build ${BUILD_STAMP}`;
 

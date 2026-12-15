@@ -7,10 +7,14 @@
 use antediluvia_protocol::{BoardQuest, ClientMsg};
 use bevy::prelude::*;
 
-use super::{button, card, pretty, row, text, Action, Ctx, BAD, GOLD, GOOD, TEXT, TEXT_DIM};
+use super::{button, pretty, row, text, Action, Ctx, Tip, BAD, GOLD, GOOD, INSET, TEXT, TEXT_DIM};
 
-/// Most quests listed at once (the window clips beyond that).
-pub const SHOWN: usize = 7;
+/// Characters of the offer text shown on a notice; the rest is in its tooltip.
+pub const OFFER_SHOWN: usize = 90;
+
+/// Most quests listed at once. The body scrolls (UI-03), so this is only a
+/// guard against a runaway list.
+pub const SHOWN: usize = 60;
 
 /// Display order: hand-ins first, then in progress, on offer, locked, done.
 pub fn order(status: &str) -> u8 {
@@ -34,6 +38,15 @@ pub fn status_line(q: &BoardQuest) -> (String, u8) {
     }
 }
 
+/// Hover text of a notice: its title and the whole offer.
+pub fn notice_tip(q: &BoardQuest) -> String {
+    if q.text.is_empty() {
+        q.title.clone()
+    } else {
+        format!("{}\n{}", q.title, q.text)
+    }
+}
+
 fn then_refresh(msg: ClientMsg) -> Action {
     Action::Send(vec![msg, ClientMsg::QuestBoard])
 }
@@ -49,7 +62,14 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     for q in sorted.iter().take(SHOWN) {
         let (line, class) = status_line(q);
         let color = [GOOD, TEXT, TEXT_DIM, BAD][class as usize];
-        card(p, |c| {
+        // A card like `card()`, plus the full offer text on hover (UI-17).
+        p.spawn((
+            Node { flex_direction: FlexDirection::Column, padding: UiRect::all(Val::Px(6.0)), row_gap: Val::Px(2.0), ..default() },
+            BackgroundColor(INSET),
+            Interaction::default(),
+            Tip(notice_tip(q)),
+        ))
+        .with_children(|c| {
             row(c, |r| {
                 text(r, format!("{} ({})", q.title, q.kind), 13.0, if q.status == "done" { TEXT_DIM } else { GOLD });
                 let id = q.id.clone();
@@ -60,6 +80,9 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                     _ => {}
                 }
             });
+            if !q.text.is_empty() {
+                text(c, super::questlog::blurb(&q.text, OFFER_SHOWN), 11.0, TEXT);
+            }
             text(c, line, 11.0, color);
             let mut reward = format!("{} xp, {} gold", q.xp, q.gold);
             if let Some(i) = &q.item {
@@ -101,6 +124,17 @@ mod tests {
         v.sort_by_key(|q| order(&q.status));
         let got: Vec<&str> = v.iter().map(|q| q.status.as_str()).collect();
         assert_eq!(got, ["ready", "active", "available", "locked", "done"]);
+    }
+
+    /// UI-17: the notice shows the start of its offer; the tooltip has it all.
+    #[test]
+    fn offer_text_is_shown_and_kept_whole_in_the_tip() {
+        let mut n = q("available");
+        n.text = "word ".repeat(40).trim().to_string();
+        let shown = crate::win::questlog::blurb(&n.text, OFFER_SHOWN);
+        assert!(shown.ends_with("...") && shown.chars().count() <= OFFER_SHOWN + 3);
+        assert_eq!(notice_tip(&n), format!("T\n{}", n.text));
+        assert_eq!(notice_tip(&q("available")), "T");
     }
 
     #[test]

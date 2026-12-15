@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate assets/data/prices.json (CHUNK C11) from the bestiary.
+"""Generate assets/data/prices.json (CHUNK C11) from the bestiary and the
+act gear pools.
 
 Vendor price per drop item = act-tier base scaled by rarity: the fewer mobs
 that drop an item, the pricier it is. Crafted/quest/vendor staples get
@@ -36,6 +37,12 @@ prices.update({
     "luminous_charm": 180, "lineage_blade": 150, "lineage_mantle": 300,
     "cainite_trophy": 8, "dire_wolf_horn": 500,
 })
+
+# Act gear pools (CP-08, assets/data/gear.json): 10 + 3 x item level, and
+# 1.6x for the second (boss / quest) tier.
+for g in json.load(open(f"{ROOT}/assets/data/gear.json")):
+    p = 10 + 3 * g["level"]
+    prices[g["id"]] = int(round(p * (1.6 if g["tier"] == 2 else 1.0)))
 
 out = f"{ROOT}/assets/data/prices.json"
 json.dump(dict(sorted(prices.items())), open(out, "w"), indent=1)

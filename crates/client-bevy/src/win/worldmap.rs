@@ -123,11 +123,26 @@ pub fn quest_pins(sheet: &CharacterSheet, act: Act) -> Vec<Pin> {
             (Some(_), Objective::Explore { place }) if !ready => out.extend(anchor_pin(place, false)),
             (Some(g), _) => out.extend(anchor_pin(questgen::anchors()[g.anchor].key, ready)),
             (None, _) if def.act == act => {
-                let (x, y) = giver_pos(def.giver);
-                // Authored objectives roam the act; the pin marks who to
-                // return to, and only once there is something to hand in.
                 if ready {
-                    out.push(Pin { x, y, ready, label: title.clone() });
+                    let (x, y) = giver_pos(def.giver);
+                    out.push(Pin { x, y, ready: true, label: title.clone() });
+                } else {
+                    // Single-spawn authored objectives have a fixed POI home
+                    // (`questgen::quest_home`, CONTENT_0.8); pin it so players
+                    // can locate targets on the world map.
+                    let tag = match def.objective {
+                        Objective::Kill { target, .. } => Some(target),
+                        Objective::Collect { source, .. } => Some(source),
+                        _ => None,
+                    };
+                    if let Some((place, pos)) = tag.and_then(|t| questgen::quest_home(act, t)) {
+                        out.push(Pin {
+                            x: pos.x,
+                            y: pos.y,
+                            ready: false,
+                            label: format!("{title} (near {place})"),
+                        });
+                    }
                 }
             }
             _ => {}
@@ -408,5 +423,42 @@ mod tests {
         // Finished: the same pin turns into a hand-in.
         s.quests.insert(g.def.id.into(), g.def.objective.count());
         assert!(quest_pins(&s, a.act)[0].ready);
+    }
+
+    #[test]
+    fn pins_point_at_single_spawn_authored_quest_homes() {
+        let mut s = antediluvia_sim::world::new_character("Tester");
+        let (def, home_name, home_pos) = quests::QUESTS
+            .iter()
+            .find_map(|q| {
+                let tag = match q.objective {
+                    Objective::Kill { target, .. } => target,
+                    Objective::Collect { source, .. } => source,
+                    _ => return None,
+                };
+                questgen::quest_home(q.act, tag).map(|(name, pos)| (q, name, pos))
+            })
+            .expect("at least one authored quest has a fixed quest_home");
+        s.quests.insert(def.id.into(), 0);
+        let pins = quest_pins(&s, def.act);
+        assert_eq!(pins.len(), 1);
+        assert!(!pins[0].ready);
+        assert_eq!((pins[0].x, pins[0].y), (home_pos.x, home_pos.y));
+        assert!(pins[0].label.contains(home_name), "label should name home POI: {:?}", pins[0].label);
+        // Once complete, the pin switches to the giver hand-in.
+        match def.objective {
+            Objective::Collect { item, count, .. } => {
+                for _ in 0..count {
+                    s.inventory.push(item.to_string());
+                }
+            }
+            _ => {
+                s.quests.insert(def.id.into(), def.objective.count());
+            }
+        }
+        let done_pins = quest_pins(&s, def.act);
+        assert_eq!(done_pins.len(), 1);
+        assert!(done_pins[0].ready);
+        assert_eq!((done_pins[0].x, done_pins[0].y), giver_pos(def.giver));
     }
 }

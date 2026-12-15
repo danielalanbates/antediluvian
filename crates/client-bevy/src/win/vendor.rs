@@ -74,15 +74,13 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         if list.is_empty() {
             text(c, "Nothing in your bags the innkeeper wants.", 12.0, TEXT_DIM);
         }
-        for (item, n, price) in list.iter().take(9) {
+        // Every stack: the window scrolls (UI-03).
+        for (item, n, price) in list.iter() {
             row(c, |r| {
                 let name = if *n > 1 { format!("{} x{n}", pretty(item)) } else { pretty(item) };
                 text(r, name, 12.0, layout::rarity_color(durability::rarity_of(item)));
                 button(r, format!("Sell 1  {price}g"), Action::Send(vec![ClientMsg::Sell { item: item.clone() }]), TEXT);
             });
-        }
-        if list.len() > 9 {
-            text(c, format!("...and {} more (right-click items in your bags)", list.len() - 9), 11.0, TEXT_DIM);
         }
     });
     let cost = durability::repair_cost(s);

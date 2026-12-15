@@ -39,6 +39,10 @@ pub fn rarity_of(item: &str) -> Rarity {
         "hearthstone" | "taming_lasso" => return Rarity::Uncommon,
         _ => {}
     }
+    // Act gear pools (CP-08): tier 1 Uncommon, tier 2 Rare, at any level.
+    if let Some(g) = crate::gear::piece(item) {
+        return if g.tier >= 2 { Rarity::Rare } else { Rarity::Uncommon };
+    }
     if let Some(species) = item.strip_prefix("mount:") {
         return if mount_tier(species).0 >= 1.7 { Rarity::Epic } else { Rarity::Rare };
     }
@@ -113,9 +117,15 @@ fn worn_durables(sheet: &CharacterSheet) -> Vec<String> {
 /// Death (hook in `step_zone`): every worn durable piece loses a tenth.
 pub fn on_death(e: &mut Entity) {
     let Some(s) = e.sheet.as_mut() else { return };
+    let mut broke = false;
     for item in worn_durables(s) {
         let max = max_durability(&item);
+        let was = current(s, &item);
         lose(s, &item, (max * DEATH_LOSS_PCT).div_ceil(100));
+        broke |= was > 0 && current(s, &item) == 0;
+    }
+    if broke {
+        crate::world::sync_max_health(e); // CL-18: broken armour adds no health
     }
 }
 
@@ -156,8 +166,10 @@ pub fn wear_armor(e: &mut Entity, tick: u64) {
     if armor.is_empty() {
         return;
     }
-    let pick = &armor[((roll / ARMOR_WEAR_ODDS) % armor.len() as u64) as usize];
-    lose(s, pick, 1);
+    let pick = armor[((roll / ARMOR_WEAR_ODDS) % armor.len() as u64) as usize].clone();
+    if lose(s, &pick, 1) > 0 && current(s, &pick) == 0 {
+        crate::world::sync_max_health(e); // CL-18: broken armour adds no health
+    }
 }
 
 fn point_price(r: Rarity) -> u32 {
@@ -230,6 +242,7 @@ impl World {
         for item in owned {
             s.durability.remove(&item);
         }
+        crate::world::sync_max_health(e); // CL-18: mended armour counts again
         self.gold_sunk += cost as u64;
         Ok(format!("The Innkeeper mends your gear for {cost}g."))
     }

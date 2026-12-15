@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'danielalanbates'
+    # GitHub-hosted Actions compute is disabled by owner directive ("Don't use GitHub compute").
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - name: Auto-merge PR

@@ -17,9 +17,16 @@
 //!   defaults: url="ws://127.0.0.1:8787"; no name opens the character builder
 //!   for a new account (the macOS launcher passes only the account id).
 
+mod account;
 mod atmosphere;
 mod beta;
+mod bgfield;
 mod castbar;
+mod chatcmd;
+mod partyframes;
+mod fct;
+mod nameplates;
+mod targeting;
 mod crowd;
 mod track_ui;
 mod audio;
@@ -62,7 +69,7 @@ use antediluvia_protocol::{
     Act, CharacterSheet, Class, ClientMsg, DevCmd, EntityKind, EntityState, EventKind, ServerMsg,
 };
 use terrain::{build_terrain_mesh, terrain_height};
-use ui::{spawn_ui, update_banner, update_target_frame, update_ui_frames, update_ui_panels, Cooldowns};
+use ui::{spawn_ui, update_action_tips, update_banner, update_target_frame, update_ui_frames, update_ui_panels, Cooldowns};
 use variety::{
     apply_tints, attach_species_parts, formation_color, species_parts_seed, species_stretch,
     species_variation, SpeciesParts, TintCache, TintRig,
@@ -422,6 +429,7 @@ fn main() {
         .add_plugins(shots::ShotsPlugin)
         .add_plugins(perf::PerfPlugin)
         .add_plugins(win::WinPlugin)
+        .add_plugins(bgfield::BgFieldPlugin)
         .add_plugins(beta::BetaPlugin)
         .add_plugins(terrain_material::TerrainMaterialPlugin)
         .init_resource::<lighting::EnvMaps>()
@@ -446,7 +454,7 @@ fn main() {
         .insert_resource(creaturegen::ProcBodyCache::default())
         .insert_resource(face::RestyledFaces::default())
         .insert_resource(look::apply::LookAssets::default())
-        .add_systems(Update, (face::restyle_faces, update_name_labels, grass::update_far_grass))
+        .add_systems(Update, (face::restyle_faces, nameplates::update_name_labels, grass::update_far_grass))
         .insert_resource(grass::FarGrass::default())
         // Systems that graft children onto (or insert into) rig entities found
         // by query. In Update they could queue work on an entity the snapshot
@@ -469,6 +477,22 @@ fn main() {
         .add_event::<CombatEvt>()
         .add_systems(Startup, castbar::spawn_cast_bar)
         .add_systems(Update, castbar::update_cast_bar)
+        // Action bar (UI-05/10/12) and the HUD fit for small screens.
+        .add_systems(
+            Update,
+            (
+                ui::bar_clicks,
+                ui::update_bar_state,
+                ui::fit_hud,
+                targeting::tab_key,
+                // After every way the target can change this frame (B2-4).
+                targeting::sync_target.after(targeting::tab_key).after(mouse_click_attack).after(receive_from_server),
+                menu::menu_scroll,
+                partyframes::update,
+            ),
+        )
+        .init_resource::<fct::FctQueue>()
+        .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, crowd::log_crowd)
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient))
         .add_systems(
@@ -502,6 +526,7 @@ fn main() {
                 update_vfx,
                 pulse_inn_ring,
                 update_ui_frames,
+                update_action_tips,
                 update_target_frame,
                 update_banner,
                 update_ui_panels,
@@ -519,6 +544,7 @@ fn main() {
                 smooth_motion,
             ),
         )
+        .add_systems(Update, update_hit_flinch.after(smooth_motion))
         .run();
 }
 
@@ -559,10 +585,55 @@ struct RigClips {
     run: Handle<AnimationClip>,
     attack: Handle<AnimationClip>,
     death: Handle<AnimationClip>,
+    hit: Option<Handle<AnimationClip>>,
+    cast: Option<Handle<AnimationClip>>,
+}
+
+/// Short procedural hit-reaction impulse applied to an entity's model child on
+/// `EventKind::Hit` (B2-6): gives instant visual feedback on every entity,
+/// including wildlife and procedurally generated creatures without a hit clip.
+#[derive(Component)]
+struct HitFlinch {
+    started: f32,
+}
+
+const FLINCH_SECS: f32 = 0.22;
+
+/// Pure recoil curve for [`HitFlinch`]: returns `(pitch_rad, scale_mul)`.
+/// Peaks fast at ~25% of [`FLINCH_SECS`] then eases back to neutral.
+fn flinch_curve(elapsed: f32) -> (f32, Vec3) {
+    if elapsed <= 0.0 || elapsed >= FLINCH_SECS {
+        return (0.0, Vec3::ONE);
+    }
+    let t = elapsed / FLINCH_SECS;
+    let env = if t < 0.25 {
+        t / 0.25
+    } else {
+        1.0 - (t - 0.25) / 0.75
+    };
+    let pitch = -0.22 * env;
+    let squash = Vec3::new(1.0 + 0.08 * env, 1.0 - 0.08 * env, 1.0 + 0.08 * env);
+    (pitch, squash)
+}
+
+/// Optional `(hit, cast)` glTF animation indices for a rig asset (B2-6).
+fn extra_clips(file: &str) -> (Option<usize>, Option<usize>) {
+    if file.starts_with("models/characters/") {
+        // KayKit Adventurers: 34 = Hit_A, 62 = Spellcast_Shoot.
+        (Some(34), Some(62))
+    } else if file.starts_with("models/enemies/Skeleton_") {
+        // KayKit Skeletons: 38 = Hit_A, 77 = Spellcast_Shoot.
+        (Some(38), Some(77))
+    } else if file.starts_with("models/humanoids/") {
+        // Quaternius Ultimate Animated Characters: 6 = RecieveHit.
+        (Some(6), None)
+    } else {
+        (None, None)
+    }
 }
 
 /// A `ServerMsg::Event` forwarded out of the network drain for the animation
-/// systems (remote swings, casts, deaths).
+/// systems (remote swings, casts, hits, deaths).
 #[derive(Event)]
 struct CombatEvt {
     kind: EventKind,
@@ -579,6 +650,8 @@ struct RigAnim {
     run: AnimationNodeIndex,
     attack: AnimationNodeIndex,
     death: AnimationNodeIndex,
+    hit: Option<AnimationNodeIndex>,
+    cast: Option<AnimationNodeIndex>,
 }
 
 /// On a character's root: movement-derived animation state. `rig` points at
@@ -622,8 +695,11 @@ pub struct Session {
     pub act: Act,
     /// Full character sheet from the server (replaces old `hud` string).
     pub sheet: Option<CharacterSheet>,
-    /// Rolling chat / notice log (last ~24 lines kept).
+    /// Rolling chat / notice log (last `CHAT_KEEP` lines kept).
     pub chat_log: VecDeque<String>,
+    /// Lines ever pushed into `chat_log`: lets the scrolled-back chat stay
+    /// put while new lines arrive (the log itself drops its oldest).
+    pub chat_total: u64,
     /// Current text being typed (Enter-to-chat).
     pub chat_input: String,
     /// True while the chat input bar is focused.
@@ -634,6 +710,8 @@ pub struct Session {
     pub target: Option<(String, i32, i32)>,
     /// Entity id of the current target (for targeted actions like Tame).
     pub target_id: Option<u64>,
+    /// Living enemies near the player, nearest first (Tab / click targeting).
+    pub enemies: Vec<targeting::Cand>,
     /// Big centered announcement (text, seconds remaining).
     pub banner: Option<(String, f32)>,
     /// Account id this session logs in with (C13 re-login from builder);
@@ -650,6 +728,8 @@ pub struct Session {
     pub dev_input: Option<String>,
     /// Current party roster (P1); empty = not in a party.
     pub party: Vec<String>,
+    /// The other members with health from the latest snapshot (B2-5).
+    pub party_view: Vec<partyframes::Member>,
     /// Ability cooldowns as told by the server (B03): id -> (start, end) in
     /// client seconds. Drives the action-bar sweep.
     pub ability_cd: std::collections::HashMap<String, (f32, f32)>,
@@ -662,6 +742,18 @@ pub struct Session {
 pub use look::builder::Builder;
 
 impl Session {
+    /// Login accepted: adopt the character the server sent. Until now `name`
+    /// held whatever the launcher passed (usually the account id); own
+    /// whispers are recognised by it, so it must become the real name.
+    pub fn on_welcome(&mut self, entity_id: u64, character: &CharacterSheet, is_dev: bool) {
+        self.is_dev = is_dev;
+        self.my_id = Some(entity_id);
+        self.class = character.class;
+        self.builder = None;
+        self.login_error = None;
+        self.name = character.name.clone();
+    }
+
     /// A text field owns the keyboard: chat line, dev console or the
     /// character builder's name. Game keys (move, talk, mount, tame, bar)
     /// must not fire while this is true.
@@ -679,11 +771,13 @@ impl Default for Session {
             act: Act::Eden,
             sheet: None,
             chat_log: VecDeque::with_capacity(24),
+            chat_total: 0,
             chat_input: String::new(),
             chat_active: false,
             time_of_day: 0.5,
             target: None,
             target_id: None,
+            enemies: Vec::new(),
             account_id: String::new(),
             login_error: None,
             is_dev: false,
@@ -691,6 +785,7 @@ impl Default for Session {
             banner: None,
             builder: None,
             party: Vec::new(),
+            party_view: Vec::new(),
             ability_cd: std::collections::HashMap::new(),
             gcd: (0.0, 0.0),
             cast: None,
@@ -862,11 +957,11 @@ fn rig_for(e: &EntityState) -> (&'static str, [usize; 4], f32) {
                 Some("hunter") => ("models/characters/Rogue.glb", 1),
                 Some("priest") => ("models/characters/Knight.glb", 62),
                 Some("mage") => ("models/characters/Mage.glb", 62),
-                // B09 classes reuse the four adventurer rigs until they get
-                // art of their own (attack clip: 1 = slice, 8 = chop, 62 = cast).
-                Some("wanderer") => ("models/characters/Rogue.glb", 1),
+                // B09 classes use distinct adventurer silhouettes (attack clip:
+                // 1 = slice, 8 = chop, 62 = cast).
+                Some("wanderer") => ("models/characters/Rogue_Hooded.glb", 1),
                 Some("herald") => ("models/characters/Knight.glb", 8),
-                Some("warden") => ("models/characters/Mage.glb", 62),
+                Some("warden") => ("models/characters/Barbarian.glb", 62),
                 Some("occultist") => ("models/characters/Mage.glb", 62),
                 _ => ("models/characters/Knight.glb", 1),
             };
@@ -1034,11 +1129,6 @@ const BAR_KEYS: [KeyCode; antediluvia_sim::abilities::BAR_SLOTS] = [
     KeyCode::Digit9,
     KeyCode::Digit0,
 ];
-
-/// Parse a class name as typed (`/class warden`).
-fn class_from_str(s: &str) -> Option<Class> {
-    Class::ALL.into_iter().find(|c| c.as_str() == s.trim().to_lowercase())
-}
 
 // ─── Props / scenery ─────────────────────────────────────────────────────────
 
@@ -1900,11 +1990,14 @@ fn spawn_visual(
             if let Some(l) = player_look {
                 stretch = look::body_scale(l);
             }
+            let (i_hit, i_cast) = extra_clips(file);
             let clips = RigClips {
                 idle: asset_server.load(GltfAssetLabel::Animation(i_idle).from_asset(file)),
                 run: asset_server.load(GltfAssetLabel::Animation(i_run).from_asset(file)),
                 attack: asset_server.load(GltfAssetLabel::Animation(i_attack).from_asset(file)),
                 death: asset_server.load(GltfAssetLabel::Animation(i_death).from_asset(file)),
+                hit: i_hit.map(|i| asset_server.load(GltfAssetLabel::Animation(i).from_asset(file))),
+                cast: i_cast.map(|i| asset_server.load(GltfAssetLabel::Animation(i).from_asset(file))),
             };
             let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(file));
             let mut m = Entity::PLACEHOLDER;
@@ -1998,14 +2091,7 @@ fn spawn_visual(
     if let Some(colour) = crowd::name_plate(e.kind, is_me, cheap) {
         if let Some(name) = e.name.as_deref() {
             let height = if e.kind == EntityKind::Npc { NAME_HEIGHT } else { PLAYER_NAME_HEIGHT };
-            commands.spawn((
-                Text::new(name),
-                TextFont { font_size: 15.0, ..default() },
-                TextColor(colour),
-                Node { position_type: PositionType::Absolute, ..default() },
-                Visibility::Hidden,
-                NameLabel { root, chars: name.chars().count() as f32, height },
-            ));
+            nameplates::spawn_plate(commands, root, name, colour, height);
         }
     }
 
@@ -2016,58 +2102,10 @@ fn spawn_visual(
     Mirrored { root, model, bar_fill, mount_model: None, dying_until: 0.0, lod_cheap }
 }
 
-/// Screen-space name label pinned above a world entity.
-#[derive(Component)]
-struct NameLabel {
-    root: Entity,
-    chars: f32,
-    /// Height above the root where the name floats.
-    height: f32,
-}
-
 /// Height above the root where NPC names float (above the rig's head).
 const NAME_HEIGHT: f32 = 80.0;
 /// Player names sit just above the health bar.
 const PLAYER_NAME_HEIGHT: f32 = BAR_HEIGHT + 14.0;
-/// Past this camera distance names are hidden, as in WoW.
-const NAME_RANGE: f32 = 900.0;
-
-/// Pin each label over its entity; despawn labels whose entity is gone.
-fn update_name_labels(
-    mut commands: Commands,
-    mut labels: Query<(Entity, &NameLabel, &mut Node, &mut Visibility)>,
-    roots: Query<&GlobalTransform>,
-    cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-) {
-    let Ok((camera, cam_xf)) = cam.get_single() else { return };
-    for (ent, label, mut node, mut vis) in &mut labels {
-        let Ok(root) = roots.get(label.root) else {
-            commands.entity(ent).despawn_recursive();
-            continue;
-        };
-        let world = root.translation() + Vec3::Y * label.height;
-        let near = world.distance(cam_xf.translation()) < NAME_RANGE;
-        match camera.world_to_viewport(cam_xf, world) {
-            Ok(p) if near => {
-                // ~7.5 px per glyph at 15 px: centre the text on the head.
-                let (l, t) = (Val::Px((p.x - label.chars * 3.8).round()), Val::Px((p.y - 10.0).round()));
-                if node.left != l || node.top != t {
-                    node.left = l;
-                    node.top = t;
-                }
-                if *vis != Visibility::Inherited {
-                    *vis = Visibility::Inherited;
-                }
-            }
-            _ => {
-                if *vis != Visibility::Hidden {
-                    *vis = Visibility::Hidden;
-                }
-            }
-        }
-    }
-}
-
 /// "chasm_fiend" → "Chasm Fiend" for the target frame.
 fn prettify_tag(tag: &str) -> String {
     tag.split('_')
@@ -2087,11 +2125,12 @@ fn prettify_tag(tag: &str) -> String {
 pub(crate) const CHAT_KEEP: usize = 200;
 
 /// Push a line into the rolling chat log, keeping at most `CHAT_KEEP` entries.
-fn push_chat(session: &mut Session, line: String) {
+pub(crate) fn push_chat(session: &mut Session, line: String) {
     if session.chat_log.len() >= CHAT_KEEP {
         session.chat_log.pop_front();
     }
     session.chat_log.push_back(line);
+    session.chat_total += 1;
 }
 
 /// Drain server messages, reconcile the entity set, update the HUD.
@@ -2111,6 +2150,7 @@ fn receive_from_server(
     loadouts: Query<&Loadout>,
     ground: Res<GroundDetail>,
     mut wins: ResMut<win::WinState>,
+    mut fct_q: ResMut<fct::FctQueue>,
 ) {
     // Rebuild the terrain when the character's act changes (login or travel).
     let set_act = |commands: &mut Commands,
@@ -2131,11 +2171,7 @@ fn receive_from_server(
     while let Ok(msg) = rx.0.try_recv() {
         match msg {
             ServerMsg::Welcome { entity_id, character, is_dev } => {
-                session.is_dev = is_dev;
-                session.my_id = Some(entity_id);
-                session.class = character.class;
-                session.builder = None;
-                session.login_error = None;
+                session.on_welcome(entity_id, &character, is_dev);
                 // The browser gate (scripts/web_gate.py) reads this line.
                 info!("[beta] in world as {}", character.name);
                 set_act(&mut commands, &mut session, &mut meshes, &mut materials, character.act);
@@ -2186,8 +2222,8 @@ fn receive_from_server(
                 session.time_of_day = time_of_day;
                 latest = Some(entities);
             }
-            ServerMsg::GuildInfo { name, members } => {
-                push_chat(&mut session, format!("<{name}>: {}", members.join(", ")));
+            msg @ ServerMsg::GuildInfo { .. } => {
+                win::on_server_msg(msg, &mut session, &mut wins);
             }
             ServerMsg::PartyInfo { members } => {
                 session.party = members.clone();
@@ -2196,9 +2232,6 @@ fn receive_from_server(
                 } else {
                     push_chat(&mut session, format!("Party: {}", members.join(", ")));
                 }
-            }
-            ServerMsg::Auctions { listings } => {
-                push_chat(&mut session, format!("{} auction lots", listings.len()));
             }
             ServerMsg::Event { kind, src, dst, .. } => {
                 // Claim the corpse-linger NOW, not in `apply_combat_events`.
@@ -2228,10 +2261,16 @@ fn receive_from_server(
                 if !was_cast {
                     session.gcd = (now, now + 1.0);
                 }
-                wins.on_ability(&ability, now); // buff icons
                 session.ability_cd.insert(ability, (now, now + cooldown));
             }
-            ServerMsg::Pong => {}
+            // Auras on us or on what we hit (B2-3).
+            ServerMsg::Auras { entity, auras } => wins.set_auras(entity, auras, time.elapsed_secs()),
+            // Floating combat text (B2-2).
+            ServerMsg::CombatText { src, dst, amount, flags } => {
+                fct_q.0.push(fct::Pending { src, dst, amount, flags });
+            }
+            // Answer to the heartbeat (net.rs, B2-1).
+            ServerMsg::Pong => debug!("[net] heartbeat answered"),
             // beta-server-track (B05-B08): windows where there is one,
             // chat text for the rest.
             other => win::on_server_msg(other, &mut session, &mut wins),
@@ -2248,25 +2287,28 @@ fn receive_from_server(
         if let Some((mx, my)) = me_pos {
             entities.sort_by(|a, b| crowd::dist2(a, mx, my).total_cmp(&crowd::dist2(b, mx, my)));
         }
-        let nearest = me_pos.and_then(|(mx, my)| {
-            entities
+        // Target (UI-16): living enemies within the sticky range, nearest
+        // first; the current target is kept while it lives and stays near.
+        session.enemies = me_pos.map_or_else(Vec::new, |(mx, my)| {
+            let mut v: Vec<targeting::Cand> = entities
                 .iter()
                 .filter(|e| e.kind == EntityKind::Enemy && e.health > 0)
-                .map(|e| {
-                    let d = (e.x - mx).hypot(e.y - my);
-                    (d, e)
+                .map(|e| (e, (e.x - mx).hypot(e.y - my)))
+                .filter(|(_, dist)| *dist <= targeting::STICKY_RANGE)
+                .map(|(e, dist)| targeting::Cand {
+                    id: e.id,
+                    dist,
+                    label: e.name.clone().unwrap_or_else(|| prettify_tag(e.tag.as_deref().unwrap_or("Creature"))),
+                    hp: e.health,
+                    max: e.max_health,
                 })
-                .filter(|(d, _)| *d <= 420.0)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, e)| e)
+                .collect();
+            v.sort_by(|a, b| a.dist.total_cmp(&b.dist));
+            v
         });
-        session.target_id = nearest.map(|e| e.id);
-        session.target = nearest.map(|e| {
-            let label = e.name.clone().unwrap_or_else(|| {
-                prettify_tag(e.tag.as_deref().unwrap_or("Creature"))
-            });
-            (label, e.health, e.max_health)
-        });
+        session.party_view = partyframes::party_rows(&session.party, &session.name, &entities);
+        let pick = targeting::pick_target(session.target_id, &session.enemies);
+        targeting::set_target(&mut session, pick);
         let mut seen: HashSet<u64> = HashSet::with_capacity(entities.len());
         let mut map_updates: Vec<(u64, Option<Entity>)> = Vec::new();
         // Crowd LOD is re-judged every snapshot: a stand-in that must change
@@ -2648,8 +2690,13 @@ fn dev_autocmd(
             for m in wins.autocmd(arg, session.act) {
                 tx.send(m);
             }
+        } else if line == "tab" {
+            // The Tab key (UI-16), for windowless runs.
+            let next = targeting::tab_target(session.target_id, &session.enemies);
+            targeting::set_target(&mut session, next);
         } else if line.starts_with('/') {
-            dispatch_chat_line(&line, &tx);
+            let feedback = dispatch_chat_line(&line, &tx);
+            push_local(&mut session, feedback);
         } else {
             dispatch_dev_line(&line, &tx);
         }
@@ -2674,7 +2721,8 @@ fn chat_input(
             let text = session.chat_input.trim().to_string();
             if !text.is_empty() {
                 // On a channel tab, plain text goes to that channel.
-                dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx);
+                let feedback = dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx);
+                push_local(&mut session, feedback);
             }
             session.chat_input.clear();
             session.chat_active = false;
@@ -2714,122 +2762,40 @@ fn chat_input(
     }
 }
 
-/// Parse one chat line and emit the matching `ClientMsg`. Split out of
-/// `chat_input` so the scripted driver (`ANTEDILUVIA_AUTOCMD`) can exercise
-/// every slash command without synthesising keystrokes — GUI keystroke
-/// injection is unsafe here, it lands in whatever window happens to be focused.
-pub fn dispatch_chat_line(text: &str, tx: &NetTx) {
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
+/// Parse one chat line, send what it sends, and return the local feedback to
+/// print (usage, "Unknown command", `/help`). Split out of `chat_input` so the
+/// scripted driver (`ANTEDILUVIA_AUTOCMD`) can exercise every slash command
+/// without synthesising keystrokes — GUI keystroke injection is unsafe here,
+/// it lands in whatever window happens to be focused. The parsing itself is
+/// `chatcmd::parse` (pure, unit-tested).
+pub fn dispatch_chat_line(text: &str, tx: &NetTx) -> Option<String> {
+    let out = chatcmd::parse(text);
+    for m in out.send {
+        tx.send(m);
     }
-    {
-        {
-                // Slash commands (P1): party management from the chat box.
-                if track_ui::slash(&text, tx) {
-                    // beta-server-track commands (boards, raid, channels, ...).
-                } else if let Some(id) = text.strip_prefix("/cast ") {
-                    // /cast <ability_id> - same as pressing its bar key (B03).
-                    tx.send(ClientMsg::Cast { ability: id.trim().to_string() });
-                } else if let Some(name) = text.strip_prefix("/class ") {
-                    // /class <name> - one-time pick for a classless character.
-                    if let Some(class) = class_from_str(name) {
-                        tx.send(ClientMsg::SelectClass { class });
-                    }
-                } else if let Some(name) = text.strip_prefix("/party ") {
-                    tx.send(ClientMsg::PartyInvite { player: name.trim().to_string() });
-                } else if text == "/paccept" {
-                    tx.send(ClientMsg::PartyAccept);
-                } else if text == "/pleave" {
-                    tx.send(ClientMsg::PartyLeave);
-                } else if let Some(it) = text.strip_prefix("/bank ") {
-                    tx.send(ClientMsg::BankDeposit { item: it.trim().to_string() });
-                } else if let Some(it) = text.strip_prefix("/unbank ") {
-                    tx.send(ClientMsg::BankWithdraw { item: it.trim().to_string() });
-                } else if let Some(n) = text.strip_prefix("/bankgold ") {
-                    if let Ok(a) = n.trim().parse::<i64>() {
-                        tx.send(ClientMsg::BankGold { amount: a });
-                    }
-                } else if let Some(n) = text.strip_prefix("/unbankgold ") {
-                    if let Ok(a) = n.trim().parse::<i64>() {
-                        tx.send(ClientMsg::BankGold { amount: -a });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/give ") {
-                    // /give <player> <item>
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(it)) = (parts.next(), parts.next()) {
-                        tx.send(ClientMsg::TradeGive { player: p2.to_string(), item: it.trim().to_string() });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/givegold ") {
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(Ok(a))) = (parts.next(), parts.next().map(|n| n.trim().parse::<u32>())) {
-                        tx.send(ClientMsg::TradeGold { player: p2.to_string(), amount: a });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/mail ") {
-                    // /mail <player> <item>  |  /mailgold <player> <n>
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(it)) = (parts.next(), parts.next()) {
-                        tx.send(ClientMsg::MailSend { to: p2.to_string(), item: Some(it.trim().to_string()), gold: 0 });
-                    }
-                } else if let Some(rest) = text.strip_prefix("/mailgold ") {
-                    let mut parts = rest.trim().splitn(2, ' ');
-                    if let (Some(p2), Some(Ok(a))) = (parts.next(), parts.next().map(|n| n.trim().parse::<u32>())) {
-                        tx.send(ClientMsg::MailSend { to: p2.to_string(), item: None, gold: a });
-                    }
-                } else if text == "/mailcheck" {
-                    tx.send(ClientMsg::MailCheck);
-                } else if text == "/sethome" {
-                    tx.send(ClientMsg::SetHome);
-                // ── Guild ────────────────────────────────────────────────
-                // These existed in the protocol but had no chat binding, so
-                // no player could reach guilds, the auction house, duels,
-                // lineage choice or the PvP opt-in at all.
-                } else if let Some(n) = text.strip_prefix("/guild ") {
-                    tx.send(ClientMsg::GuildCreate { name: n.trim().to_string() });
-                } else if let Some(p2) = text.strip_prefix("/ginvite ") {
-                    tx.send(ClientMsg::GuildInvite { player: p2.trim().to_string() });
-                } else if text == "/gaccept" {
-                    tx.send(ClientMsg::GuildAccept);
-                } else if text == "/gleave" {
-                    tx.send(ClientMsg::GuildLeave);
-                } else if let Some(m) = text.strip_prefix("/g ") {
-                    tx.send(ClientMsg::GuildChat { text: m.trim().to_string() });
-                // ── Auction house ────────────────────────────────────────
-                } else if text == "/ah" {
-                    tx.send(ClientMsg::AuctionBrowse);
-                } else if let Some(rest) = text.strip_prefix("/ahsell ") {
-                    // /ahsell <item> <price>
-                    let mut parts = rest.trim().rsplitn(2, ' ');
-                    if let (Some(Ok(price)), Some(item)) =
-                        (parts.next().map(|p| p.trim().parse::<u32>()), parts.next())
-                    {
-                        tx.send(ClientMsg::AuctionList {
-                            item: item.trim().to_string(),
-                            price,
-                        });
-                    }
-                } else if let Some(id) = text.strip_prefix("/ahbuy ") {
-                    if let Ok(id) = id.trim().parse::<i64>() {
-                        tx.send(ClientMsg::AuctionBuy { id });
-                    }
-                // ── PvP opt-in, duels, lineage ───────────────────────────
-                } else if text == "/pvp" {
-                    tx.send(ClientMsg::TogglePvp);
-                } else if let Some(p2) = text.strip_prefix("/duel ") {
-                    tx.send(ClientMsg::Duel { player: p2.trim().to_string() });
-                } else if text == "/duelaccept" {
-                    tx.send(ClientMsg::DuelAccept);
-                } else if let Some(f) = text.strip_prefix("/lineage ") {
-                    tx.send(ClientMsg::ChooseFaction { faction: f.trim().to_string() });
-                } else {
-                    tx.send(ClientMsg::Chat { text });
-                }
-        }
+    out.local
+}
+
+/// Print `dispatch_chat_line` feedback into the chat log, one entry per line,
+/// marked as local so every chat tab shows it.
+fn push_local(session: &mut Session, feedback: Option<String>) {
+    for line in feedback.iter().flat_map(|f| f.lines()) {
+        push_chat(session, format!("{}{line}", chatcmd::LOCAL));
     }
+}
+
+/// Does the camera get this mouse input? A drag that began over the UI
+/// (a window, the HUD, the menu) belongs to the UI for its whole length, and
+/// the wheel belongs to whatever UI is under the pointer (UI-06).
+fn camera_owns_mouse(drag_started_on_ui: bool, pointer_on_ui: bool, menu_open: bool) -> (bool, bool) {
+    let drag = !drag_started_on_ui && !menu_open;
+    let wheel = !pointer_on_ui && !menu_open;
+    (drag, wheel)
 }
 
 /// WoW-style third-person camera: right-drag orbits, wheel zooms, always
 /// looking at the player.
+#[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     buttons: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<MouseMotion>,
@@ -2837,14 +2803,22 @@ fn orbit_camera(
     mut orbit: ResMut<Orbit>,
     mut cam: Query<&mut Transform, (With<MainCamera>, Without<PlayerTag>)>,
     player: Query<&Transform, With<PlayerTag>>,
+    wins: Res<win::WinState>,
+    menu_open: Res<menu::MenuOpen>,
+    mut drag_on_ui: Local<bool>,
 ) {
+    if buttons.get_just_pressed().next().is_some() {
+        *drag_on_ui = wins.pointer_busy || menu_open.0;
+    }
+    let (drag_ok, wheel_ok) = camera_owns_mouse(*drag_on_ui, wins.pointer_busy, menu_open.0);
     // Press-and-drag with ANY button orbits both axes — WoW-style. Left is
     // included because on a trackpad a plain press-drag is the natural gesture
     // and right-drag is awkward; a left press that doesn't travel far is
     // treated as a click (attack) by `mouse_click_attack` instead.
-    if buttons.pressed(MouseButton::Left)
-        || buttons.pressed(MouseButton::Right)
-        || buttons.pressed(MouseButton::Middle)
+    if drag_ok
+        && (buttons.pressed(MouseButton::Left)
+            || buttons.pressed(MouseButton::Right)
+            || buttons.pressed(MouseButton::Middle))
     {
         for m in motion.read() {
             orbit.yaw -= m.delta.x * 0.005;
@@ -2856,6 +2830,9 @@ fn orbit_camera(
     // Trackpad: two-finger swipe. Horizontal turns the camera (standard),
     // vertical zooms. Pixel-unit scrolls (trackpad) are small, so scale up.
     for w in wheel.read() {
+        if !wheel_ok {
+            continue; // scrolls the window / chat under the pointer instead
+        }
         let k = match w.unit {
             bevy::input::mouse::MouseScrollUnit::Line => (1.0, 30.0),
             bevy::input::mouse::MouseScrollUnit::Pixel => (0.02, 1.2),
@@ -2903,12 +2880,23 @@ fn attach_rigs(
         let Some(rig_ent) = rig_ent else { continue };
         let Ok(rc) = clips.get(rig_ent) else { continue };
 
-        let (graph, nodes) = AnimationGraph::from_clips([
+        let mut clip_list = vec![
             rc.idle.clone(),
             rc.run.clone(),
             rc.attack.clone(),
             rc.death.clone(),
-        ]);
+        ];
+        let hit_idx = rc.hit.as_ref().map(|h| {
+            let idx = clip_list.len();
+            clip_list.push(h.clone());
+            idx
+        });
+        let cast_idx = rc.cast.as_ref().map(|c| {
+            let idx = clip_list.len();
+            clip_list.push(c.clone());
+            idx
+        });
+        let (graph, nodes) = AnimationGraph::from_clips(clip_list);
         let mut transitions = AnimationTransitions::new();
         transitions.play(&mut player, nodes[0], Duration::ZERO).repeat();
         // The scene can be despawned (AoI cull / zone travel) in the same frame
@@ -2922,6 +2910,8 @@ fn attach_rigs(
             run: nodes[1],
             attack: nodes[2],
             death: nodes[3],
+            hit: hit_idx.map(|i| nodes[i]),
+            cast: cast_idx.map(|i| nodes[i]),
         });
     }
 }
@@ -2958,22 +2948,36 @@ fn animate_movement(
     }
 }
 
-/// Play the local player's attack animation as a one-shot when an attack or
-/// cast key is pressed. (Remote attacks aren't evented by the server yet —
-/// documented as art-chunk follow-up work.)
+/// Play the local player's attack/cast animation immediately when an action-bar
+/// ability key (1-9, 0) is pressed (never on Space/jump or while typing).
 fn trigger_attack_anim(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    session: Res<Session>,
     mut me: Query<&mut Mover, With<PlayerTag>>,
     rigs: Query<&RigAnim>,
     mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
     mut commands: Commands,
     mut audio: ResMut<AudioAssets>,
 ) {
-    let swung = keys.just_pressed(KeyCode::Space)
-        || keys.just_pressed(KeyCode::Digit1)
-        || keys.just_pressed(KeyCode::Digit2);
-    if !swung {
+    if session.chat_active || session.builder.is_some() || session.dev_input.is_some() {
+        return;
+    }
+    let primary = keys.just_pressed(KeyCode::Digit1);
+    let ability = [
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::Digit0,
+    ]
+    .into_iter()
+    .any(|k| keys.just_pressed(k));
+    if !primary && !ability {
         return;
     }
     // UI click for the bar press itself (C12).
@@ -2981,7 +2985,8 @@ fn trigger_attack_anim(
     let Ok(mut mv) = me.get_single_mut() else { return };
     let Ok(rig) = rigs.get(mv.rig) else { return };
     let Ok((mut player, mut trans)) = players.get_mut(rig.player) else { return };
-    trans.play(&mut player, rig.attack, Duration::from_millis(40));
+    let node = if ability { rig.cast.unwrap_or(rig.attack) } else { rig.attack };
+    trans.play(&mut player, node, Duration::from_millis(40));
     mv.attack_until = time.elapsed_secs() + 0.7;
 }
 
@@ -3003,10 +3008,14 @@ fn mouse_click_attack(
     mut drag: ResMut<LeftDrag>,
     mut cooldowns: ResMut<Cooldowns>,
     time: Res<Time>,
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     menu_open: Res<menu::MenuOpen>,
     tx: Res<NetTx>,
     wins: Res<win::WinState>,
+    map: Res<EntityMap>,
+    roots: Query<&GlobalTransform>,
+    cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    windows: Query<&Window>,
 ) {
     // The character builder, menu, and chat own the input while they're up;
     // so does a window under the pointer (a click on a button is not a swing).
@@ -3025,6 +3034,22 @@ fn mouse_click_attack(
         motion.clear();
     }
     if buttons.just_released(MouseButton::Left) && drag.travel < CLICK_SLOP {
+        // A click on an enemy also selects it (UI-16).
+        let cursor = windows.iter().next().and_then(|w| w.cursor_position());
+        if let (Some(cursor), Ok((camera, cam_xf))) = (cursor, cam.get_single()) {
+            let on_screen: Vec<(u64, Vec2)> = session
+                .enemies
+                .iter()
+                .filter_map(|e| {
+                    let root = roots.get(map.0.get(&e.id)?.root).ok()?;
+                    let p = camera.world_to_viewport(cam_xf, root.translation() + Vec3::Y * 30.0).ok()?;
+                    Some((e.id, p))
+                })
+                .collect();
+            if let Some(id) = targeting::pick_on_screen(cursor, &on_screen) {
+                targeting::set_target(&mut session, Some(id));
+            }
+        }
         tx.send(ClientMsg::Attack);
         cooldowns.trigger(0, time.elapsed_secs());
     }
@@ -3133,9 +3158,28 @@ fn apply_combat_events(
             }
             EventKind::Attack => {}
         }
-        if session.my_id == Some(ev.src)
-            && matches!(ev.kind, EventKind::Attack | EventKind::Cast)
-        {
+        // B2-6: Hit reactions apply to `ev.dst` (including the local player).
+        if ev.kind == EventKind::Hit {
+            if let Some(dst_id) = ev.dst {
+                if let Some(m) = map.0.get(&dst_id) {
+                    if let Some(model_ent) = m.model {
+                        commands.entity(model_ent).try_insert(HitFlinch { started: now });
+                    }
+                    if let Ok(mut mv) = movers.get_mut(m.root) {
+                        // Never interrupt an active swing, cast, or death clip.
+                        if now >= mv.attack_until {
+                            if let Ok(rig) = rigs.get(mv.rig) {
+                                if let Some(hit_node) = rig.hit {
+                                    if let Ok((mut player, mut trans)) = players.get_mut(rig.player) {
+                                        trans.play(&mut player, hit_node, Duration::from_millis(60));
+                                        mv.attack_until = now + 0.35;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             continue;
         }
         let Some(m) = map.0.get_mut(&ev.src) else { continue };
@@ -3145,6 +3189,15 @@ fn apply_combat_events(
             m.dying_until = m.dying_until.max(now + CORPSE_LINGER_SECS);
         }
         let Ok(mut mv) = movers.get_mut(m.root) else { continue };
+        // If the local player just triggered their own key-press anim a moment
+        // ago, don't restart it when the server echo arrives; mouse-click attacks
+        // (which don't go through `trigger_attack_anim`) still play cleanly.
+        if session.my_id == Some(ev.src)
+            && matches!(ev.kind, EventKind::Attack | EventKind::Cast)
+            && now + 0.35 < mv.attack_until
+        {
+            continue;
+        }
         if ev.kind == EventKind::Die {
             // Generated bodies have no death clip; their gait system topples
             // them. Harmless on rigged entities, which never query it.
@@ -3153,8 +3206,13 @@ fn apply_combat_events(
         let Ok(rig) = rigs.get(mv.rig) else { continue };
         let Ok((mut player, mut trans)) = players.get_mut(rig.player) else { continue };
         match ev.kind {
-            EventKind::Attack | EventKind::Cast => {
+            EventKind::Attack => {
                 trans.play(&mut player, rig.attack, Duration::from_millis(100));
+                mv.attack_until = now + 0.9;
+            }
+            EventKind::Cast => {
+                let node = rig.cast.unwrap_or(rig.attack);
+                trans.play(&mut player, node, Duration::from_millis(80));
                 mv.attack_until = now + 0.9;
             }
             EventKind::Die => {
@@ -3163,6 +3221,29 @@ fn apply_combat_events(
                 mv.attack_until = now + 2.5;
             }
             EventKind::Hit | EventKind::LevelUp => {}
+        }
+    }
+}
+
+/// Drive short recoil tilt + squash pulse on entities struck by a blow (B2-6).
+fn update_hit_flinch(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut q: Query<(Entity, &HitFlinch, &mut Transform)>,
+) {
+    let now = time.elapsed_secs();
+    for (ent, flinch, mut tf) in &mut q {
+        let elapsed = now - flinch.started;
+        if elapsed >= FLINCH_SECS {
+            tf.scale = Vec3::ONE;
+            let (yaw, _, _) = tf.rotation.to_euler(EulerRot::YXZ);
+            tf.rotation = Quat::from_rotation_y(yaw);
+            commands.entity(ent).remove::<HitFlinch>();
+        } else {
+            let (pitch, scale) = flinch_curve(elapsed);
+            tf.scale = scale;
+            let (yaw, _, _) = tf.rotation.to_euler(EulerRot::YXZ);
+            tf.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
         }
     }
 }
@@ -3366,6 +3447,32 @@ mod keyboard_owner_tests {
         s.builder = None;
         assert!(!s.typing());
     }
+
+    /// UI-06: dragging a window or scrolling a list must not move the camera.
+    #[test]
+    fn ui_keeps_the_mouse_from_the_camera() {
+        assert_eq!(camera_owns_mouse(false, false, false), (true, true));
+        assert_eq!(camera_owns_mouse(true, true, false), (false, false), "drag began on a window");
+        // A drag that began on the world keeps orbiting when it passes over UI,
+        // but the wheel over a window scrolls the window.
+        assert_eq!(camera_owns_mouse(false, true, false), (true, false));
+        assert_eq!(camera_owns_mouse(false, false, true), (false, false), "menu open");
+    }
+
+    /// OPS-14: the session name was the account id, so the echo of our own
+    /// whisper printed as "web_... whispers: hi" instead of "To Bob: hi".
+    #[test]
+    fn welcome_adopts_the_character_name_for_whisper_echoes() {
+        let mut s = Session { name: "web_0123456789abcdef0123456789abcdef".into(), ..Session::default() };
+        let sheet = antediluvia_sim::world::new_character("Abel");
+        s.on_welcome(7, &sheet, false);
+        assert_eq!(s.name, "Abel");
+        assert_eq!(s.my_id, Some(7));
+        track_ui::on_server_msg(ServerMsg::Whisper { from: "Abel".into(), to: "Bob".into(), text: "hi".into() }, &mut s);
+        assert_eq!(s.chat_log.back().map(String::as_str), Some("To Bob: hi"));
+        track_ui::on_server_msg(ServerMsg::Whisper { from: "Bob".into(), to: "Abel".into(), text: "yo".into() }, &mut s);
+        assert_eq!(s.chat_log.back().map(String::as_str), Some("Bob whispers: yo"));
+    }
 }
 
 #[cfg(test)]
@@ -3397,5 +3504,43 @@ mod quaternius_rig_tests {
             }
         }
         assert!(checked >= 20);
+    }
+
+    #[test]
+    fn extra_hit_and_cast_clip_indices_exist() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let files = [
+            "models/characters/Barbarian.glb",
+            "models/characters/Knight.glb",
+            "models/characters/Mage.glb",
+            "models/characters/Rogue.glb",
+            "models/characters/Rogue_Hooded.glb",
+            "models/enemies/Skeleton_Mage.glb",
+            "models/enemies/Skeleton_Minion.glb",
+            "models/enemies/Skeleton_Rogue.glb",
+            "models/enemies/Skeleton_Warrior.glb",
+            "models/humanoids/Goblin_Male.glb",
+            "models/humanoids/Viking_Female.glb",
+        ];
+        for file in files {
+            let n = clip_count(&root.join(file));
+            let (hit, cast) = super::extra_clips(file);
+            assert!(hit.is_some(), "{file} should have a hit clip");
+            if let Some(h) = hit {
+                assert!(n > h, "{file} has {n} clips, hit={h}");
+            }
+            if let Some(c) = cast {
+                assert!(n > c, "{file} has {n} clips, cast={c}");
+            }
+        }
+    }
+
+    #[test]
+    fn hit_flinch_curve_peaks_and_returns_to_neutral() {
+        assert_eq!(super::flinch_curve(0.0), (0.0, super::Vec3::ONE));
+        let (peak_pitch, peak_scale) = super::flinch_curve(super::FLINCH_SECS * 0.25);
+        assert!(peak_pitch < -0.15, "expected backward tilt at peak: {peak_pitch}");
+        assert!(peak_scale.y < 1.0 && peak_scale.x > 1.0, "expected squash at peak: {peak_scale:?}");
+        assert_eq!(super::flinch_curve(super::FLINCH_SECS), (0.0, super::Vec3::ONE));
     }
 }

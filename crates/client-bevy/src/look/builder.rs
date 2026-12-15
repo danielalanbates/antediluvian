@@ -604,7 +604,14 @@ pub fn builder_screen(
             BuilderPreview { outfit },
             LookRig { look: b.look },
             // Idle animation and hidden weapons, like a real player.
-            crate::RigClips { idle: clip(36), run: clip(48), attack: clip(1), death: clip(23) },
+            crate::RigClips {
+                idle: clip(36),
+                run: clip(48),
+                attack: clip(1),
+                death: clip(23),
+                hit: Some(clip(34)),
+                cast: Some(clip(62)),
+            },
             crate::equipment::Loadout::default(),
         ));
     }

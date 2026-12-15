@@ -17,7 +17,7 @@ from having a good first hour.
 | Area | Today | Classic bar |
 |---|---|---|
 | Classes / abilities | 8 classes x 8 abilities on a 10-slot bar, stamina/mana, cast bar, cooldowns + talents | 8–9 classes, 15–25 abilities, spellbook, rotations |
-| Quests | 73 authored + 950 generated board quests (chat commands only) | thousands; "!"/"?" markers, quest log, map objectives |
+| Quests | 102 authored (72 in `quests.rs` + 30 story quests in `assets/data/quests.json`) + 950 generated board quests = 1,052; one 9-quest main story per act whose finale opens the next act (beta 0.8 content batch) | thousands; "!"/"?" markers, quest log, map objectives |
 | UI windows | unit frame, 10-slot bar, cast bar, chat tabs, tracker, builder, escape menu + dev panel, bags, character, quest log, spellbook, map, minimap, vendor, loot record, board, flight, social (not draggable; mouse paths untested) | bags, character sheet, spellbook, quest log, world map, minimap, vendor, loot, AH, guild roster, friends, keybinds |
 | Social | guild, party, mail, trade, duel, raids (40), channels, friends/ignore, emotes, who (chat commands) | raid groups, channels, friends/ignore, emotes, who |
 | World | 5 acts, 200 POIs, caves, day/night, water, flight masters, offline rest XP, graveyards, zone banners | flight paths, rest XP, graveyards/spirit, weather, zone-in banners |
