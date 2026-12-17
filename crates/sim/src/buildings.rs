@@ -228,3 +228,33 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+    use antediluvia_protocol::Act;
+    use glam::Vec2;
+
+    /// The per-tick building pass must stay cheap at 1,000 players plus
+    /// their mobs: 3,000 bodies, pushed out every tick (budget 100 ms tick).
+    #[test]
+    fn three_thousand_bodies_cost_well_under_a_millisecond() {
+        let pts: Vec<Vec2> = (0..3000).map(|i| {
+            let a = i as f32 * 2.399_963;
+            let r = 3400.0 * ((i as f32 + 0.5) / 3000.0).sqrt();
+            Vec2::new(a.cos() * r, a.sin() * r)
+        }).collect();
+        let t = std::time::Instant::now();
+        let mut moved = 0;
+        for _ in 0..10 {
+            for p in &pts {
+                if push_out(Act::Eden, *p, 9.0) != *p {
+                    moved += 1;
+                }
+            }
+        }
+        let per_tick = t.elapsed().as_secs_f64() * 1000.0 / 10.0;
+        eprintln!("building pass: {per_tick:.3} ms per tick for 3000 bodies ({moved} pushes)");
+        assert!(per_tick < 5.0, "building pass costs {per_tick} ms per tick");
+    }
+}

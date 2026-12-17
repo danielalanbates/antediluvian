@@ -72,6 +72,11 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, MenuCmd)>)> {
                 tp("East cairns", 1700.0, -1700.0),
                 tp("West cairns", -1700.0, 1700.0),
                 tp("Gate of Eden", 2950.0, 0.0),
+                // v0.12 walled capitals, just inside the gate on the avenue
+                // (PvP-flagged for the other lineage).
+                tp("Sethite capital gate", -2131.0, -2131.0),
+                tp("Cainite capital gate", 2131.0, 2131.0),
+                tp("Arena row (Nephilim)", -3150.0, 3250.0),
             ],
         ),
         ("Travel", Act::ALL.iter().map(|a| (crate::win::pretty(a.as_str()), MenuCmd::Travel(*a))).collect()),
