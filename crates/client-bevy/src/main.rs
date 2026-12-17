@@ -60,6 +60,7 @@ mod terrain;
 mod terrain_material;
 mod ui;
 mod variety;
+mod village;
 mod vfx;
 mod win;
 
@@ -513,6 +514,7 @@ fn main() {
                 orbit_camera,
                 mouse_click_attack,
                 sync_prop_colliders,
+                drain_scenery_queue,
                 face_billboards,
                 attach_rigs,
                 animate_movement,
@@ -1260,7 +1262,15 @@ const POI_CLEARANCE: f32 = 260.0;
 
 const DECOR_RANGE: bevy::render::view::VisibilityRange = bevy::render::view::VisibilityRange {
     start_margin: 0.0..0.0,
-    end_margin: 2200.0..2600.0,
+    end_margin: 1900.0..2400.0,
+    use_aabb: false,
+};
+
+/// Towns and capitals are landmarks: they stay drawn much further out than
+/// scatter (a few hundred meshes per act, so the cost is small).
+const BUILDING_RANGE: bevy::render::view::VisibilityRange = bevy::render::view::VisibilityRange {
+    start_margin: 0.0..0.0,
+    end_margin: 3600.0..4300.0,
     use_aabb: false,
 };
 
@@ -1425,15 +1435,104 @@ struct SolidProp {
     radius: f32,
 }
 
-/// Fold newly spawned solid props into the collider registry once, when they
-/// appear. Props never move, so there is nothing to maintain afterwards.
+/// Keep the collider registry equal to the solid props that exist now.
+/// v0.12: rebuilt whenever one is added or removed. It used to only append,
+/// so after zone travel the old act's walls and trees stayed behind as
+/// invisible blockers at the same coordinates in the new act.
 fn sync_prop_colliders(
     mut colliders: ResMut<PropColliders>,
-    added: Query<(&GlobalTransform, &SolidProp), Added<SolidProp>>,
+    added: Query<(), Added<SolidProp>>,
+    mut removed: RemovedComponents<SolidProp>,
+    all: Query<(&GlobalTransform, &SolidProp)>,
 ) {
-    for (gt, solid) in &added {
+    let any_removed = removed.read().count() > 0;
+    if added.is_empty() && !any_removed {
+        return;
+    }
+    colliders.items.clear();
+    for (gt, solid) in &all {
         let t = gt.translation();
         colliders.items.push((Vec2::new(t.x, t.z), solid.radius));
+    }
+}
+
+/// Formation and landmark sites still to spawn for the current act.
+#[derive(Resource)]
+struct SceneryQueue {
+    act: Act,
+    sites: Vec<formations::Site>,
+    sorted: bool,
+    prop_mat: Handle<StandardMaterial>,
+}
+
+/// Sites spawned per frame. Each is a unique procedural mesh, so building
+/// them all at once was a multi-second freeze on login and zone travel.
+const SCENERY_PER_FRAME: usize = 48;
+
+fn drain_scenery_queue(
+    mut commands: Commands,
+    queue: Option<ResMut<SceneryQueue>>,
+    session: Res<Session>,
+    q_player: Query<&Transform, With<PlayerTag>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(mut q) = queue else { return };
+    if q.act != session.act {
+        commands.remove_resource::<SceneryQueue>();
+        return;
+    }
+    if !q.sorted {
+        // Nearest last, so `pop` takes the closest site first.
+        let at = q_player.get_single().map(|t| Vec2::new(t.translation.x, t.translation.z)).unwrap_or(Vec2::ZERO);
+        q.sites.sort_by(|a, b| {
+            let da = Vec2::new(a.x, a.z).distance_squared(at);
+            let db = Vec2::new(b.x, b.z).distance_squared(at);
+            db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        q.sorted = true;
+    }
+    let act = q.act;
+    for _ in 0..SCENERY_PER_FRAME {
+        let Some(site) = q.sites.pop() else {
+            commands.remove_resource::<SceneryQueue>();
+            return;
+        };
+        let (x, z, seed, size) = (site.x, site.z, site.seed, site.size);
+        let y = terrain_height(act, x, z);
+        let xf = Transform::from_xyz(x, y, z)
+            .with_scale(Vec3::splat(size))
+            .with_rotation(Quat::from_rotation_y(site.yaw));
+        let mesh = Mesh3d(meshes.add(formations::site_mesh(&site)));
+        match site.kind {
+            formations::SiteKind::Rock => {
+                commands.spawn((
+                    mesh,
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: formation_color(seed),
+                        perceptual_roughness: 0.95,
+                        ..default()
+                    })),
+                    terrain_material::RockSkin((seed % terrain_material::ROCK_TINTS.len() as u64) as usize),
+                    xf,
+                    Terrain,
+                    DECOR_RANGE,
+                ));
+            }
+            formations::SiteKind::Land(_) => {
+                commands.spawn((mesh, MeshMaterial3d(q.prop_mat.clone()), xf, Terrain, DECOR_RANGE));
+            }
+            formations::SiteKind::Prop => {
+                commands.spawn((
+                    mesh,
+                    MeshMaterial3d(q.prop_mat.clone()),
+                    xf,
+                    SolidProp { radius: (size * 4.0).clamp(8.0, 45.0) },
+                    Terrain,
+                    DECOR_RANGE,
+                ));
+            }
+        }
     }
 }
 
@@ -1587,12 +1686,12 @@ fn spawn_act_scenery(
     let trees = tree_set(act);
     let flora = kenney_flora(act);
     let poi_sites: Vec<(f32, f32)> = pois_for_act(act).map(|p| (p.x, p.y)).collect();
-    for i in 0..450u64 { // C05: 4x map area; +150 Kenney biome flora
+    for i in 0..340u64 { // C05 450 → v0.12 340: lighter scatter for CPU/GPU
         let s = act_idx * 100_000 + i;
         let x = (hash01(s * 4 + 1) - 0.5) * antediluvia_protocol::WORLD_BOUNDS * 2.0;
         let z = (hash01(s * 4 + 2) - 0.5) * antediluvia_protocol::WORLD_BOUNDS * 2.0;
-        if (x * x + z * z).sqrt() < 300.0 {
-            continue; // keep the inn clearing open
+        if (x * x + z * z).sqrt() < 300.0 || village::is_settled(act, x, z) {
+            continue; // keep the inn clearing and the towns open
         }
         // Same landmark clearance as the formations below.
         if poi_sites
@@ -1624,41 +1723,31 @@ fn spawn_act_scenery(
         perceptual_roughness: 0.9,
         ..default()
     });
-    for site in formations::act_sites(act_idx, &poi_sites, antediluvia_protocol::WORLD_BOUNDS, POI_CLEARANCE) {
-        let (x, z, seed, size) = (site.x, site.z, site.seed, site.size);
-        let y = terrain_height(act, x, z);
-        let xf = Transform::from_xyz(x, y, z)
-            .with_scale(Vec3::splat(size))
-            .with_rotation(Quat::from_rotation_y(site.yaw));
-        let mesh = Mesh3d(meshes.add(formations::site_mesh(&site)));
-        match site.kind {
-            formations::SiteKind::Rock => {
-                commands.spawn((
-                    mesh,
-                    MeshMaterial3d(materials.add(StandardMaterial {
-                        base_color: formation_color(seed),
-                        perceptual_roughness: 0.95,
-                        ..default()
-                    })),
-                    terrain_material::RockSkin((seed % terrain_material::ROCK_TINTS.len() as u64) as usize),
-                    xf,
-                    Terrain,
-                    DECOR_RANGE,
-                ));
-            }
-            formations::SiteKind::Land(_) => {
-                commands.spawn((mesh, MeshMaterial3d(prop_mat.clone()), xf, Terrain, DECOR_RANGE));
-            }
-            formations::SiteKind::Prop => {
-                commands.spawn((
-                    mesh,
-                    MeshMaterial3d(prop_mat.clone()),
-                    xf,
-                    SolidProp { radius: (size * 4.0).clamp(8.0, 45.0) },
-                    Terrain,
-                    DECOR_RANGE,
-                ));
-            }
+    // v0.12: the sites are queued and spawned nearest-first over a few
+    // frames (`drain_scenery_queue`) instead of building ~1,200 unique meshes
+    // in the single frame the zone loads.
+    commands.insert_resource(SceneryQueue {
+        act,
+        sites: formations::act_sites(act_idx, &poi_sites, antediluvia_protocol::WORLD_BOUNDS, POI_CLEARANCE),
+        sorted: false,
+        prop_mat: prop_mat.clone(),
+    });
+
+    // Villages, towns and the two capitals (v0.12): procedural buildings,
+    // one merged mesh each, sharing the vertex-colour prop material.
+    let named: Vec<(f32, f32, &str)> = pois_for_act(act).map(|p| (p.x, p.y, p.name.as_str())).collect();
+    for b in village::act_buildings(act, &named) {
+        let mut e = commands.spawn((
+            Mesh3d(meshes.add(village::building_mesh(&b))),
+            MeshMaterial3d(prop_mat.clone()),
+            Transform::from_xyz(b.x, b.y, b.z).with_rotation(Quat::from_rotation_y(b.yaw)),
+            Terrain,
+            BUILDING_RANGE,
+        ));
+        for (cx, cz, r) in village::colliders(&b) {
+            e.with_children(|c| {
+                c.spawn((Transform::from_xyz(cx, 0.0, cz), Visibility::Hidden, SolidProp { radius: r }));
+            });
         }
     }
 

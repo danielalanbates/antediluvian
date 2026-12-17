@@ -37,6 +37,23 @@ impl Mark {
             Mark::Pending => Color::srgb(0.62, 0.62, 0.62),
         }
     }
+    /// Badge fill: warm cartoon gold, a brighter lemon for hand-ins, grey
+    /// for quests still under way.
+    pub fn fill(self) -> Color {
+        match self {
+            Mark::Available => Color::srgb(1.0, 0.78, 0.10),
+            Mark::Ready => Color::srgb(1.0, 0.90, 0.25),
+            Mark::Pending => Color::srgb(0.74, 0.74, 0.72),
+        }
+    }
+    /// Outline and glyph colour: a dark brown "ink line" (cool grey for
+    /// pending) so the badge reads at any distance and over any sky.
+    pub fn ink(self) -> Color {
+        match self {
+            Mark::Ready | Mark::Available => Color::srgb(0.32, 0.15, 0.03),
+            Mark::Pending => Color::srgb(0.26, 0.27, 0.30),
+        }
+    }
 }
 
 /// NPC names that give authored quests.
@@ -120,8 +137,15 @@ const HEIGHT: f32 = 98.0;
 /// Boards farther than this are not marked.
 const BOARD_RANGE: f32 = 1500.0;
 
+/// Badge diameter in pixels.
+const BADGE: f32 = 42.0;
+
 #[derive(Component)]
 pub(crate) struct MarkLabel(usize);
+#[derive(Component)]
+pub(crate) struct MarkGlyph(usize);
+#[derive(Component)]
+pub(crate) struct MarkTail(usize);
 #[derive(Component)]
 pub(crate) struct HintText;
 /// Full-width row holding the hint; `ui::fit_hud` keeps it above the bar.
@@ -129,17 +153,76 @@ pub(crate) struct HintText;
 pub(crate) struct HintRow;
 
 pub(crate) fn spawn(mut commands: Commands) {
+    // Each marker is a chunky cartoon badge: a round, thick-outlined bubble
+    // with a drop shadow, a glossy highlight, a little pin tail and a fat
+    // glyph — the same toy-like language as the painted world, not a bare
+    // line of text.
     for i in 0..POOL {
-        commands.spawn((
-            Text::new("!"),
-            TextFont { font_size: 34.0, ..default() },
-            TextColor(GOLD),
-            Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), ..default() },
-            // Under the HUD and windows: a marker is part of the world.
-            GlobalZIndex(-1),
-            Visibility::Hidden,
-            MarkLabel(i),
-        ));
+        commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Px(BADGE),
+                    height: Val::Px(BADGE),
+                    border: UiRect::all(Val::Px(3.5)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Mark::Available.fill()),
+                BorderColor(Mark::Available.ink()),
+                BorderRadius::MAX,
+                BoxShadow {
+                    color: Color::srgba(0.0, 0.0, 0.0, 0.45),
+                    x_offset: Val::Px(2.0),
+                    y_offset: Val::Px(4.0),
+                    spread_radius: Val::Px(0.0),
+                    blur_radius: Val::Px(4.0),
+                },
+                // Under the HUD and windows: a marker is part of the world.
+                GlobalZIndex(-1),
+                Visibility::Hidden,
+                MarkLabel(i),
+            ))
+            .with_children(|b| {
+                // Pin tail under the bubble, so it points at the giver.
+                b.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(-12.0),
+                        left: Val::Px(BADGE * 0.5 - 8.5),
+                        width: Val::Px(10.0),
+                        height: Val::Px(10.0),
+                        border: UiRect::all(Val::Px(3.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Mark::Available.fill()),
+                    BorderColor(Mark::Available.ink()),
+                    BorderRadius::MAX,
+                    MarkTail(i),
+                ));
+                // Glossy highlight, top-left.
+                b.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(4.0),
+                        left: Val::Px(7.0),
+                        width: Val::Px(12.0),
+                        height: Val::Px(8.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.55)),
+                    BorderRadius::MAX,
+                ));
+                b.spawn((
+                    Text::new("!"),
+                    TextFont { font_size: 30.0, ..default() },
+                    TextColor(Mark::Available.ink()),
+                    MarkGlyph(i),
+                ));
+            });
     }
     commands
         .spawn((
@@ -164,8 +247,13 @@ pub(crate) fn update(
     session: Res<Session>,
     st: Res<WinState>,
     cam: Query<(&Camera, &GlobalTransform), With<crate::MainCamera>>,
-    mut labels: Query<(&MarkLabel, &mut Node, &mut Text, &mut TextColor, &mut Visibility), Without<HintText>>,
-    mut hint: Query<&mut Text, (With<HintText>, Without<MarkLabel>)>,
+    mut labels: Query<
+        (&MarkLabel, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut Visibility),
+        (Without<MarkTail>, Without<MarkGlyph>),
+    >,
+    mut tails: Query<(&MarkTail, &mut BackgroundColor, &mut BorderColor), Without<MarkLabel>>,
+    mut glyphs: Query<(&MarkGlyph, &mut Text, &mut TextColor), Without<HintText>>,
+    mut hint: Query<&mut Text, (With<HintText>, Without<MarkGlyph>)>,
     mut cache: Local<(f32, Vec<(Vec3, Mark)>, String)>,
 ) {
     let sheet = session.sheet.as_ref().filter(|_| session.builder.is_none());
@@ -206,24 +294,37 @@ pub(crate) fn update(
         }
     }
     let cam = cam.get_single().ok();
-    for (label, mut node, mut text, mut color, mut vis) in &mut labels {
+    let mut shown_marks: [Option<Mark>; POOL] = [None; POOL];
+    for (label, mut node, mut fill, mut ink, mut vis) in &mut labels {
         let shown = cache.1.get(label.0).and_then(|(world, mark)| {
             let (camera, xf) = cam?;
             // Behind the camera or very far away: no marker.
-            if world.distance(xf.translation()) > 2600.0 {
+            let dist = world.distance(xf.translation());
+            if dist > 2600.0 {
                 return None;
             }
-            camera.world_to_viewport(xf, *world).ok().map(|p| (p, *mark))
+            camera.world_to_viewport(xf, *world).ok().map(|p| (p, *mark, dist))
         });
         match shown {
-            Some((p, mark)) => {
-                node.left = Val::Px(p.x - 9.0);
-                node.top = Val::Px(p.y - 20.0);
-                if **text != mark.glyph() {
-                    **text = mark.glyph().to_string();
+            Some((p, mark, dist)) => {
+                shown_marks[label.0] = Some(mark);
+                // A lazy bounce, out of step per marker so a hub full of
+                // givers doesn't bob in unison; hand-ins also pulse.
+                let ph = now * 2.6 + label.0 as f32 * 1.7;
+                let bob = ph.sin() * 5.0;
+                let pulse = if mark == Mark::Ready { 1.0 + (now * 5.0).sin().max(0.0) * 0.12 } else { 1.0 };
+                // Shrink with distance so far boards don't shout.
+                let near = (1.0 - ((dist - 400.0) / 2200.0).clamp(0.0, 1.0) * 0.4) * pulse;
+                let size = (BADGE * near).round();
+                if node.width != Val::Px(size) {
+                    node.width = Val::Px(size);
+                    node.height = Val::Px(size);
                 }
-                if color.0 != mark.color() {
-                    color.0 = mark.color();
+                node.left = Val::Px(p.x - size * 0.5);
+                node.top = Val::Px(p.y - size - 10.0 + bob);
+                if fill.0 != mark.fill() {
+                    fill.0 = mark.fill();
+                    ink.0 = mark.ink();
                 }
                 if *vis != Visibility::Inherited {
                     *vis = Visibility::Inherited;
@@ -233,6 +334,24 @@ pub(crate) fn update(
                 if *vis != Visibility::Hidden {
                     *vis = Visibility::Hidden;
                 }
+            }
+        }
+    }
+    for (tail, mut fill, mut ink) in &mut tails {
+        if let Some(mark) = shown_marks[tail.0] {
+            if fill.0 != mark.fill() {
+                fill.0 = mark.fill();
+                ink.0 = mark.ink();
+            }
+        }
+    }
+    for (g, mut text, mut color) in &mut glyphs {
+        if let Some(mark) = shown_marks[g.0] {
+            if **text != mark.glyph() {
+                **text = mark.glyph().to_string();
+            }
+            if color.0 != mark.ink() {
+                color.0 = mark.ink();
             }
         }
     }
