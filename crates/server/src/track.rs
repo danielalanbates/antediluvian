@@ -75,7 +75,27 @@ fn flood_cost(msg: &ClientMsg) -> u32 {
         | ClientMsg::FriendRemove { .. }
         | ClientMsg::IgnoreAdd { .. }
         | ClientMsg::IgnoreRemove { .. } => social::FLOOD_COST_CHAT,
-        ClientMsg::RaidInvite { .. } => 2,
+        ClientMsg::RaidInvite { .. }
+        | ClientMsg::RaidCreate
+        | ClientMsg::RaidAccept
+        | ClientMsg::RaidKick { .. }
+        | ClientMsg::ChannelJoin { .. }
+        | ClientMsg::ChannelLeave { .. } => 1,
+        // Self-only / essential gameplay queries & respawn must never be
+        // silently dropped when a raid leader or chatty player hits the
+        // social chat flood bucket.
+        ClientMsg::ReleaseSpirit
+        | ClientMsg::RaidLeave
+        | ClientMsg::GearInfo
+        | ClientMsg::Repair
+        | ClientMsg::FlightList
+        | ClientMsg::FlightTake { .. }
+        | ClientMsg::QuestBoard
+        | ClientMsg::QuestAccept { .. }
+        | ClientMsg::QuestTurnIn { .. }
+        | ClientMsg::QuestAbandon { .. }
+        | ClientMsg::ChannelList
+        | ClientMsg::FriendList => 0,
         _ => 1,
     }
 }
@@ -409,10 +429,13 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
     let msg = clip_msg(msg);
     let mut guard = state();
     let st = &mut *guard;
-    match st.flood.charge(id, st.now, flood_cost(&msg)) {
-        Flood::Pass => {}
-        Flood::Warn => return crate::notice(conns, id, "You are sending messages too quickly. Wait a few seconds.".into()),
-        Flood::Drop => return,
+    let cost = flood_cost(&msg);
+    if cost > 0 {
+        match st.flood.charge(id, st.now, cost) {
+            Flood::Pass => {}
+            Flood::Warn => return crate::notice(conns, id, "You are sending messages too quickly. Wait a few seconds.".into()),
+            Flood::Drop => return,
+        }
     }
     st.ensure(id, conns, db);
     let me = name_of(conns, id);
@@ -1390,5 +1413,32 @@ mod tests {
         r.world.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&ent).unwrap().pos = Vec2::new(2400.0, 2400.0);
         r.tick();
         assert_eq!(r.drain(1).iter().filter(|m| matches!(m, ServerMsg::ZoneBanner { pvp: true, .. })).count(), 1);
+    }
+
+    #[test]
+    fn essential_self_commands_survive_exhausted_social_flood_bucket() {
+        let _g = serial();
+        let mut r = Rig::new();
+        r.login(1, "Noah", Act::Eden, Vec2::ZERO);
+        r.tick();
+        r.drain(1);
+        // Drain the entire social flood bucket with chat spam.
+        for i in 0..20 {
+            r.send(1, ClientMsg::ChannelSay { channel: "general".into(), text: format!("spam {i}") });
+        }
+        r.drain(1);
+        // Essential self-only gameplay queries must still respond immediately
+        // instead of being silently dropped by the social flood limiter.
+        r.send(1, ClientMsg::GearInfo);
+        r.send(1, ClientMsg::QuestBoard);
+        r.send(1, ClientMsg::FlightList);
+        r.send(1, ClientMsg::FriendList);
+        r.send(1, ClientMsg::ChannelList);
+        let out = r.drain(1);
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Gear { .. })), "GearInfo dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Notice { text } if text.contains("no notice board"))), "QuestBoard dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::FlightPaths { .. })), "FlightList dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Friends { .. })), "FriendList dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Channels { .. })), "ChannelList dropped under flood: {out:?}");
     }
 }

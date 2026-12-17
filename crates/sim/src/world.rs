@@ -2572,7 +2572,11 @@ impl World {
     pub fn set_intent(&mut self, act: Act, id: EntityId, dir: Vec2) {
         if let Some(z) = self.zones.get_mut(&act) {
             if let Some(e) = z.entities.get_mut(&id) {
-                e.intent = dir;
+                e.intent = if dir.is_finite() {
+                    dir.clamp(Vec2::splat(-1.0e4), Vec2::splat(1.0e4))
+                } else {
+                    Vec2::ZERO
+                };
             }
         }
     }
@@ -5528,6 +5532,28 @@ mod tests {
             // retarget in case the weakened mob wandered or another died first
         }
         w.player_sheet(Act::Eden, pid).unwrap()
+    }
+
+    #[test]
+    fn set_intent_sanitizes_non_finite_and_extreme_vectors() {
+        let mut w = World::new(42);
+        let pid = w.spawn_player(1, new_character("SanitizeHero"));
+        // NaN and +/-Infinity must be coerced to zero, never poisoning position.
+        for bad in [
+            Vec2::new(f32::NAN, 1.0),
+            Vec2::new(1.0, f32::INFINITY),
+            Vec2::new(f32::NEG_INFINITY, f32::NAN),
+        ] {
+            w.set_intent(Act::Eden, pid, bad);
+            w.step();
+            let pos = w.zones[&Act::Eden].entities[&pid].pos;
+            assert!(pos.x.is_finite() && pos.y.is_finite(), "non-finite pos after {bad:?}: {pos:?}");
+        }
+        // Extreme finite vector (1e38) must be clamped so length() never overflows to Inf -> NaN.
+        w.set_intent(Act::Eden, pid, Vec2::new(1e38, -1e38));
+        w.step();
+        let pos = w.zones[&Act::Eden].entities[&pid].pos;
+        assert!(pos.x.is_finite() && pos.y.is_finite(), "non-finite pos after 1e38: {pos:?}");
     }
 }
 

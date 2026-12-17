@@ -25,3 +25,9 @@ path = "src/swarm.rs"
 [[bin]]
 name = "antediluvia-track"
 path = "src/track.rs"
+
+# Exhaustive multi-player + multi-mob battle-test suite covering every protocol
+# system, class, economy race, 20-player raid, 6v6 battleground, and chaos soak.
+[[bin]]
+name = "antediluvia-battletest"
+path = "src/battletest.rs"

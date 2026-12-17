@@ -50,7 +50,7 @@ pub fn ability_icon(id: &str) -> Option<String> {
 
 // ─── Design tokens ───────────────────────────────────────────────────────────
 
-const PANEL: Color = Color::srgba(0.08, 0.08, 0.12, 0.85);
+const PANEL: Color = Color::srgba(0.08, 0.08, 0.12, 0.90);
 
 const BAR_BG: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.15, 0.78, 0.22);
@@ -286,11 +286,11 @@ fn spawn_player_frame(commands: &mut Commands) {
         })
         .insert((BackgroundColor(PANEL), Interaction::default(), Blocks, HudPreLogin))
         .with_children(|frame| {
-            // ─ Name + Level row ─
+            // ─ Name + Level/Lineage header (stacked so long names never collide with lineage) ─
             frame
                 .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(1.0),
                     margin: UiRect::bottom(Val::Px(2.0)),
                     ..default()
                 })
@@ -874,6 +874,7 @@ pub fn fit_hud(
         Query<&mut Node, With<crate::castbar::CastBarRoot>>,
         Query<&mut Node, With<crate::win::markers::HintRow>>,
         Query<&mut Node, With<QuestTrackerRoot>>,
+        Query<&mut Node, With<crate::win::chattabs::ChatTabStrip>>,
     )>,
     mut last: Local<Option<HudFit>>,
 ) {
@@ -899,6 +900,9 @@ pub fn fit_hud(
     }
     for mut n in nodes.p4().iter_mut() {
         n.max_height = Val::Px(fit.tracker_max_h);
+    }
+    for mut n in nodes.p5().iter_mut() {
+        n.max_width = Val::Px(fit.chat_w);
     }
 }
 

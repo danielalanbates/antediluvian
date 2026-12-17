@@ -980,15 +980,15 @@ fn handle_client_msg(
             if let Some(c) = conns.get_mut(&id) {
                 c.guild = Some(guild.clone());
             }
-            if let Some(c) = conns.get(&id) {
-                c.send(guild_info(conns, db, &guild));
-            }
-            // Tell the guild.
+            // Broadcast updated roster + join notice to every online guild member.
+            let info = guild_info(conns, db, &guild);
             for c in conns.values() {
                 if c.logged_in && c.guild.as_deref() == Some(guild.as_str()) {
+                    c.send(info.clone());
                     c.send(ServerMsg::Notice { text: format!("{me} joined the guild.") });
                 }
             }
+            send_stats(world, conns, id);
         }
         ClientMsg::GuildLeave => {
             let (guild, me) = match conns.get(&id) {
@@ -1005,6 +1005,14 @@ fn handle_client_msg(
                 c.guild = None;
             }
             notice(conns, id, format!("You left <{guild}>."));
+            send_stats(world, conns, id);
+            let info = guild_info(conns, db, &guild);
+            for c in conns.values() {
+                if c.logged_in && c.guild.as_deref() == Some(guild.as_str()) {
+                    c.send(info.clone());
+                    c.send(ServerMsg::Notice { text: format!("{me} left the guild.") });
+                }
+            }
         }
         ClientMsg::GuildChat { text } => {
             let (guild, from) = match conns.get(&id) {
@@ -1270,7 +1278,12 @@ fn handle_client_msg(
             }
             let me = conns.get(&id).and_then(|c| c.name.clone()).unwrap_or_default();
             match db.auction_insert(&me, &item, price) {
-                Ok(aid) => notice(conns, id, format!("Listed {item} for {price}g (lot #{aid}).")),
+                Ok(aid) => {
+                    // Save immediately so a crash within 10s cannot leave the item
+                    // both in the player's bags and on the auction house.
+                    save_now(world, conns, db, id);
+                    notice(conns, id, format!("Listed {item} for {price}g (lot #{aid})."));
+                }
                 Err(e) => {
                     tracing::error!("auction_insert: {e}");
                     world.give_item(act, ent, item);
@@ -1319,6 +1332,7 @@ fn handle_client_msg(
                         "Your {} sold for {}g ({}g after the house cut).",
                         listing.item, listing.price, antediluvia_sim::economy::ah_cut(listing.price)
                     ));
+                    save_now(world, conns, db, scid);
                     send_stats(world, conns, scid);
                 }
                 None => {
@@ -1327,6 +1341,7 @@ fn handle_client_msg(
                     }
                 }
             }
+            save_now(world, conns, db, id);
             notice(conns, id, format!("You bought {} for {}g.", listing.item, listing.price));
             send_stats(world, conns, id);
         }
@@ -1337,8 +1352,10 @@ fn handle_client_msg(
             }
         }
         ClientMsg::SetAoi { radius } => {
-            if let Some(c) = conns.get_mut(&id) {
-                c.aoi = radius.clamp(100.0, AOI_RADIUS);
+            if radius.is_finite() {
+                if let Some(c) = conns.get_mut(&id) {
+                    c.aoi = radius.clamp(100.0, AOI_RADIUS);
+                }
             }
         }
         ClientMsg::Ping => {

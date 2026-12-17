@@ -775,7 +775,10 @@ pub fn builder_ui_scale(win: Vec2) -> f32 {
 /// zero HUD/button overlap. Desktop never scales (`TouchMode` is off).
 pub fn game_ui_scale(win: Vec2) -> f32 {
     let by_w = win.x / 720.0;
-    let by_h = win.y / 520.0;
+    // Top-right minimap + zone label (~216 px) plus 4-row touch cluster (~328 px)
+    // plus breathing room requires ~580 unscaled px of vertical space so
+    // landscape phones (e.g. 844x390) never collide CHT/MNU into the minimap.
+    let by_h = win.y / 580.0;
     by_w.min(by_h).clamp(0.42, 1.0)
 }
 
@@ -1215,6 +1218,22 @@ mod tests {
                     r.min.x >= 0.0 && r.max.x <= win.x && r.min.y >= 0.0 && r.max.y <= win.y,
                     "scaled {} off screen at {win}: {r:?}",
                     d.label
+                );
+            }
+        }
+        // On full phone landscape (844x390) and portrait (390x844), every touch
+        // button must clear the top-right minimap + zone label (~216 unscaled px).
+        for win in VIEWPORTS {
+            let s = game_ui_scale(win);
+            let minimap_bottom = 216.0 * s;
+            for d in &GAME_BTNS {
+                let r = game_rect(d, win, s);
+                assert!(
+                    r.min.y >= minimap_bottom,
+                    "scaled {} (top {:.1}) overlaps minimap (bottom {:.1}) at {win}",
+                    d.label,
+                    r.min.y,
+                    minimap_bottom
                 );
             }
         }
