@@ -20,7 +20,15 @@ Build a **world-class `.app` (and matching live web/server experience)** in Rust
 
 ---
 
-## 2. Current Live Production State (`v0.10.0-beta`, Protocol 18 — 2026-12-15)
+## 1a. v0.12.0-beta (2026-12-17)
+
+Client-only release on protocol 18: villages and walled capitals in every act,
+nearest-first streaming of grass and scenery (no hitch when walking or loading a
+zone), lighter terrain density, smooth painted monster bodies, cartoon quest
+badges, and a fix for inside-out props and walls. Details, limits and next
+steps: `docs/beta/V0_12_NOTES.md`. Apple login is dropped for now.
+
+## 2. Earlier Production State (`v0.10.0-beta`, Protocol 18 — 2026-12-15)
 
 See `docs/beta/HANDOFF_2026-12-15.md`, `docs/beta/MOBILE.md`, and `docs/beta/ROADMAP.md` for full evidence. Summary:
 
