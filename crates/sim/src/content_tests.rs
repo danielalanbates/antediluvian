@@ -442,3 +442,46 @@ fn quest_totals_match_the_docs() {
     assert_eq!(crate::quests::all_quests().len(), 102);
     assert_eq!(crate::questgen::total_quests(), 1052);
 }
+
+/// v0.12: villages and capitals are solid on the server. No NPC, gathering
+/// node or quest camp may sit inside a building, and a hero walking into a
+/// house is stopped at its wall.
+#[test]
+fn buildings_leave_npcs_nodes_and_camps_reachable() {
+    let w = World::new(77);
+    let mut bad = Vec::new();
+    for act in Act::ALL {
+        let Some(z) = w.zones.get(&act) else { continue };
+        for e in z.entities.values() {
+            let check = matches!(e.kind, EntityKind::Npc | EntityKind::Resource);
+            if check && crate::buildings::blocked(act, e.pos, 2.0) {
+                bad.push(format!("{act:?} {:?} {:?} at {:?}", e.kind, e.tag.as_deref().or(e.name.as_deref()), e.pos));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} entities inside buildings: {:#?}", bad.len(), &bad[..bad.len().min(20)]);
+}
+
+#[test]
+fn a_hero_cannot_walk_through_a_house() {
+    let all = crate::buildings::parse(crate::buildings::DISC_DATA).unwrap();
+    // A hub-village house disc in Eden, approached from open ground.
+    let d = all
+        .iter()
+        .find(|d| d.act == 0 && d.pos.length() > 320.0 && d.pos.length() < 470.0 && d.r > 20.0)
+        .expect("an Eden hub house");
+    let dir = d.pos.normalize();
+    let mut start = d.pos + dir * (d.r + 80.0);
+    while crate::buildings::blocked(Act::Eden, start, 10.0) {
+        start += dir * 20.0;
+    }
+    let mut w = World::new(78);
+    let pid = hero(&mut w, 9, Act::Eden, start, 3);
+    w.set_intent(Act::Eden, pid, -dir);
+    for _ in 0..(TICK_HZ as usize * 6) {
+        w.step();
+    }
+    let p = w.zones[&Act::Eden].entities[&pid].pos;
+    assert!(!crate::buildings::blocked(Act::Eden, p, 8.0), "hero ended inside a building at {p:?}");
+    assert!(p.distance(start) > 20.0, "hero should still have moved toward the house");
+}

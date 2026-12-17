@@ -11,6 +11,7 @@ pub mod pois;
 pub mod progression;
 pub mod questbits;
 pub mod battleground;
+pub mod buildings;
 pub mod quests;
 pub mod world;
 // ── beta-server-track (B05-B08) ──

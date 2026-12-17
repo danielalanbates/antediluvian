@@ -184,7 +184,7 @@ impl Planner {
     #[allow(clippy::too_many_arguments)]
     fn try_add(&mut self, kind: Kind, style: Style, seed: u64, x: f32, z: f32, yaw: f32, w: f32, d: f32, max_drop: f32) -> bool {
         let r = (w * w + d * d).sqrt() * 0.5;
-        if !self.clear(x, z, r) {
+        if !self.clear(x, z, r) || on_arena(self.act, x, z, r) {
             return false;
         }
         let Some((y, plinth)) = self.settle(x, z, yaw, w, d, max_drop) else { return false };
@@ -227,6 +227,44 @@ impl Planner {
             }
         }
     }
+}
+
+/// Relic of Seth arena fields (Nephilim) stay open ground.
+fn on_arena(act: Act, x: f32, z: f32, r: f32) -> bool {
+    use antediluvia_sim::battleground::{altar, ARENA_ACT, FIELD_HALF_X, FIELD_HALF_Y};
+    if act != ARENA_ACT {
+        return false;
+    }
+    (0..16).any(|slot| {
+        let c = altar(slot);
+        (x - c.x).abs() < FIELD_HALF_X + r + 40.0 && (z - c.y).abs() < FIELD_HALF_Y + r + 40.0
+    })
+}
+
+/// Every building in an act, from the shared POI table (what the zone
+/// spawns, and what the server's collision table is built from).
+pub fn buildings_for(act: Act) -> Vec<Building> {
+    let named: Vec<(f32, f32, &str)> =
+        antediluvia_sim::pois::pois_for_act(act).map(|p| (p.x, p.y, p.name.as_str())).collect();
+    act_buildings(act, &named)
+}
+
+/// World-space collision discs of every building in every act, in the
+/// format the server embeds (`sim/data/building_discs.bin`).
+pub fn world_discs() -> Vec<antediluvia_sim::buildings::Disc> {
+    let mut out = Vec::new();
+    for (ai, act) in Act::ALL.iter().enumerate() {
+        for b in buildings_for(*act) {
+            let (s, c) = b.yaw.sin_cos();
+            for (lx, lz, r) in colliders(&b) {
+                let pos = Vec2::new(b.x + lx * c + lz * s, b.z - lx * s + lz * c);
+                // Round so the file is stable across float noise.
+                let q = |v: f32| (v * 16.0).round() / 16.0;
+                out.push(antediluvia_sim::buildings::Disc { act: ai as u8, pos: Vec2::new(q(pos.x), q(pos.y)), r: q(r) });
+            }
+        }
+    }
+    out
 }
 
 /// A seeded house footprint for a style: (kind, width, depth).
@@ -1000,6 +1038,30 @@ mod tests {
         }
         assert!(total >= 300, "only {total} buildings in the world");
         assert!(seeds.len() == total, "two buildings share a seed");
+    }
+
+    #[test]
+    fn server_collision_table_matches_the_layout() {
+        // Regenerate with ANTEDILUVIA_WRITE_DISCS=1 after changing the layout.
+        let bytes = antediluvia_sim::buildings::encode(&world_discs());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim/data/building_discs.bin");
+        if std::env::var("ANTEDILUVIA_WRITE_DISCS").is_ok() {
+            std::fs::write(path, &bytes).unwrap();
+        }
+        let on_disk = std::fs::read(path).expect("sim/data/building_discs.bin exists");
+        assert!(on_disk == bytes, "building layout changed: rerun this test with ANTEDILUVIA_WRITE_DISCS=1");
+    }
+
+    #[test]
+    fn no_arena_field_holds_a_building() {
+        use antediluvia_sim::battleground::{altar, FIELD_HALF_X, FIELD_HALF_Y};
+        for b in buildings_for(Act::Nephilim) {
+            for slot in 0..16 {
+                let c = altar(slot);
+                let inside = (b.x - c.x).abs() < FIELD_HALF_X + b.radius() && (b.z - c.y).abs() < FIELD_HALF_Y + b.radius();
+                assert!(!inside, "{:?} at ({}, {}) sits on arena {slot}", b.kind, b.x, b.z);
+            }
+        }
     }
 
     #[test]

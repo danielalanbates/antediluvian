@@ -49,7 +49,10 @@ pub const FIELD_HALF_Y: f32 = 250.0;
 
 /// Arena slot `slot`'s altar (the field centre).
 pub fn altar(slot: u32) -> Vec2 {
-    Vec2::new(-3150.0 + (slot % 8) as f32 * 800.0, -3250.0 + (slot / 8) as f32 * 700.0)
+    // v0.12: the second row moved from y = -2550 (inside the walled Sethite
+    // capital at (-2400, -2400)) to the north edge, mirroring the first.
+    let row_y = if (slot / 8) % 2 == 0 { -3250.0 } else { 3250.0 };
+    Vec2::new(-3150.0 + (slot % 8) as f32 * 800.0, row_y)
 }
 
 /// Team banner (spawn and capture point).
@@ -709,6 +712,22 @@ mod tests {
             }
             if slot > 0 {
                 assert!(altar(slot).distance(altar(slot - 1)) >= 700.0);
+            }
+        }
+    }
+
+    #[test]
+    fn arenas_stay_outside_the_walled_capitals() {
+        // Capital centres and curtain-wall radius (client `village.rs`).
+        for slot in 0..16 {
+            let c = altar(slot);
+            assert!(c.y.abs() + FIELD_HALF_Y < antediluvia_protocol::WORLD_BOUNDS, "slot {slot}");
+            for cap in [Vec2::new(-2400.0, -2400.0), Vec2::new(2400.0, 2400.0)] {
+                let near = Vec2::new(
+                    cap.x.clamp(c.x - FIELD_HALF_X, c.x + FIELD_HALF_X),
+                    cap.y.clamp(c.y - FIELD_HALF_Y, c.y + FIELD_HALF_Y),
+                );
+                assert!(near.distance(cap) > 560.0, "slot {slot} field reaches the capital at {cap:?}");
             }
         }
     }
