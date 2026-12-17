@@ -210,6 +210,37 @@ fn glyph(m: &mut ChildBuilder, x: f32, y: f32, s: &str, size: f32, color: Color,
     ));
 }
 
+/// A cartoon quest badge (round gold bubble, brown ink outline and glyph),
+/// matching the "!"/"?" markers floating over givers in the world.
+fn quest_badge(m: &mut ChildBuilder, x: f32, y: f32, s: &str, ready: bool, tip: String) {
+    let (px, py) = project(x, y, MAP_PX);
+    let size = 20.0;
+    let fill = if ready { Color::srgb(1.0, 0.90, 0.25) } else { Color::srgb(1.0, 0.78, 0.10) };
+    let ink = Color::srgb(0.32, 0.15, 0.03);
+    m.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(px - size / 2.0),
+            top: Val::Px(py - size / 2.0),
+            width: Val::Px(size),
+            height: Val::Px(size),
+            border: UiRect::all(Val::Px(2.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(fill),
+        BorderColor(ink),
+        BorderRadius::MAX,
+        Interaction::default(),
+        Blocks,
+        Tip(tip),
+    ))
+    .with_children(|b| {
+        b.spawn((Text::new(s), TextFont { font_size: 14.0, ..default() }, TextColor(ink)));
+    });
+}
+
 fn label(m: &mut ChildBuilder, x: f32, y: f32, s: &str, color: Color) {
     let (px, py) = project(x, y, MAP_PX);
     m.spawn((
@@ -300,11 +331,11 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         label(m, -60.0, 190.0, travel::inn_name(act), GOLD);
         // Quest pins.
         for pin in quest_pins(s, act) {
-            let (g, c) = if pin.ready { ("?", Color::srgb(1.0, 0.85, 0.1)) } else { ("!", Color::srgb(1.0, 0.85, 0.1)) };
+            let g = if pin.ready { "?" } else { "!" };
             // Lifted off the spot (like a pin) so the player's arrow or a
             // place marker underneath stays visible.
             let lift = 14.0 / MAP_PX * 2.0 * WORLD_BOUNDS;
-            glyph(m, pin.x, pin.y - lift, g, 22.0, c, format!("{}{}", pin.label, if pin.ready { " - hand in here" } else { "" }));
+            quest_badge(m, pin.x, pin.y - lift, g, pin.ready, format!("{}{}", pin.label, if pin.ready { " - hand in here" } else { "" }));
         }
         // The player: a dot and a nose showing the facing.
         let (x, y, rot) = ctx.st.me.unwrap_or((s.x, s.y, 0.0));

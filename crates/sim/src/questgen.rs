@@ -34,6 +34,10 @@ pub const BOARD_RADIUS: f32 = 160.0;
 pub const CAMP_SIZE: usize = 2;
 /// Camps stand this far off the POI centre so discovery is not an ambush.
 const CAMP_OFFSET: f32 = 170.0;
+/// How far a camp member may stand past `CAMP_OFFSET`: v0.12 buildings push
+/// a guard that spawned inside a house out to clear ground.
+#[cfg(test)]
+const CAMP_SLACK: f32 = 45.0;
 /// Giver key of every generated quest (never an NPC name).
 pub const BOARD_GIVER: &str = "board";
 
@@ -1051,7 +1055,7 @@ mod tests {
                 Some(tag) => {
                     camped += 1;
                     let n = z.entities.values().filter(|e| {
-                        e.kind == EntityKind::Enemy && e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + 5.0
+                        e.kind == EntityKind::Enemy && e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + CAMP_SLACK
                     }).count();
                     assert!(n >= CAMP_SIZE, "{}: camp of {tag} has {n}", a.key);
                 }
@@ -1084,7 +1088,7 @@ mod tests {
                 let lvl = crate::mobs::level_in(def, act);
                 assert!(lvl + 2 >= lo && lvl <= hi + 2, "{}: {tag} level {lvl} outside {lo}-{hi}", a.key);
                 let members: Vec<_> = z.entities.values()
-                    .filter(|e| e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + 5.0)
+                    .filter(|e| e.tag.as_deref() == Some(tag) && e.pos.distance(a.pos) <= CAMP_OFFSET + CAMP_SLACK)
                     .collect();
                 assert!(!members.is_empty());
                 for e in members {

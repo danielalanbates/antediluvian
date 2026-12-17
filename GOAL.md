@@ -20,7 +20,19 @@ Build a **world-class `.app` (and matching live web/server experience)** in Rust
 
 ---
 
-## 2. Current Live Production State (`v0.10.0-beta`, Protocol 18 — 2026-12-15)
+## 1a. v0.12.0-beta (2026-12-17)
+
+Server and web release on protocol 18: villages and walled capitals in every
+act, buildings solid on the server for players, mobs and wildlife, a camera that
+stops at walls, arena fields moved clear of the capitals, 268 character-creation
+options (new adornment line), nearest-first streaming of grass and scenery,
+lighter terrain density, smooth painted monster bodies, cartoon quest badges,
+dev-panel capital teleports, and a fix for inside-out props and walls. Built and
+tested; publishing (server deploy, GitHub prerelease, website PR #107) is
+Daniel's one step. Details, limits and next steps: `docs/beta/V0_12_NOTES.md`.
+Apple login is dropped for now.
+
+## 2. Earlier Production State (`v0.10.0-beta`, Protocol 18 — 2026-12-15)
 
 See `docs/beta/HANDOFF_2026-12-15.md`, `docs/beta/MOBILE.md`, and `docs/beta/ROADMAP.md` for full evidence. Summary:
 

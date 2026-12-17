@@ -1053,6 +1053,24 @@ impl World {
         boss.aggro_range = 300.0;
         zone.entities.insert(id, boss);
         crate::questgen::seed_camps(zone, &mut self.next_id); // beta-server-track hook (B05)
+        // v0.12: camps, nodes and wildlife were laid out before the towns;
+        // anything that landed inside a building moves to clear ground (and
+        // keeps that spot as its home, so respawns land there too).
+        let homes: Vec<(Option<String>, Vec2)> = zone.entities.values().map(|e| (e.tag.clone(), e.pos)).collect();
+        for e in zone.entities.values_mut() {
+            if e.kind != EntityKind::Player && crate::buildings::blocked(act, e.pos, 9.0) {
+                // Lean toward the rest of its camp (same tag within 260).
+                let mates: Vec<Vec2> = homes
+                    .iter()
+                    .filter(|(t, p)| *t == e.tag && p.distance(e.pos) < 260.0 && *p != e.pos)
+                    .map(|(_, p)| *p)
+                    .collect();
+                let prefer = if mates.is_empty() { e.pos } else { mates.iter().copied().sum::<Vec2>() / mates.len() as f32 };
+                e.pos = crate::buildings::free_spot_toward(act, e.pos, 9.0, prefer);
+                e.origin = e.pos;
+                e.wander_target = e.pos;
+            }
+        }
         // File every boot entity in the AoI grid now that the zone is populated.
         zone.rebuild_grid();
     }
@@ -1965,6 +1983,27 @@ impl World {
                 if len < MOB_RADIUS {
                     let push = if len > 0.001 { d / len } else { Vec2::X };
                     e.pos = *sp + push * MOB_RADIUS;
+                }
+            }
+        }
+
+        // Buildings (v0.12): villages, outposts and walled capitals are solid
+        // for players, mobs and wildlife (`buildings.rs`). Evading mobs walk
+        // home straight through so one can never wedge itself while immune.
+        // A camp laid out before the towns existed gets its home moved to
+        // the nearest clear ground the first time a mob is pushed.
+        const BODY_RADIUS: f32 = 9.0;
+        for e in zone.entities.values_mut() {
+            let mover = matches!(e.kind, EntityKind::Player | EntityKind::Enemy | EntityKind::Wildlife);
+            if !mover || e.health <= 0 || e.state == AiState::Return {
+                continue;
+            }
+            let out = crate::buildings::push_out(act, e.pos, BODY_RADIUS);
+            if out != e.pos {
+                e.pos = out.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                if e.kind != EntityKind::Player && crate::buildings::blocked(act, e.origin, BODY_RADIUS) {
+                    e.origin = crate::buildings::free_spot(act, e.origin, BODY_RADIUS);
+                    e.wander_target = e.origin;
                 }
             }
         }

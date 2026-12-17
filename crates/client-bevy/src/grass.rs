@@ -14,11 +14,23 @@ use bevy::render::render_asset::RenderAssetUsages;
 /// Grid cell edge in world units; tufts per cell.
 const CELL: f32 = 16.0;
 /// Grass ring radius around the player.
-const RADIUS: f32 = 210.0;
-/// Life pipeline (M1): 4 → 6 tufts per cell. Same one-batch-per-tuft cost as
-/// before, ~50% more cover — the near field is the cheapest place to buy
-/// visible density.
-const TUFTS_PER_CELL: usize = 6;
+///
+/// v0.12 (smooth streaming): 210 → 176 and 6 → 4 tufts per cell. The old
+/// field held ~4,400 swaying tufts and re-seated every one of them (an fbm
+/// height sample each) whenever the player crossed a 16-unit cell, which is
+/// the stutter players felt while running. The ring is now a toroidal grid:
+/// a cell crossing only re-seats the one row or column that scrolled in.
+const RADIUS: f32 = 176.0;
+const TUFTS_PER_CELL: usize = 4;
+/// Only tufts this close to the player sway; the rest hold still (the
+/// motion is invisible past a few body lengths and each swaying tuft is a
+/// transform upload every frame).
+const SWAY_RADIUS: f32 = 95.0;
+
+/// Cells per side of the near ring.
+fn per_side() -> i64 {
+    (RADIUS * 2.0 / CELL) as i64 + 1
+}
 
 fn h01(seed: u64) -> f32 {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -34,6 +46,10 @@ pub struct GrassTuft(pub usize);
 pub struct GrassState {
     pub cell: (i64, i64),
     pub act: antediluvia_protocol::Act,
+    /// The world cell each ring slot currently shows (None = never seated).
+    slot_cell: Vec<Option<(i64, i64)>>,
+    /// Tuft entities, `TUFTS_PER_CELL` per slot, slot-major.
+    tufts: Vec<Entity>,
 }
 
 /// A clump of thin, curved, individually tinted blades (realism pass
@@ -141,28 +157,69 @@ pub fn init_grass(
 ) {
     let mesh = meshes.add(tuft_mesh());
     let mat = materials.add(grass_material());
-    let per_side = (RADIUS * 2.0 / CELL) as usize + 1;
-    let count = per_side * per_side * TUFTS_PER_CELL;
+    let n = per_side() as usize;
+    let count = n * n * TUFTS_PER_CELL;
+    let mut tufts = Vec::with_capacity(count);
     for i in 0..count {
-        commands.spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(mat.clone()),
-            Transform::from_xyz(0.0, -10_000.0, 0.0),
-            GrassTuft(i),
-        ));
+        tufts.push(
+            commands
+                .spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(0.0, -10_000.0, 0.0),
+                    GrassTuft(i),
+                ))
+                .id(),
+        );
     }
     commands.insert_resource(GrassState {
         cell: (i64::MIN, i64::MIN),
         act: antediluvia_protocol::Act::Eden,
+        slot_cell: vec![None; n * n],
+        tufts,
     });
 }
 
-/// Re-seat the tuft field when the player crosses a cell boundary or zones.
+/// Where tuft `k` of world cell (cx, cz) stands, or None if that spot is a
+/// road, water or a deliberate gap. Pure, so it is shared with the tests.
+pub fn tuft_placement(act: antediluvia_protocol::Act, cx: i64, cz: i64, k: u64) -> Option<Transform> {
+    let seed = (cx as u64)
+        .wrapping_mul(0x9E37_79B9)
+        .wrapping_add((cz as u64).wrapping_mul(0x85EB_CA6B))
+        .wrapping_add(k);
+    if h01(seed ^ 3) < 0.22 {
+        return None;
+    }
+    let x = cx as f32 * CELL + h01(seed ^ 1) * CELL;
+    let z = cz as f32 * CELL + h01(seed ^ 2) * CELL;
+    if road_dist(x, z) <= 34.0 {
+        return None;
+    }
+    let y = terrain_height(act, x, z);
+    if water_level(act).map(|w| y < w + 1.0).unwrap_or(false) {
+        return None;
+    }
+    let scale = 0.7 + h01(seed ^ 4) * 0.9;
+    Some(
+        Transform::from_xyz(x, y - 0.2, z)
+            .with_rotation(Quat::from_rotation_y(h01(seed ^ 5) * std::f32::consts::TAU))
+            .with_scale(Vec3::new(scale, scale * (0.8 + h01(seed ^ 6) * 0.6), scale)),
+    )
+}
+
+/// Ring slot that shows world cell (cx, cz): the ring wraps around, so a
+/// cell keeps its slot for as long as it stays in range.
+fn slot_of(cx: i64, cz: i64) -> usize {
+    let n = per_side();
+    (cz.rem_euclid(n) * n + cx.rem_euclid(n)) as usize
+}
+
+/// Re-seat only the ring slots whose world cell changed since last frame.
 pub fn update_grass(
     session: Res<crate::Session>,
     q_player: Query<&Transform, (With<crate::PlayerTag>, Without<GrassTuft>)>,
     mut state: ResMut<GrassState>,
-    mut tufts: Query<(&GrassTuft, &mut Transform), Without<crate::PlayerTag>>,
+    mut tufts: Query<&mut Transform, (With<GrassTuft>, Without<crate::PlayerTag>)>,
 ) {
     let Ok(pt) = q_player.get_single() else { return };
     let act = session.act;
@@ -173,44 +230,48 @@ pub fn update_grass(
     if cell == state.cell && act == state.act {
         return;
     }
+    if act != state.act {
+        state.slot_cell.iter_mut().for_each(|s| *s = None);
+    }
     state.cell = cell;
     state.act = act;
-    let per_side = (RADIUS * 2.0 / CELL) as i64 + 1;
-    let half = per_side / 2;
-    for (tuft, mut t) in &mut tufts {
-        let i = tuft.0 as i64;
-        let slot = i / TUFTS_PER_CELL as i64;
-        let k = i % TUFTS_PER_CELL as i64;
-        let cx = cell.0 - half + slot % per_side;
-        let cz = cell.1 - half + slot / per_side;
-        let seed = (cx as u64)
-            .wrapping_mul(0x9E37_79B9)
-            .wrapping_add((cz as u64).wrapping_mul(0x85EB_CA6B))
-            .wrapping_add(k as u64);
-        let x = cx as f32 * CELL + h01(seed ^ 1) * CELL;
-        let z = cz as f32 * CELL + h01(seed ^ 2) * CELL;
-        // Skip roads, water, and steep rock — hide the tuft below ground.
-        let y = terrain_height(act, x, z);
-        let on_road = road_dist(x, z) <= 34.0;
-        let under_water = water_level(act).map(|w| y < w + 1.0).unwrap_or(false);
-        if on_road || under_water || h01(seed ^ 3) < 0.22 {
-            t.translation = Vec3::new(x, -10_000.0, z);
-            continue;
+    let n = per_side();
+    let half = n / 2;
+    let state = &mut *state;
+    for dz in 0..n {
+        for dx in 0..n {
+            let (cx, cz) = (cell.0 - half + dx, cell.1 - half + dz);
+            let slot = slot_of(cx, cz);
+            if state.slot_cell[slot] == Some((cx, cz)) {
+                continue;
+            }
+            state.slot_cell[slot] = Some((cx, cz));
+            for k in 0..TUFTS_PER_CELL {
+                let Ok(mut t) = tufts.get_mut(state.tufts[slot * TUFTS_PER_CELL + k]) else { continue };
+                *t = tuft_placement(act, cx, cz, k as u64)
+                    .unwrap_or_else(|| Transform::from_xyz(0.0, -10_000.0, 0.0));
+            }
         }
-        let scale = 0.7 + h01(seed ^ 4) * 0.9;
-        t.translation = Vec3::new(x, y - 0.2, z);
-        t.rotation = Quat::from_rotation_y(h01(seed ^ 5) * std::f32::consts::TAU);
-        t.scale = Vec3::new(scale, scale * (0.8 + h01(seed ^ 6) * 0.6), scale);
     }
 }
 
-/// Wind: sway every visible tuft with a travelling sine wave, so the meadow
-/// ripples like a real field instead of standing rigid.
-pub fn sway_grass(time: Res<Time>, mut tufts: Query<(&GrassTuft, &mut Transform)>) {
+/// Wind: sway the tufts near the player with a travelling sine wave, so the
+/// meadow ripples instead of standing rigid. Far tufts keep their seated pose.
+pub fn sway_grass(
+    time: Res<Time>,
+    q_player: Query<&Transform, (With<crate::PlayerTag>, Without<GrassTuft>)>,
+    mut tufts: Query<(&GrassTuft, &mut Transform), Without<crate::PlayerTag>>,
+) {
+    let Ok(pt) = q_player.get_single() else { return };
+    let me = pt.translation;
     let t = time.elapsed_secs();
     for (tuft, mut tf) in &mut tufts {
         if tf.translation.y < -1000.0 {
             continue; // hidden tuft
+        }
+        let (dx, dz) = (tf.translation.x - me.x, tf.translation.z - me.z);
+        if dx * dx + dz * dz > SWAY_RADIUS * SWAY_RADIUS {
+            continue;
         }
         let phase = (tf.translation.x + tf.translation.z) * 0.05;
         // Two octaves: a slow roll plus a faster shimmer.
@@ -231,38 +292,61 @@ pub fn sway_grass(time: Res<Time>, mut tufts: Query<(&GrassTuft, &mut Transform)
 // coordinates and act, so it is built once and reused as the player moves.
 
 const FAR_CHUNK: f32 = 120.0;
-/// Life pipeline (M1): 20 → 14 — ~2x the far tufts per chunk. One draw call
-/// per chunk either way; the sparser field is what made the meadow visibly
-/// end past the near ring.
-const FAR_CELL: f32 = 14.0;
-const FAR_RADIUS: f32 = 1000.0;
+/// v0.12: 14 → 18 (≈40% fewer far tufts) and radius 1000 → 820. Far grass
+/// was ~500k vertices on screen; at range the fog and the ground texture
+/// carry the meadow, so the saving costs almost nothing visible.
+const FAR_CELL: f32 = 18.0;
+const FAR_RADIUS: f32 = 820.0;
+/// Chunk meshes built per frame. Crossing a chunk edge used to build a whole
+/// new row (~15 chunks, ~1,000 height samples) in one frame, the visible
+/// hitch on the move; now they stream in nearest-first over a few frames.
+const FAR_BUILDS_PER_FRAME: usize = 2;
 
 #[derive(Resource, Default)]
 pub struct FarGrass {
     centre: Option<(i64, i64, antediluvia_protocol::Act)>,
     spawned: std::collections::HashMap<(i64, i64), Entity>,
     cache: std::collections::HashMap<(antediluvia_protocol::Act, i64, i64), Handle<Mesh>>,
+    /// Chunks in range that still need a mesh, nearest first.
+    pending: std::collections::VecDeque<(i64, i64)>,
     material: Option<Handle<StandardMaterial>>,
 }
 
 #[derive(Component)]
 pub struct FarGrassChunk;
 
+/// The far clump's geometry, built once (it never changes).
+fn far_template() -> &'static (Vec<[f32; 3]>, Vec<[f32; 4]>, Vec<u32>) {
+    static T: std::sync::OnceLock<(Vec<[f32; 3]>, Vec<[f32; 4]>, Vec<u32>)> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let tuft = far_tuft_mesh();
+        let tp = tuft
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .map(|v| v.to_vec())
+            .unwrap_or_default();
+        let tc = match tuft.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::render::mesh::VertexAttributeValues::Float32x4(v)) => v.clone(),
+            _ => Vec::new(),
+        };
+        let ti: Vec<u32> = match tuft.indices() {
+            Some(Indices::U32(v)) => v.clone(),
+            Some(Indices::U16(v)) => v.iter().map(|&i| i as u32).collect(),
+            None => Vec::new(),
+        };
+        (tp, tc, ti)
+    })
+}
+
 /// Bake every tuft of one chunk into a single mesh, in chunk-local space.
 /// Placement rules (roads, water, gaps) match `update_grass`.
 pub fn far_chunk_mesh(act: antediluvia_protocol::Act, cx: i64, cz: i64) -> Option<Mesh> {
-    let tuft = far_tuft_mesh();
-    let tp = tuft.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?.to_vec();
-    let tc = match tuft.attribute(Mesh::ATTRIBUTE_COLOR)? {
-        bevy::render::mesh::VertexAttributeValues::Float32x4(v) => v.clone(),
-        _ => return None,
-    };
-    let ti: Vec<u32> = match tuft.indices()? {
-        Indices::U32(v) => v.clone(),
-        Indices::U16(v) => v.iter().map(|&i| i as u32).collect(),
-    };
+    let (tp, tc, ti) = far_template();
+    if tp.is_empty() || tc.len() != tp.len() {
+        return None;
+    }
     let origin = Vec3::new(cx as f32 * FAR_CHUNK, 0.0, cz as f32 * FAR_CHUNK);
-    let cells = (FAR_CHUNK / FAR_CELL) as i64;
+    let cells = (FAR_CHUNK / FAR_CELL).ceil() as i64;
     let (mut pos, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new());
     for gz in 0..cells {
         for gx in 0..cells {
@@ -270,17 +354,25 @@ pub fn far_chunk_mesh(act: antediluvia_protocol::Act, cx: i64, cz: i64) -> Optio
                 .wrapping_mul(0x9E37_79B9)
                 .wrapping_add(((cz * cells + gz) as u64).wrapping_mul(0x85EB_CA6B))
                 ^ 0xFA12;
-            let x = origin.x + (gx as f32 + h01(seed ^ 1)) * FAR_CELL;
-            let z = origin.z + (gz as f32 + h01(seed ^ 2)) * FAR_CELL;
+            if h01(seed ^ 3) < 0.18 {
+                continue;
+            }
+            let lx = (gx as f32 + h01(seed ^ 1)) * FAR_CELL;
+            let lz = (gz as f32 + h01(seed ^ 2)) * FAR_CELL;
+            if lx >= FAR_CHUNK || lz >= FAR_CHUNK {
+                continue; // the last partial cell would overlap the next chunk
+            }
+            let (x, z) = (origin.x + lx, origin.z + lz);
+            if road_dist(x, z) <= 34.0 {
+                continue;
+            }
             let y = terrain_height(act, x, z);
-            let on_road = road_dist(x, z) <= 34.0;
-            let under_water = water_level(act).map(|w| y < w + 1.0).unwrap_or(false);
-            if on_road || under_water || h01(seed ^ 3) < 0.18 {
+            if water_level(act).map(|w| y < w + 1.0).unwrap_or(false) {
                 continue;
             }
             // Slightly larger than near tufts so the sparser field still reads.
-            let s = 1.0 + h01(seed ^ 4) * 0.9;
-            let xf = Transform::from_translation(Vec3::new(x, y - 0.2, z) - origin)
+            let s = 1.1 + h01(seed ^ 4) * 0.9;
+            let xf = Transform::from_translation(Vec3::new(lx, y - 0.2, lz))
                 .with_rotation(Quat::from_rotation_y(h01(seed ^ 5) * std::f32::consts::TAU))
                 .with_scale(Vec3::new(s, s * (0.8 + h01(seed ^ 6) * 0.6), s));
             let base = pos.len() as u32;
@@ -301,6 +393,21 @@ pub fn far_chunk_mesh(act: antediluvia_protocol::Act, cx: i64, cz: i64) -> Optio
     Some(mesh)
 }
 
+/// The chunks within reach of `pc`, nearest first.
+fn chunks_in_reach(pc: (i64, i64)) -> Vec<(i64, i64)> {
+    let reach = (FAR_RADIUS / FAR_CHUNK).ceil() as i64;
+    let mut out = Vec::new();
+    for dz in -reach..=reach {
+        for dx in -reach..=reach {
+            if ((dx * dx + dz * dz) as f32).sqrt() * FAR_CHUNK <= FAR_RADIUS + FAR_CHUNK * 0.5 {
+                out.push((dx * dx + dz * dz, (pc.0 + dx, pc.1 + dz)));
+            }
+        }
+    }
+    out.sort_by_key(|(d, _)| *d);
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
 pub fn update_far_grass(
     mut commands: Commands,
     session: Res<crate::Session>,
@@ -312,44 +419,49 @@ pub fn update_far_grass(
     let Ok(pt) = q_player.get_single() else { return };
     let act = session.act;
     let pc = ((pt.translation.x / FAR_CHUNK).floor() as i64, (pt.translation.z / FAR_CHUNK).floor() as i64);
-    if far.centre == Some((pc.0, pc.1, act)) {
-        return;
-    }
-    let act_changed = far.centre.map_or(true, |c| c.2 != act);
-    far.centre = Some((pc.0, pc.1, act));
-    let mat = far
-        .material
-        .get_or_insert_with(|| {
-            materials.add(grass_material())
-        })
-        .clone();
-    let reach = (FAR_RADIUS / FAR_CHUNK).ceil() as i64;
-    let mut want = std::collections::HashSet::new();
-    for dz in -reach..=reach {
-        for dx in -reach..=reach {
-            if ((dx * dx + dz * dz) as f32).sqrt() * FAR_CHUNK <= FAR_RADIUS + FAR_CHUNK * 0.5 {
-                want.insert((pc.0 + dx, pc.1 + dz));
+    let far = &mut *far;
+    if far.centre != Some((pc.0, pc.1, act)) {
+        let act_changed = far.centre.map_or(true, |c| c.2 != act);
+        far.centre = Some((pc.0, pc.1, act));
+        let want_list = chunks_in_reach(pc);
+        let want: std::collections::HashSet<(i64, i64)> = want_list.iter().copied().collect();
+        let stale: Vec<(i64, i64)> = far
+            .spawned
+            .keys()
+            .filter(|k| act_changed || !want.contains(k))
+            .copied()
+            .collect();
+        for k in stale {
+            if let Some(e) = far.spawned.remove(&k) {
+                commands.entity(e).despawn();
             }
         }
+        // Bound the cache: keep only this act's chunks a little past reach,
+        // so a long run across the map doesn't hold every chunk ever seen.
+        let keep = (FAR_RADIUS / FAR_CHUNK).ceil() as i64 + 4;
+        far.cache.retain(|(a, cx, cz), _| {
+            *a == act && (cx - pc.0).abs() <= keep && (cz - pc.1).abs() <= keep
+        });
+        let spawned = &far.spawned;
+        far.pending = want_list.into_iter().filter(|c| !spawned.contains_key(c)).collect();
     }
-    let stale: Vec<(i64, i64)> = far
-        .spawned
-        .keys()
-        .filter(|k| act_changed || !want.contains(k))
-        .copied()
-        .collect();
-    for k in stale {
-        if let Some(e) = far.spawned.remove(&k) {
-            commands.entity(e).despawn();
-        }
+    if far.pending.is_empty() {
+        return;
     }
-    for (cx, cz) in want {
+    let mat = far.material.get_or_insert_with(|| materials.add(grass_material())).clone();
+    let mut built = 0;
+    while let Some((cx, cz)) = far.pending.pop_front() {
         if far.spawned.contains_key(&(cx, cz)) {
             continue;
         }
         let handle = match far.cache.get(&(act, cx, cz)) {
             Some(h) => h.clone(),
             None => {
+                if built >= FAR_BUILDS_PER_FRAME {
+                    far.pending.push_front((cx, cz));
+                    break;
+                }
+                built += 1;
                 let Some(m) = far_chunk_mesh(act, cx, cz) else { continue };
                 let h = meshes.add(m);
                 far.cache.insert((act, cx, cz), h.clone());
@@ -386,5 +498,27 @@ mod far_tests {
             }
         }
         assert!(any > 0, "no grass anywhere in open Eden meadow");
+    }
+
+    #[test]
+    fn near_ring_slots_are_unique_over_the_window() {
+        let n = per_side();
+        for (ox, oz) in [(0i64, 0i64), (-37, 12), (400, -900)] {
+            let mut seen = std::collections::HashSet::new();
+            for dz in 0..n {
+                for dx in 0..n {
+                    assert!(seen.insert(slot_of(ox + dx, oz + dz)), "slot collision");
+                }
+            }
+            assert_eq!(seen.len() as i64, n * n);
+        }
+    }
+
+    #[test]
+    fn far_chunks_stream_nearest_first() {
+        let list = chunks_in_reach((0, 0));
+        assert_eq!(list[0], (0, 0));
+        let d = |c: &(i64, i64)| c.0 * c.0 + c.1 * c.1;
+        assert!(list.windows(2).all(|w| d(&w[0]) <= d(&w[1])));
     }
 }

@@ -20,7 +20,8 @@ use bevy::prelude::*;
 use super::apply::LookRig;
 use super::{
     body_scale, field_label, option_name, swatch, F_BEARD, F_BUILD, F_DYE, F_EYES, F_FACE, F_HAIR,
-    F_HAIR_COLOR, F_HEIGHT, F_MANTLE, F_MARKING, F_MARK_COLOR, F_SKIN, OUTFIT, OUTFIT_FILES,
+    F_ADORN, F_HAIR_COLOR, F_HEIGHT, F_MANTLE, F_MARKING, F_MARK_COLOR, F_SKIN, HEIGHT_ORDER, OUTFIT,
+    OUTFIT_FILES,
 };
 use crate::net::NetTx;
 
@@ -68,7 +69,7 @@ pub enum Row {
 }
 
 /// The lines of the builder, top to bottom.
-pub const ROWS: [Row; 15] = [
+pub const ROWS: [Row; 16] = [
     Row::Class,
     Row::Lineage,
     Row::Outfit,
@@ -80,6 +81,7 @@ pub const ROWS: [Row; 15] = [
     Row::Field(F_HAIR),
     Row::Field(F_HAIR_COLOR),
     Row::Field(F_BEARD),
+    Row::Field(F_ADORN),
     Row::Field(F_BUILD),
     Row::Field(F_HEIGHT),
     Row::Field(F_MARKING),
@@ -103,6 +105,11 @@ pub fn row_position(b: &Builder, row: Row) -> (usize, usize) {
         Row::Class => (Class::ALL.iter().position(|c| *c == b.class).unwrap_or(0), Class::ALL.len()),
         Row::Lineage => (LINEAGES.iter().position(|l| *l == b.faction.as_deref()).unwrap_or(0), LINEAGES.len()),
         Row::Outfit => (b.appearance[0] as usize % OUTFIT.len(), OUTFIT.len()),
+        // Heights step in size order, not index order (v0.12 appended some).
+        Row::Field(F_HEIGHT) => (
+            HEIGHT_ORDER.iter().position(|h| *h == b.look.height).unwrap_or(0),
+            HEIGHT_ORDER.len(),
+        ),
         Row::Field(f) => (b.look.to_array()[f] as usize, LOOK_FIELDS[f].count as usize),
     }
 }
@@ -128,6 +135,7 @@ pub fn step(b: &mut Builder, row: Row, delta: i32) {
         Row::Class => b.class = Class::ALL[j],
         Row::Lineage => b.faction = LINEAGES[j].map(str::to_string),
         Row::Outfit => b.appearance[0] = j as u32,
+        Row::Field(F_HEIGHT) => b.look.height = HEIGHT_ORDER[j],
         Row::Field(f) => {
             let mut a = b.look.to_array();
             a[f] = j as u8;
@@ -360,7 +368,7 @@ fn spawn_screen(commands: &mut Commands) {
                 });
                 r.spawn((Text::new(""), TextFont { font_size: 11.0, ..default() }, TextColor(DIM), Slot::NameStatus));
             });
-            // Scrollable customization list: fits all 14 rows at 720p+ and
+            // Scrollable customization list: fits all the rows at 720p+ and
             // scrolls cleanly on compact viewports without clipping buttons.
             p.spawn((
                 Node {

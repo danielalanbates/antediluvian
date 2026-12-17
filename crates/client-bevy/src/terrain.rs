@@ -20,7 +20,7 @@ const SIZE: f32 = antediluvia_protocol::WORLD_BOUNDS * 2.0 + 600.0;
 
 /// Dirt road from the inn (0,0) toward the far side of the map (+x).
 const ROAD_END_X: f32 = antediluvia_protocol::WORLD_BOUNDS * 0.85;
-const ROAD_HALF_WIDTH: f32 = 55.0;
+pub(crate) const ROAD_HALF_WIDTH: f32 = 55.0;
 const ROAD_BLEND: f32 = 130.0;
 
 /// Distance from (x,z) to the road's center segment.
@@ -167,8 +167,34 @@ pub fn water_level(act: Act) -> Option<f32> {
 /// New-character start: the Gate of Eden glade flattens like the inn does.
 const GATE: (f32, f32) = (2950.0, 0.0);
 
+/// Faction capitals (same centres as `pvp_zones.json` / `village.rs`).
+const CAPITALS: [(f32, f32); 2] = [(-2400.0, -2400.0), (2400.0, 2400.0)];
+/// Fully flat inside this radius (the walled city), blended out to the next.
+const CAPITAL_FLAT: f32 = 640.0;
+const CAPITAL_BLEND: f32 = 340.0;
+
 /// Visual ground height at a server-world position (server y == render z).
+///
+/// v0.12: each act's two capitals stand on a level plateau, raised clear of
+/// the water where the land would have put them in a river or the flood
+/// (Nod in Eden and both Flood capitals sat underwater before).
 pub fn terrain_height(act: Act, x: f32, z: f32) -> f32 {
+    let h = raw_height(act, x, z);
+    for (cx, cz) in CAPITALS {
+        let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+        if d >= CAPITAL_FLAT + CAPITAL_BLEND {
+            continue;
+        }
+        let floor = water_level(act).map_or(f32::MIN, |w| w + 26.0);
+        let plateau = raw_height(act, cx, cz).max(floor);
+        let t = ((d - CAPITAL_FLAT) / CAPITAL_BLEND).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        return plateau + (h - plateau) * t;
+    }
+    h
+}
+
+fn raw_height(act: Act, x: f32, z: f32) -> f32 {
     let (amp, wl) = act_shape(act);
     let n = fbm(act).get([(x / wl) as f64, (z / wl) as f64]) as f32;
     let mut h = n * amp;
