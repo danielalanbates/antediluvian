@@ -39,7 +39,10 @@ fn place_name(key: &str) -> String {
 pub fn objective_line(def: &QuestDef, sheet: &CharacterSheet) -> String {
     let (have, goal) = progress(def, sheet);
     match def.objective {
-        Objective::Kill { target, .. } => format!("Slay {}: {have}/{goal}", pretty(target)),
+        Objective::Kill { target, .. } => {
+            let who = antediluvia_sim::dungeons::boss(target).map_or_else(|| pretty(target), |b| b.name.to_string());
+            format!("Slay {who}: {have}/{goal}")
+        }
         Objective::Collect { item, source, .. } => format!("Collect {} from {}: {have}/{goal}", pretty(item), pretty(source)),
         Objective::Explore { place } => {
             format!("Explore {}: {}", place_name(place), if have >= 1 { "done" } else { "not yet found" })

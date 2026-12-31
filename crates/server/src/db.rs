@@ -572,6 +572,24 @@ mod look_tests {
     }
 
     /// Three-place rule for the look: protocol field, SheetExt, load + save.
+    /// What a character has done and earned outlasts a restart.
+    #[test]
+    fn deeds_tally_title_and_bank_survive_save_and_load() {
+        let db = Db::open(":memory:").unwrap();
+        let mut s = antediluvia_sim::world::new_character("Recordkeeper");
+        s.tally.insert("kills".into(), 1234);
+        s.tally.insert("minutes".into(), 90);
+        s.deeds = vec!["kills_1000".into()];
+        s.title = Some("the Slayer".into());
+        s.bank = vec!["herb".into()];
+        s.bank_gold = 77;
+        s.quests.insert("eden_voices_below_the_garden".into(), 1);
+        db.save(&s, Some("acct-record")).unwrap();
+        let b = db.load_by_apple_id("acct-record").unwrap().unwrap();
+        assert_eq!((b.tally, b.deeds, b.title), (s.tally, s.deeds, s.title));
+        assert_eq!((b.bank, b.bank_gold, b.quests), (s.bank, s.bank_gold, s.quests));
+    }
+
     #[test]
     fn look_survives_save_and_load() {
         let db = Db::open(":memory:").unwrap();

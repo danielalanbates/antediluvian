@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn story_chains_are_whole_and_completable() {
         let w = crate::world::World::new(0xA17E_D17E);
-        let data: Vec<&QuestDef> = all_quests().iter().filter(|q| data_title(q.id).is_some()).collect();
+        let data: Vec<&QuestDef> = all_quests().iter().filter(|q| data_title(q.id).is_some() && !q.side).collect();
         assert!((25..=30).contains(&data.len()), "{} story quests", data.len());
         for act in Act::ALL {
             let (lo, hi) = crate::mobs::act_band(act);
@@ -699,6 +699,25 @@ mod tests {
                     }
                     Objective::Deliver { .. } => panic!("{}: no deliveries in the story file", q.id),
                 }
+            }
+        }
+    }
+
+    /// Every hall has two errands of its own: the way in and the way down.
+    #[test]
+    fn each_dungeon_has_a_pair_of_quests_to_its_door() {
+        let side: Vec<&QuestDef> = all_quests().iter().filter(|q| data_title(q.id).is_some() && q.side).collect();
+        assert_eq!(side.len(), 10);
+        for d in &crate::dungeons::DUNGEONS {
+            let mine: Vec<_> = side.iter().filter(|q| q.act == d.act).collect();
+            assert_eq!(mine.len(), 2, "{}", d.name);
+            assert_eq!(mine[1].requires, Some(mine[0].id));
+            for q in mine {
+                let Objective::Kill { target, count: 1 } = q.objective else { panic!("{}", q.id) };
+                assert!(d.bosses.iter().any(|b| b.tag == target), "{}: {target}", q.id);
+                assert_eq!(crate::questgen::quest_home(q.act, target), Some((d.name, d.at)));
+                assert_eq!(q.min_level, d.levels.0);
+                assert!(!crate::questgen::act_finale(q.act).eq(q.id));
             }
         }
     }

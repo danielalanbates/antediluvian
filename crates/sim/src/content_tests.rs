@@ -435,12 +435,12 @@ fn outleveled_xp_and_readable_progress() {
     assert!(infos(&ev, 24).iter().any(|t| t.contains("The First Forges - 1/6 Bronze Ingot")), "{:?}", infos(&ev, 24));
 }
 
-/// CP-16 doc counts: 72 table quests + 30 story quests + 950 board quests.
+/// CP-16 doc counts: 72 table quests + 30 story quests + 10 hall quests + 950 board quests.
 #[test]
 fn quest_totals_match_the_docs() {
     assert_eq!(crate::quests::QUESTS.len(), 72);
-    assert_eq!(crate::quests::all_quests().len(), 102);
-    assert_eq!(crate::questgen::total_quests(), 1052);
+    assert_eq!(crate::quests::all_quests().len(), 112);
+    assert_eq!(crate::questgen::total_quests(), 1062);
 }
 
 /// v0.12: villages and capitals are solid on the server. No NPC, gathering

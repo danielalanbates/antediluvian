@@ -219,6 +219,10 @@ fn home_level(act: Act, tag: &str) -> u32 {
 /// with a name unique in its act, at about the target's level. Returns
 /// (POI name, spawn point). Deterministic: no seed moves it.
 pub fn quest_home(act: Act, tag: &str) -> Option<(&'static str, Vec2)> {
+    // A boss of a hall is found at the hall's door.
+    if let Some(d) = crate::dungeons::DUNGEONS.iter().find(|d| d.bosses.iter().any(|b| b.tag == tag)) {
+        return (d.act == act).then_some((d.name, d.at));
+    }
     static HOMES: OnceLock<HashMap<(Act, String), (&'static str, Vec2)>> = OnceLock::new();
     HOMES
         .get_or_init(|| {

@@ -543,5 +543,185 @@
   "requires": "flood_the_waters_prevailed",
   "min_level": 57,
   "side": false
+ },
+ {
+  "id": "eden_voices_below_the_garden",
+  "act": "eden",
+  "giver": "elder",
+  "title": "Voices Below the Garden",
+  "offer": "The shepherds west of the river hear singing at night where there is no camp and no fold. Go down into the Serpent's Cloister, find the Coiled Choir, and let the hills be quiet again.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_choir",
+   "count": 1
+  },
+  "xp": 900,
+  "gold": 40,
+  "item": null,
+  "requires": "eden_ashes_of_the_cherubim",
+  "min_level": 10,
+  "side": true
+ },
+ {
+  "id": "eden_the_first_whisper",
+  "act": "eden",
+  "giver": "elder",
+  "title": "The First Whisper",
+  "offer": "The Choir only repeated what it was taught. Something older sits past the sealed walk and it still asks the first question ever asked wrongly. Give Nachal-Ur an answer it will remember.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_nachal",
+   "count": 1
+  },
+  "xp": 1440,
+  "gold": 64,
+  "item": null,
+  "requires": "eden_voices_below_the_garden",
+  "min_level": 10,
+  "side": true
+ },
+ {
+  "id": "hermon_what_was_sworn_on",
+  "act": "hermon",
+  "giver": "seer",
+  "title": "What Was Sworn On",
+  "offer": "An oath needs something to rest on, and two hundred of them rested on one stone. It has learned to walk. Go into the Oath Vaults and break the Vault That Walks before it finds its way to the road.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_vaultstone",
+   "count": 1
+  },
+  "xp": 2000,
+  "gold": 62,
+  "item": null,
+  "requires": "hermon_the_mourners_of_abel_main",
+  "min_level": 22,
+  "side": true
+ },
+ {
+  "id": "hermon_the_shadow_he_left",
+  "act": "hermon",
+  "giver": "seer",
+  "title": "The Shadow He Left",
+  "offer": "Shemyaza is bound where no lamp reaches, but his shadow stayed behind to keep the others to their word. End it, and there will be nobody left to hold them to the oath.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_shadow",
+   "count": 1
+  },
+  "xp": 3200,
+  "gold": 99,
+  "item": null,
+  "requires": "hermon_what_was_sworn_on",
+  "min_level": 22,
+  "side": true
+ },
+ {
+  "id": "nephilim_the_kitchen_in_the_barrow",
+  "act": "nephilim",
+  "giver": "wanderer",
+  "title": "The Kitchen in the Barrow",
+  "offer": "Smoke comes up through the Barrow of the First Giants, and it smells of supper. My brother's camp stopped answering three nights ago. Find who is cooking down there and put out the fire.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_matron",
+   "count": 1
+  },
+  "xp": 3600,
+  "gold": 86,
+  "item": null,
+  "requires": "nephilim_they_shall_destroy_one_another",
+  "min_level": 34,
+  "side": true
+ },
+ {
+  "id": "nephilim_the_first_of_the_slain",
+  "act": "nephilim",
+  "giver": "wanderer",
+  "title": "The First of the Slain",
+  "offer": "The giants bury their dead facing down so they will not climb out. They buried Og-Nasur facing down, and he dug the whole hall trying to come up. Meet him before he finds the sky.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_ognasur",
+   "count": 1
+  },
+  "xp": 5760,
+  "gold": 137,
+  "item": null,
+  "requires": "nephilim_the_kitchen_in_the_barrow",
+  "min_level": 34,
+  "side": true
+ },
+ {
+  "id": "enoch_the_breath_under_the_city",
+  "act": "enoch",
+  "giver": "elder",
+  "title": "The Breath Under the City",
+  "offer": "The foundries burn all night and nobody carries wood to them. Under the city something is breathing for them. Go down into the Underforge and still the Bellows-Beast.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_bellows",
+   "count": 1
+  },
+  "xp": 6000,
+  "gold": 112,
+  "item": null,
+  "requires": "enoch_a_hundred_and_twenty_years",
+  "min_level": 46,
+  "side": true
+ },
+ {
+  "id": "enoch_the_smiths_last_order",
+  "act": "enoch",
+  "giver": "elder",
+  "title": "The Smith's Last Order",
+  "offer": "Tubal's best work never left the shop. It was made to win any fight it was put in, and it has started choosing the fights itself. Unmake the Masterwork while it is still under the floor.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_masterwork",
+   "count": 1
+  },
+  "xp": 9600,
+  "gold": 179,
+  "item": null,
+  "requires": "enoch_the_breath_under_the_city",
+  "min_level": 46,
+  "side": true
+ },
+ {
+  "id": "flood_the_ink_is_rising",
+  "act": "flood",
+  "giver": "seer",
+  "title": "The Ink Is Rising",
+  "offer": "In the Drowned Archive the names of the living are running off the page, and the ink has gone looking for them. Drive back the Ink-Black Tide. I would like to keep my name a while longer.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_inktide",
+   "count": 1
+  },
+  "xp": 9200,
+  "gold": 138,
+  "item": null,
+  "requires": "flood_the_lord_shut_him_in",
+  "min_level": 58,
+  "side": true
+ },
+ {
+  "id": "flood_who_swallowed_the_library",
+  "act": "flood",
+  "giver": "seer",
+  "title": "Who Swallowed the Library",
+  "offer": "Rahav came for the fish and stayed for the books. Every song that will not be sung after the rain is in its belly. Open it, and bring back whatever still has a tune.",
+  "objective": {
+   "kind": "kill",
+   "target": "hall_rahav",
+   "count": 1
+  },
+  "xp": 14720,
+  "gold": 220,
+  "item": null,
+  "requires": "flood_the_ink_is_rising",
+  "min_level": 58,
+  "side": true
  }
 ]

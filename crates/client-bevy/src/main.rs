@@ -49,8 +49,8 @@ mod grass;
 // with `Instant`/`thread::sleep`, none of which exist in a browser. The wasm
 // build always talks to the hosted server.
 #[cfg(not(target_arch = "wasm32"))]
-mod link;
 mod local;
+mod link;
 
 /// Local player's visual jump arc (v0.5.0): height offset over time.
 #[derive(Resource, Default)]
