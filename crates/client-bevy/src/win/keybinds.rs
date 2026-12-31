@@ -1,35 +1,21 @@
 // Copyright (c) 2026 Daniel Bates / Bates LLC. All rights reserved.
-//! Keys and commands: the one table of every key binding and every chat
-//! command. The keybinds window (K), the Escape menu's help and `/help` all
+//! Keys and commands: the keys (`options::ACTIONS`, changed here) and the
+//! table of every chat command. The keybinds window (K), the Escape menu's help and `/help` all
 //! read these tables, so the three can never disagree.
 
 use bevy::prelude::*;
 
-use super::{card, text, Ctx, GOLD, TEXT, TEXT_DIM};
+use super::{button, card, row, tab, text, Action, Ctx, GOLD, TEXT, TEXT_DIM};
+use crate::options::{key_label, key_name, Set, ACTIONS};
 
-/// (keys, what they do).
-pub const BINDINGS: &[(&str, &str)] = &[
-    ("W A S D / arrows", "move (camera-relative)"),
-    ("Space", "jump"),
+/// Input that is not a movable key: (what to do, what happens).
+pub const FIXED: &[(&str, &str)] = &[
+    ("Arrow keys", "walk, too"),
     ("Left-click", "attack; click a bar tile to use it"),
     ("Drag (any button)", "turn the camera"),
     ("Mouse wheel", "zoom; over a window or the chat, scroll it"),
-    ("1 - 9, 0", "action bar abilities"),
-    ("Tab", "target the next nearby enemy"),
-    ("E", "talk to the nearest person"),
-    ("F", "use the board or flight master you stand at"),
-    ("T", "tame the target (needs a lasso)"),
-    ("H", "mount / dismount"),
     ("Enter", "chat: Enter sends, Esc cancels"),
     ("PageUp / PageDown", "scroll the chat"),
-    ("B", "bags"),
-    ("C", "character"),
-    ("L", "quest log"),
-    ("P", "spellbook and talents"),
-    ("M", "world map"),
-    ("O", "social"),
-    ("G", "guild roster"),
-    ("K", "this list of keys and commands"),
     ("Esc", "close the top window, else the game menu"),
     ("Drag a window's title", "move the window"),
 ];
@@ -41,12 +27,20 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/w NAME TEXT", "whisper a player"),
     ("/general /trade /lfg /zone TEXT", "speak on a channel"),
     ("/join CH  /leave CH  /channels", "chat channels"),
-    ("/e EMOTE [NAME]", "emote, e.g. /e wave"),
+    ("/e EMOTE [NAME]", "emote: wave, bow, cheer, dance, laugh, cry, salute, kneel, point, thank, greet, pray, sit, yawn, shrug, roar, mourn"),
+    ("/sit", "sit down and rest: health and mana return three times as fast"),
+    ("/roll [MAX]", "throw a number everyone nearby sees"),
+    ("/inspect NAME", "look a player over (or click them)"),
+    ("/follow [NAME]", "walk after a player; again to stop"),
+    ("/assist NAME", "turn to what a friend is fighting"),
+    ("/played", "time spent as this character"),
     ("/who [TEXT]", "who is online"),
     ("/friend NAME  /unfriend NAME  /friends", "friends"),
     ("/ignore NAME  /unignore NAME", "hide a player's chat"),
+    ("/report NAME WHAT", "tell the keepers of the game about a player"),
     ("/party NAME  /paccept  /pleave", "party (shares XP nearby)"),
     ("/raid  /rinvite NAME  /raccept  /rleave  /rkick NAME  /ra TEXT", "raid of up to 40"),
+    ("/ready  /mark SIGN|off", "ask your group if it is ready; mark your target (star, moon, sun, flame, leaf, drop, eye, skull)"),
     ("/guild NAME  /ginvite NAME  /gaccept  /gleave  /g TEXT", "guild"),
     ("/cast ABILITY", "use an ability by name"),
     ("/class NAME", "choose a class (once)"),
@@ -58,6 +52,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/board  /accept ID  /turnin ID  /abandon ID", "notice-board quests"),
     ("/flights  /fly ID", "flight master"),
     ("/repair  /gear  /sethome", "inn services"),
+    ("/swap NAME", "trade with a nearby player; both must agree"),
+    ("/buyback ITEM  /respec", "buy back what you sold; unlearn all talents (at an inn)"),
     ("/release", "release your spirit when dead"),
     ("/pvp  /duel NAME  /duelaccept", "world PvP and duels"),
     ("/lineage sethite|cainite", "choose a lineage (level 10+)"),
@@ -71,15 +67,19 @@ pub fn help_lines() -> Vec<String> {
     out
 }
 
-/// Short key summary for the Escape menu.
+/// Short key summary for the Escape menu, with the keys as they are now.
 pub fn menu_help() -> String {
-    let keys: Vec<String> = BINDINGS.iter().map(|(k, what)| format!("{k}: {what}")).collect();
+    let keys: Vec<String> = ACTIONS
+        .iter()
+        .filter(|(k, _)| !format!("{k:?}").starts_with("Digit"))
+        .map(|(k, what)| format!("{}: {}", key_label(*k), what.to_lowercase()))
+        .collect();
     let mut s = String::new();
-    for pair in keys.chunks(2) {
-        s.push_str(&pair.join("   |   "));
+    for few in keys.chunks(4) {
+        s.push_str(&few.join("   |   "));
         s.push('\n');
     }
-    s.push_str("Type /help in chat for every command; K opens the full list.");
+    s.push_str("Click to attack, drag to turn the camera, Enter to chat. Type /help for every command.");
     s
 }
 
@@ -94,10 +94,25 @@ fn entry(c: &mut ChildBuilder, left: &str, right: &str) {
 
 /// The keybinds window (K): every key, then every chat command. The body
 /// scrolls; the wheel or a drag on the title moves around.
-pub(crate) fn build(p: &mut ChildBuilder, _ctx: &Ctx) {
-    text(p, "Keys", 14.0, GOLD);
+pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
+    row(p, |r| {
+        text(r, "Keys: press one, then the key you want", 14.0, GOLD);
+        button(r, "Put all back", Action::Setting(Set::KeysBack), TEXT_DIM);
+    });
     card(p, |c| {
-        for (k, what) in BINDINGS {
+        c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(8.0), row_gap: Val::Px(4.0), ..default() }).with_children(|w| {
+            for (home, what) in ACTIONS {
+                let waiting = ctx.st.rebind == Some(*home);
+                let now = key_name(ctx.opts.keys.now(*home)).unwrap_or_default();
+                w.spawn(Node { width: Val::Px(158.0), align_items: AlignItems::Center, column_gap: Val::Px(6.0), ..default() }).with_children(|e| {
+                    tab(e, if waiting { "press a key".to_string() } else { now }, waiting, Action::Setting(Set::Rebind(*home)));
+                    text(e, *what, 12.0, TEXT);
+                });
+            }
+        });
+    });
+    card(p, |c| {
+        for (k, what) in FIXED {
             entry(c, k, what);
         }
     });
@@ -134,10 +149,8 @@ mod tests {
     fn help_lists_every_command_and_the_menu_every_key() {
         assert_eq!(help_lines().len(), COMMANDS.len() + 1);
         let menu = menu_help();
-        for (k, _) in BINDINGS {
-            assert!(menu.contains(k), "{k} missing from the menu help");
+        for (k, what) in ACTIONS.iter().filter(|(_, w)| !w.starts_with("Bar")) {
+            assert!(menu.contains(&format!("{}: {}", key_label(*k), what.to_lowercase())), "{what} missing from the menu help");
         }
-        assert!(BINDINGS.iter().any(|(k, _)| *k == "K"));
-        assert!(BINDINGS.iter().any(|(k, _)| *k == "Space"));
     }
 }

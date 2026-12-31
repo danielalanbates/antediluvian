@@ -5,10 +5,10 @@
 //! window is open, as in the classics).
 
 use antediluvia_protocol::{CharacterSheet, ClientMsg};
-use antediluvia_sim::{durability, economy, world as simw};
+use antediluvia_sim::{crafts, durability, economy, world as simw};
 use bevy::prelude::*;
 
-use super::{layout, pretty, text, Action, Blocks, Ctx, RightAction, Tip, Win, GOLD, INSET, TEXT, TEXT_DIM};
+use super::{button, card, layout, pretty, row, text, Action, Blocks, Ctx, RightAction, Tip, Win, WinAction, GOLD, INSET, TEXT, TEXT_DIM};
 
 const COLS: usize = 6;
 const SLOT: f32 = 48.0;
@@ -25,60 +25,31 @@ pub fn stacks(inv: &[String]) -> Vec<(String, u32)> {
     out
 }
 
-/// Most characters per word on a bag slot (UI-13).
-const WORD_MAX: usize = 7;
-
-fn shorten(w: &str) -> String {
-    if w.chars().count() <= WORD_MAX {
-        w.to_string()
-    } else {
-        w.chars().take(WORD_MAX - 1).collect::<String>() + "."
-    }
-}
-
-/// Bag-slot label (UI-13): at most two lines of at most seven characters
-/// ("Enchanted Bronze Blade" -> "Enchan." / "Blade"). Small words go first
-/// when a name has more than two; the tooltip carries the full name.
-pub fn short_label(name: &str) -> String {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let words: Vec<&str> = if words.len() > 2 {
-        let kept: Vec<&str> =
-            words.iter().copied().filter(|w| !matches!(w.to_lowercase().as_str(), "of" | "the" | "a" | "an")).collect();
-        match kept.len() {
-            0 | 1 => words.clone(),
-            n => vec![kept[0], kept[n - 1]],
+/// Bag order by kind (worn gear, food and draughts, makings, the rest),
+/// best first within each: what the Sort button shows. Only the view
+/// changes; the bags themselves keep their order.
+pub fn sort_stacks(v: &mut [(String, u32)]) {
+    let kind = |i: &str| -> u8 {
+        if simw::item_def(i).is_some() {
+            0
+        } else if i == "hearthstone" {
+            1
+        } else if crafts::is_consumable(i) {
+            2
+        } else if simw::KEY_ITEMS.contains(&i) || i.starts_with("mount:") {
+            3
+        } else {
+            4
         }
-    } else {
-        words
     };
-    words.iter().take(2).map(|w| shorten(w)).collect::<Vec<_>>().join("\n")
-}
-
-/// Corner glyph for what kind of thing an item is: the gear slot it fills,
-/// a mount, something to use, a key item; plain materials get none.
-pub fn slot_glyph(item: &str) -> &'static str {
-    if let Some(d) = simw::item_def(item) {
-        return match d.slot {
-            "weapon" => "Wpn",
-            "chest" => "Chst",
-            "head" => "Head",
-            "neck" => "Neck",
-            "back" => "Back",
-            "wrist" => "Wrst",
-            "legs" => "Legs",
-            "finger" => "Ring",
-            _ => "Gear",
-        };
-    }
-    if item.starts_with("mount:") {
-        "Mnt"
-    } else if simw::CONSUMABLES.contains(&item) {
-        "Use"
-    } else if simw::KEY_ITEMS.contains(&item) {
-        "Key"
-    } else {
-        ""
-    }
+    let sub = |i: &str| crafts::item(i).map(|x| x.kind).unwrap_or("");
+    v.sort_by(|(a, _), (b, _)| {
+        kind(a)
+            .cmp(&kind(b))
+            .then_with(|| if kind(a) == 4 { sub(a).cmp(sub(b)) } else { std::cmp::Ordering::Equal })
+            .then_with(|| (durability::rarity_of(b) as u8).cmp(&(durability::rarity_of(a) as u8)))
+            .then_with(|| a.cmp(b))
+    });
 }
 
 /// Footer "n / cap items", and whether to warn (three or fewer free).
@@ -93,24 +64,28 @@ pub fn item_action(item: &str, vendor_open: bool) -> Option<(&'static str, Clien
     }
     if simw::item_def(item).is_some() {
         Some(("equip", ClientMsg::Equip { item: item.to_string() }))
-    } else if simw::CONSUMABLES.contains(&item) {
+    } else if crafts::is_consumable(item) {
         Some(("use", ClientMsg::UseItem { item: item.to_string() }))
     } else {
         None
     }
 }
 
-/// Which trading window a right-click in the bags serves: the vendor or the
-/// auction house, whichever is on top; `None` when neither is open.
+/// Which trading window a right-click in the bags serves: the vendor, the
+/// auction house, the bank or the mail, whichever is on top; `None` when
+/// none is open.
 pub fn trade_mode(open: &[Win]) -> Option<Win> {
-    open.iter().rev().find(|w| matches!(w, Win::Vendor | Win::Auction)).copied()
+    open.iter().rev().find(|w| matches!(w, Win::Vendor | Win::Auction | Win::Bank | Win::Mail | Win::Swap)).copied()
 }
 
 /// Right-click on a bag item: sell (vendor on top), list (auction house on
-/// top), else use or equip.
+/// top), store (bank), wrap (mail), else use or equip.
 pub fn right_click(item: &str, mode: Option<Win>) -> Option<(&'static str, Action)> {
     match mode {
         Some(Win::Auction) => super::auction::listable(item).then(|| ("list", Action::AhDraft(item.to_string()))),
+        Some(Win::Bank) => Some(("store", Action::Send(vec![ClientMsg::BankDeposit { item: item.to_string() }]))),
+        Some(Win::Mail) => (item != "hearthstone").then(|| ("wrap", Action::Wrap(item.to_string()))),
+        Some(Win::Swap) => (item != "hearthstone").then(|| ("offer", Action::Lay(super::swap::Lay::Add(item.to_string())))),
         m => item_action(item, m == Some(Win::Vendor)).map(|(verb, msg)| (verb, Action::Send(vec![msg]))),
     }
 }
@@ -140,15 +115,51 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, mode: Option<Win>) -> String
         if !stats.is_empty() {
             lines.push(stats.join("  "));
         }
+        if let Some(set) = crafts::item(item).and_then(|i| i.set) {
+            if let Some(k) = crafts::sets().iter().position(|x| x.id == set) {
+                lines.push(format!("{} ({} worn)", crafts::sets()[k].name, crafts::worn_sets(sheet)[k]));
+                for n in [2, 4, 6] {
+                    let (now, before) = (crafts::set_step(crafts::sets()[k].level, n), crafts::set_step(crafts::sets()[k].level, n - 2));
+                    let bits: Vec<String> = [(now.0 - before.0, "melee"), (now.1 - before.1, "spell"), (now.2 - before.2, "health")]
+                        .iter()
+                        .filter(|(v, _)| *v > 0)
+                        .map(|(v, w)| format!("+{v} {w}"))
+                        .collect();
+                    lines.push(format!("  {n} pieces: {}", bits.join("  ")));
+                }
+            }
+        }
         let max = durability::max_durability(item);
         if max > 0 {
             let cur = durability::current(sheet, item);
             lines.push(if cur == 0 { format!("Durability 0 / {max} - BROKEN") } else { format!("Durability {cur} / {max}") });
         }
-    } else if simw::CONSUMABLES.contains(&item) {
-        lines.push("Consumable".into());
+    } else if crafts::is_consumable(item) {
+        match crafts::item(item) {
+            Some(i) => {
+                let gives: Vec<String> = [(i.heal, "health"), (i.mana, "mana"), (i.stamina, "stamina"), (i.wake as i32, "wakefulness")]
+                    .iter()
+                    .filter(|(v, _)| *v > 0)
+                    .map(|(v, w)| format!("+{v} {w}"))
+                    .collect();
+                if !gives.is_empty() {
+                    lines.push(gives.join("  "));
+                }
+                lines.extend(crafts::effect_line(i));
+            }
+            None => lines.push("Consumable".into()),
+        }
     } else if simw::KEY_ITEMS.contains(&item) {
         lines.push("Key item".into());
+    } else if let Some(i) = crafts::item(item) {
+        // What a material is for: the crafts that ask for it.
+        let mut by: Vec<&str> = crafts::recipes().iter().filter(|r| r.inputs.iter().any(|(x, _)| *x == i.id)).map(|r| r.skill).collect();
+        by.dedup();
+        by.sort_unstable();
+        by.dedup();
+        if !by.is_empty() {
+            lines.push(format!("Used in {}", by.join(", ")));
+        }
     }
     if let Some(p) = economy::sell_price(item) {
         lines.push(format!("Sells for {p} gold"));
@@ -164,81 +175,131 @@ pub fn item_tip(sheet: &CharacterSheet, item: &str, mode: Option<Win>) -> String
     lines.join("\n")
 }
 
-pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
-    let sheet = ctx.sheet;
-    let mode = trade_mode(&ctx.st.open);
-    let stacks = stacks(&sheet.inventory);
-    let slots = layout::bag_slots(stacks.len(), COLS, 4);
+/// One square of a bag-like grid: the item's picture framed in its rarity
+/// colour, the stack count or the wear in the corner.
+pub(crate) fn slot(grid: &mut ChildBuilder, sheet: &CharacterSheet, item: &str, n: u32, picked: bool, left: Option<Action>, right: Option<Action>, tip: String) {
+    let color = layout::rarity_color(durability::rarity_of(item));
+    let max = durability::max_durability(item);
+    let cur = durability::current(sheet, item);
+    let mut s = grid.spawn((
+        Button,
+        Node {
+            width: Val::Px(SLOT),
+            height: Val::Px(SLOT),
+            border: UiRect::all(Val::Px(2.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(if picked { super::BTN_HOVER } else { INSET }),
+        BorderColor(if picked { GOLD } else { color.with_alpha(0.75) }),
+        Blocks,
+        Tip(tip),
+    ));
+    if let Some(a) = left {
+        s.insert(WinAction(a));
+    }
+    if let Some(a) = right {
+        s.insert(RightAction(a));
+    }
+    s.with_children(|s| {
+        crate::itemicon::spawn(s, item, SLOT - 6.0);
+        let foot = match (n > 1, max > 0 && cur < max) {
+            (true, _) => n.to_string(),
+            (false, true) => format!("{}%", cur * 100 / max),
+            _ => return,
+        };
+        let foot_color = if n > 1 { TEXT } else { layout::wear_color(cur, max) };
+        s.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(1.0),
+                bottom: Val::Px(0.0),
+                padding: UiRect::horizontal(Val::Px(3.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.02, 0.04, 0.78)),
+        ))
+        .with_children(|b| text(b, foot, 11.0, foot_color));
+    });
+}
+
+/// An empty square.
+fn hollow(grid: &mut ChildBuilder) {
+    grid.spawn((
+        Node { width: Val::Px(SLOT), height: Val::Px(SLOT), border: UiRect::all(Val::Px(2.0)), ..default() },
+        BackgroundColor(INSET),
+        BorderColor(Color::srgb(0.22, 0.22, 0.26)),
+    ));
+}
+
+/// A wrapping grid of squares, padded with empty ones to `least`.
+pub(crate) fn grid(p: &mut ChildBuilder, stacks: &[(String, u32)], least: usize, mut each: impl FnMut(&mut ChildBuilder, &str, u32)) {
     p.spawn(Node {
         flex_direction: FlexDirection::Row,
         flex_wrap: FlexWrap::Wrap,
         column_gap: Val::Px(4.0),
         row_gap: Val::Px(4.0),
+        flex_shrink: 0.0,
         ..default()
     })
-    .with_children(|grid| {
-        for i in 0..slots {
-            let node = Node {
-                width: Val::Px(SLOT),
-                height: Val::Px(SLOT),
-                border: UiRect::all(Val::Px(2.0)),
-                padding: UiRect::all(Val::Px(1.0)),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                overflow: Overflow::clip(),
-                ..default()
-            };
-            let Some((item, n)) = stacks.get(i) else {
-                grid.spawn((node, BackgroundColor(INSET), BorderColor(Color::srgb(0.22, 0.22, 0.26))));
-                continue;
-            };
-            let color = layout::rarity_color(durability::rarity_of(item));
-            let max = durability::max_durability(item);
-            let cur = durability::current(sheet, item);
-            let mut slot = grid.spawn((
-                Button,
-                node,
-                BackgroundColor(INSET),
-                BorderColor(color),
-                Blocks,
-                Tip(item_tip(sheet, item, mode)),
-            ));
-            if let Some((_, action)) = right_click(item, mode) {
-                slot.insert(RightAction(action));
+    .with_children(|g| {
+        for i in 0..layout::bag_slots(stacks.len(), COLS, least.div_ceil(COLS)) {
+            match stacks.get(i) {
+                Some((item, n)) => each(g, item, *n),
+                None => hollow(g),
             }
-            slot.with_children(|s| {
-                s.spawn((Text::new(short_label(&pretty(item))), TextFont { font_size: 9.0, ..default() }, TextColor(color)));
-                // What kind of thing it is, in the top-right corner.
-                let glyph = slot_glyph(item);
-                if !glyph.is_empty() {
-                    s.spawn((
-                        Text::new(glyph),
-                        TextFont { font_size: 8.0, ..default() },
-                        TextColor(TEXT_DIM),
-                        Node { position_type: PositionType::Absolute, right: Val::Px(1.0), bottom: Val::Px(0.0), ..default() },
-                    ));
-                }
-                let foot = match (*n > 1, max > 0) {
-                    (true, _) => format!("x{n}"),
-                    (false, true) => format!("{}%", cur * 100 / max),
-                    _ => String::new(),
-                };
-                let foot_color = if *n > 1 { TEXT } else { layout::wear_color(cur, max) };
-                s.spawn((Text::new(foot), TextFont { font_size: 10.0, ..default() }, TextColor(foot_color)));
-            });
         }
     });
-    super::row(p, |r| {
+}
+
+pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
+    let sheet = ctx.sheet;
+    let mode = trade_mode(&ctx.st.open);
+    let mut stacks = stacks(&sheet.inventory);
+    if ctx.st.bag_sort {
+        sort_stacks(&mut stacks);
+    }
+    let pick = ctx.st.bag_pick.as_deref().filter(|i| sheet.inventory.iter().any(|x| x == i));
+    grid(p, &stacks, 24, |g, item, n| {
+        let right = right_click(item, mode).map(|(_, a)| a);
+        slot(g, sheet, item, n, pick == Some(item), Some(Action::BagPick(item.to_string())), right, item_tip(sheet, item, mode));
+    });
+    // The picked item: its name and everything that can be done with it, so
+    // touch screens and one-button mice miss nothing.
+    if let Some(item) = pick {
+        card(p, |c| {
+            row(c, |r| {
+                r.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(6.0), ..default() }).with_children(|l| {
+                    crate::itemicon::spawn(l, item, 26.0);
+                    text(l, pretty(item), 13.0, layout::rarity_color(durability::rarity_of(item)));
+                });
+            });
+            c.spawn(Node { column_gap: Val::Px(5.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|r| {
+                if let Some((verb, action)) = right_click(item, mode) {
+                    button(r, pretty(verb), action, GOLD);
+                }
+                if mode != Some(Win::Mail) && item != "hearthstone" {
+                    button(r, "Give or mail", Action::Wrap(item.to_string()), TEXT);
+                }
+            });
+        });
+    }
+    row(p, |r| {
         text(r, format!("{} gold", sheet.gold), 13.0, GOLD);
         let (line, warn) = fill_line(sheet.inventory.len(), simw::inv_cap(sheet));
         text(r, line, 12.0, if warn { super::BAD } else { TEXT_DIM });
+        button(r, if ctx.st.bag_sort { "Unsort" } else { "Sort" }, Action::BagSort, TEXT);
     });
     text(
         p,
         match mode {
             Some(Win::Vendor) => "Right-click an item to sell it.",
             Some(Win::Auction) => "Right-click an item to list it on the auction house.",
-            _ => "Right-click: use or equip. Hover for details.",
+            Some(Win::Bank) => "Right-click an item to store it in the vault.",
+            Some(Win::Mail) => "Right-click an item to wrap it for sending.",
+            _ => "Right-click to use or equip. Click for more.",
         },
         11.0,
         TEXT_DIM,
@@ -249,26 +310,37 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
 mod tests {
     use super::*;
 
-    /// UI-13: names fit a slot in two short lines; the corner says what kind
-    /// of item it is; the footer warns when the bags are nearly full.
+    /// The footer warns when the bags are nearly full.
     #[test]
-    fn slot_labels_glyphs_and_fill() {
-        assert_eq!(short_label("Enchanted Bronze Blade"), "Enchan.\nBlade");
-        assert_eq!(short_label("Ring of the Dreamer"), "Ring\nDreamer");
-        assert_eq!(short_label("Bread"), "Bread");
-        assert_eq!(short_label("Healing Potion"), "Healing\nPotion");
-        assert_eq!(short_label("Hearthstone"), "Hearth.");
-        for line in short_label("Amulet Of The Unbound").lines() {
-            assert!(line.chars().count() <= 7, "{line}");
-        }
-        assert_eq!(slot_glyph("bronze_sword"), "Wpn");
-        assert_eq!(slot_glyph("hide_vest"), "Chst");
-        assert_eq!(slot_glyph("bread"), "Use");
-        assert_eq!(slot_glyph("gate_token"), "Key");
-        assert_eq!(slot_glyph("wolf_pelt"), "");
+    fn fill_line_warns_near_the_cap() {
         assert_eq!(fill_line(10, 40), ("10 / 40 items".to_string(), false));
         assert!(fill_line(37, 40).1);
         assert!(fill_line(45, 40).1, "over the cap still warns");
+    }
+
+    /// Sorting groups gear, draughts and makings and loses nothing.
+    #[test]
+    fn sorting_groups_by_kind() {
+        let inv: Vec<String> =
+            ["havilah_copper_ore", "minor_healing_draught", "bronze_sword", "havilah_copper_ore", "river_agate", "hearthstone"].iter().map(|s| s.to_string()).collect();
+        let mut v = stacks(&inv);
+        sort_stacks(&mut v);
+        let ids: Vec<&str> = v.iter().map(|(i, _)| i.as_str()).collect();
+        assert_eq!(ids, ["bronze_sword", "hearthstone", "minor_healing_draught", "river_agate", "havilah_copper_ore"]);
+        assert_eq!(v[4].1, 2);
+    }
+
+    /// Crafted goods say what they do, set pieces what their suit adds.
+    #[test]
+    fn tooltips_explain_crafted_goods() {
+        let s = antediluvia_sim::world::new_character("Tester");
+        assert!(item_tip(&s, "minor_healing_draught", None).contains("health"));
+        assert!(item_tip(&s, "minor_elixir_of_might", None).contains("more damage"));
+        assert!(item_tip(&s, "havilah_copper_ore", None).contains("Used in"));
+        let t = item_tip(&s, "gardeners_helm", None);
+        assert!(t.contains("Gardener's Regalia (0 worn)") && t.contains("6 pieces:"), "{t}");
+        assert!(matches!(right_click("bread", Some(Win::Bank)), Some(("store", _))));
+        assert!(matches!(right_click("bread", Some(Win::Mail)), Some(("wrap", Action::Wrap(_)))));
     }
 
     #[test]

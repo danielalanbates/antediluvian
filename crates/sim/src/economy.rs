@@ -19,7 +19,7 @@ fn prices() -> &'static BTreeMap<String, u32> {
 
 /// Table price of an item, if the economy knows it.
 pub fn vendor_price(item: &str) -> Option<u32> {
-    prices().get(item).copied().or_else(|| trophy_price(item))
+    prices().get(item).copied().or_else(|| crate::crafts::item(item).map(|i| i.price)).or_else(|| trophy_price(item))
 }
 
 /// CP-07: every `<tag>_trophy` a kill drops is worth a little (only
@@ -48,7 +48,9 @@ pub fn sell_price(item: &str) -> Option<u32> {
 }
 
 /// Staples the innkeeper sells (at 120% of table).
-pub const STAPLES: &[&str] = &["bread", "fruit", "healing_potion", "taming_lasso", "stone_axe"];
+pub const STAPLES: &[&str] = &["bread", "fruit", "healing_potion", "taming_lasso", "stone_axe",
+    // The crafts' bought makings (v0.13).
+    "glass_vial", "waxed_thread", "rock_salt", "polishing_sand"];
 
 pub fn staple_price(item: &str) -> Option<u32> {
     STAPLES

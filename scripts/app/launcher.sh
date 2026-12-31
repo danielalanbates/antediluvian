@@ -38,9 +38,10 @@ elif ! nc -z 127.0.0.1 8787 2>/dev/null; then
 fi
 
 # Account identity: a per-machine id kept in "$SUPPORT/local_account_id",
-# "local-<uuid>", created on first launch. Same file and format as the Sign in
-# with Apple helper this replaces (dropped 2026-11-24, see
-# archive/apple-sign-in/), so existing local players keep their characters.
+# "local-<uuid>", created on first launch. Same file and format as the early
+# native helper (archive/apple-sign-in/), so existing local players keep their
+# characters. Apple sign-in and device codes attach to this id on the server:
+# docs/beta/ACCOUNTS.md.
 # Continuity for older installs, in the helper's order:
 #   - an apple_user_id cached by the helper still wins (never issued in
 #     practice: the entitlement was never provisioned);

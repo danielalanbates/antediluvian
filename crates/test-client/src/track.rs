@@ -69,7 +69,7 @@ async fn dev(ws: &mut Ws, cmd: DevCmd) -> Result<(), Box<dyn std::error::Error>>
 /// Review addition: a generated quest accept and a paid flight over the wire.
 async fn dev_leg(a: &mut Ws) -> Result<(), Box<dyn std::error::Error>> {
     dev(a, DevCmd::Godmode).await?;
-    dev(a, DevCmd::SetLevel { level: 5 }).await?;
+    dev(a, DevCmd::SetLevel { level: 10 }).await?;
     dev(a, DevCmd::QuestComplete { id: "the_flaming_sword".into() }).await?;
     // The inn's flight master lists the routes and becomes known.
     dev(a, DevCmd::Teleport { x: 0.0, y: 0.0 }).await?;

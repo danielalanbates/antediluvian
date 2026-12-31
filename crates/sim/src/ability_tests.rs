@@ -189,6 +189,8 @@ fn every_ability_of_every_class_is_usable_and_does_what_it_says() {
                         assert!(has_aura(&w, pid, AuraKind::Hot), "{} left no HoT", ab.id);
                         assert!(ent(&w, pid).health >= half + heal, "{} HoT did not tick", ab.id);
                     }
+                    // Needs a fallen companion: see `a_priest_raises_a_fallen_companion`.
+                    Fx::Raise(_) => {}
                     Fx::Might { .. } => assert!(has_aura(&w, pid, AuraKind::Might), "{} no might", ab.id),
                     Fx::Guard { .. } => assert!(has_aura(&w, pid, AuraKind::Guard), "{} no guard", ab.id),
                     Fx::Haste { .. } => assert!(has_aura(&w, pid, AuraKind::Haste), "{} no haste", ab.id),
@@ -403,6 +405,8 @@ fn damage_over_time_ticks_for_its_full_duration_then_stops() {
 fn heal_over_time_restores_its_total() {
     let (mut w, pid) = arena(Class::Priest, 60);
     ent_mut(&mut w, pid).health = 100;
+    // In a fight only ~2/s comes back by itself.
+    ent_mut(&mut w, pid).combat_timer = 60.0;
     assert!(cast(&mut w, pid, ab("renewal")).1);
     step_n(&mut w, secs(12.5));
     let gained = ent(&w, pid).health - 100;
@@ -590,6 +594,7 @@ fn party_abilities_reach_party_members_in_range_only() {
     }
     for id in [priest, friend, distant, stranger] {
         ent_mut(&mut w, id).health = 100;
+        ent_mut(&mut w, id).combat_timer = 60.0;
     }
     assert!(cast(&mut w, priest, ab("intercession")).1);
     // 45 healed; natural regeneration adds a few points over the 2s cast.
@@ -983,4 +988,69 @@ fn party_kills_split_coin_and_give_the_drop_to_one_member() {
         sheet(&w, a).inventory.len() == bags.0 || sheet(&w, b).inventory.len() == bags.1,
         "only one member looted"
     );
+}
+
+/// The target frame's second line: who your target is busy with.
+#[test]
+fn a_mob_that_turns_on_you_names_you_as_its_target() {
+    let (mut w, pid) = arena(Class::Warrior, 20);
+    let mob = add_mob(&mut w, 60.0, 1);
+    let act = Act::Eden;
+    assert_eq!(w.target_of_target(act, pid), None, "nothing selected");
+    w.set_target(act, pid, Some(mob));
+    ent_mut(&mut w, mob).cx.threat.push((pid, 5.0));
+    step_n(&mut w, 3);
+    let (who, _, hp, foe) = w.target_of_target(act, pid).expect("the mob is chasing");
+    assert_eq!(who, pid);
+    assert!(!foe && hp > 0.0 && hp <= 1.0);
+    ent_mut(&mut w, mob).health = 0;
+    assert_eq!(w.target_of_target(act, pid), None, "the dead want nobody");
+}
+
+// ─── Rest and rescue ─────────────────────────────────────────────────────────
+
+#[test]
+fn sitting_mends_faster_and_ends_with_a_step_or_a_blow() {
+    let (mut w, pid) = arena(Class::Warrior, 40);
+    {
+        let e = ent_mut(&mut w, pid);
+        e.max_health = 2000;
+        e.sheet.as_mut().unwrap().max_health = 2000;
+        e.health = 100;
+    }
+    step_n(&mut w, secs(5.0));
+    let standing = ent_mut(&mut w, pid).health - 100;
+    assert!((150..=190).contains(&standing), "a minute or so to whole, got {standing} in 5s");
+    w.sit(A, pid).unwrap();
+    ent_mut(&mut w, pid).health = 100;
+    step_n(&mut w, secs(5.0));
+    let sitting = ent_mut(&mut w, pid).health - 100;
+    assert!(sitting > standing * 5 / 2, "sitting {sitting}, standing {standing}");
+    w.set_intent(A, pid, Vec2::X);
+    step_n(&mut w, 2);
+    assert!(!ent_mut(&mut w, pid).cx.sitting, "a step ends the rest");
+    w.set_intent(A, pid, Vec2::ZERO);
+    ent_mut(&mut w, pid).combat_timer = 4.0;
+    assert!(w.sit(A, pid).is_err());
+}
+
+#[test]
+fn a_priest_raises_a_fallen_companion() {
+    let (mut w, pid) = arena(Class::Priest, 12);
+    let p = ent(&w, pid).pos;
+    let mate = add_player(&mut w, 2, "Mate", Class::Mage, 12, p + Vec2::new(60.0, 0.0));
+    w.set_party(1, Some(7));
+    w.set_party(2, Some(7));
+    // Struck down by a foe: the party is near, so there is time to be raised.
+    let mob = add_mob(&mut w, 3000.0, 1);
+    ent_mut(&mut w, mate).health = 1;
+    w.zones.get_mut(&A).unwrap().blasts.push((mate, 50, mob));
+    step_n(&mut w, 1);
+    assert!(ent_mut(&mut w, mate).health <= 0);
+    assert!(ent_mut(&mut w, mate).dead_timer > 40.0);
+    w.queue_cast(A, pid, "intercession".into());
+    step_n(&mut w, secs(2.5));
+    let e = ent_mut(&mut w, mate);
+    assert!(e.health > 0, "raised where they fell");
+    assert!(e.pos.distance(p) < 200.0);
 }

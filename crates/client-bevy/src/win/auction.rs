@@ -78,7 +78,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             });
             text(c, format!("You receive {} gold when it sells (5% house cut).", economy::ah_cut(*price)), 11.0, TEXT_DIM);
         }),
-        None => text(p, "To sell: right-click an item in your bags (B) while this window is open.", 11.0, TEXT_DIM),
+        None => text(p, format!("To sell: right-click an item in your bags ({}) while this window is open.", crate::options::key_label(KeyCode::KeyB)), 11.0, TEXT_DIM),
     }
 
     // ── Lots ──
@@ -89,9 +89,18 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         for lot in sorted(lots) {
             row(c, |r| {
                 let color = layout::rarity_color(durability::rarity_of(&lot.item));
-                r.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
-                    text(t, pretty(&lot.item), 12.0, color);
-                    text(t, format!("from {}  (lot {})", lot.seller, lot.id), 10.0, TEXT_DIM);
+                r.spawn((
+                    Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() },
+                    Interaction::default(),
+                    super::Blocks,
+                    super::Tip(super::bags::item_tip(s, &lot.item, Some(super::Win::Crafting))),
+                ))
+                .with_children(|l| {
+                    crate::itemicon::spawn(l, &lot.item, 30.0);
+                    l.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
+                        text(t, pretty(&lot.item), 12.0, color);
+                        text(t, format!("from {}  (lot {})", lot.seller, lot.id), 10.0, TEXT_DIM);
+                    });
                 });
                 match buy_state(lot, &s.name, s.gold) {
                     Ok(action) => button(r, format!("Buy  {}g", lot.price), action, GOLD),

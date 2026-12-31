@@ -4,7 +4,7 @@
 //! socket directly — it only sees channels.
 
 use crate::GameCmd;
-use antediluvia_protocol::{ClientMsg, ServerMsg};
+use antediluvia_protocol::ClientMsg;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use std::time::Duration;

@@ -46,7 +46,9 @@ fn clip_msg(mut msg: ClientMsg) -> ClientMsg {
         | ClientMsg::FriendAdd { player }
         | ClientMsg::FriendRemove { player }
         | ClientMsg::IgnoreAdd { player }
-        | ClientMsg::IgnoreRemove { player } => clip(player),
+        | ClientMsg::IgnoreRemove { player }
+        | ClientMsg::Inspect { player }
+        | ClientMsg::Assist { player } => clip(player),
         ClientMsg::ChannelJoin { channel } | ClientMsg::ChannelLeave { channel } | ClientMsg::ChannelSay { channel, .. } => clip(channel),
         ClientMsg::Whisper { to, .. } => clip(to),
         ClientMsg::Emote { emote, target } => {
@@ -62,6 +64,19 @@ fn clip_msg(mut msg: ClientMsg) -> ClientMsg {
     msg
 }
 
+/// Print an act of `me` to everyone near who has not muted them.
+#[allow(clippy::too_many_arguments)]
+fn show_nearby(world: &World, conns: &HashMap<u64, Conn>, st: &State, act: Act, ent: u64, me: &str, emote: &str, text: &str) {
+    let Some(pos) = world.player_pos(act, ent) else { return };
+    for (to, c) in conns.iter() {
+        let (true, Some(e)) = (c.logged_in && c.act == act, c.entity) else { continue };
+        let near = world.player_pos(act, e).is_some_and(|p| p.distance(pos) <= EMOTE_RANGE);
+        if near && st.hears(*to, me) {
+            c.send(ServerMsg::Emote { from: me.to_string(), emote: emote.to_string(), text: text.to_string() });
+        }
+    }
+}
+
 /// Flood-budget cost of a message: anything that fans out to other
 /// connections, scans every connection, or writes to the database is dear.
 fn flood_cost(msg: &ClientMsg) -> u32 {
@@ -70,12 +85,33 @@ fn flood_cost(msg: &ClientMsg) -> u32 {
         | ClientMsg::RaidChat { .. }
         | ClientMsg::Whisper { .. }
         | ClientMsg::Emote { .. }
+        | ClientMsg::Dice { .. }
         | ClientMsg::Who { .. }
         | ClientMsg::FriendAdd { .. }
         | ClientMsg::FriendRemove { .. }
         | ClientMsg::IgnoreAdd { .. }
         | ClientMsg::IgnoreRemove { .. } => social::FLOOD_COST_CHAT,
-        ClientMsg::RaidInvite { .. } => 2,
+        ClientMsg::RaidInvite { .. }
+        | ClientMsg::RaidCreate
+        | ClientMsg::RaidAccept
+        | ClientMsg::RaidKick { .. }
+        | ClientMsg::ChannelJoin { .. }
+        | ClientMsg::ChannelLeave { .. } => 1,
+        // Self-only / essential gameplay queries & respawn must never be
+        // silently dropped when a raid leader or chatty player hits the
+        // social chat flood bucket.
+        ClientMsg::ReleaseSpirit
+        | ClientMsg::RaidLeave
+        | ClientMsg::GearInfo
+        | ClientMsg::Repair
+        | ClientMsg::FlightList
+        | ClientMsg::FlightTake { .. }
+        | ClientMsg::QuestBoard
+        | ClientMsg::QuestAccept { .. }
+        | ClientMsg::QuestTurnIn { .. }
+        | ClientMsg::QuestAbandon { .. }
+        | ClientMsg::ChannelList
+        | ClientMsg::FriendList => 0,
         _ => 1,
     }
 }
@@ -263,12 +299,18 @@ pub(crate) fn legacy_gate(id: u64, msg: &ClientMsg, conns: &HashMap<u64, Conn>) 
         | ClientMsg::Duel { .. }
         | ClientMsg::GuildInvite { .. }
         | ClientMsg::GuildCreate { .. }
+        | ClientMsg::SwapAsk { .. }
+        | ClientMsg::ReadyCheck
+        | ClientMsg::Report { .. }
         | ClientMsg::PartyInvite { .. } => social::FLOOD_COST_CHAT,
         ClientMsg::MailCheck
         | ClientMsg::AuctionList { .. }
         | ClientMsg::AuctionBuy { .. }
         | ClientMsg::AuctionBrowse
         | ClientMsg::BgQueue
+        | ClientMsg::Mark { .. }
+        | ClientMsg::Ready { .. }
+        | ClientMsg::SwapOffer { .. }
         | ClientMsg::BgLeave
         | ClientMsg::BgBuy { .. } => 2,
         _ => return true,
@@ -295,6 +337,13 @@ pub(crate) fn ignored_by(conns: &HashMap<u64, Conn>, target: &str, from: &str) -
         Some(t) => !state().hears(t, from),
         None => false,
     }
+}
+
+/// The raid `id` is in: (key, everyone in it).
+pub(crate) fn raid_group(id: u64) -> Option<(u64, Vec<u64>)> {
+    let st = state();
+    let key = st.raids.raid_of(id)?;
+    Some((key, st.raids.raid(key)?.members.clone()))
 }
 
 /// main.rs hook (zone chat): false when connection `to` ignores `from`.
@@ -409,10 +458,13 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
     let msg = clip_msg(msg);
     let mut guard = state();
     let st = &mut *guard;
-    match st.flood.charge(id, st.now, flood_cost(&msg)) {
-        Flood::Pass => {}
-        Flood::Warn => return crate::notice(conns, id, "You are sending messages too quickly. Wait a few seconds.".into()),
-        Flood::Drop => return,
+    let cost = flood_cost(&msg);
+    if cost > 0 {
+        match st.flood.charge(id, st.now, cost) {
+            Flood::Pass => {}
+            Flood::Warn => return crate::notice(conns, id, "You are sending messages too quickly. Wait a few seconds.".into()),
+            Flood::Drop => return,
+        }
     }
     st.ensure(id, conns, db);
     let me = name_of(conns, id);
@@ -649,14 +701,39 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
                 let known: Vec<&str> = social::EMOTES.iter().map(|(e, _, _)| *e).collect();
                 return crate::notice(conns, id, format!("Unknown emote. Try: {}.", known.join(", ")));
             };
-            let Some(pos) = world.player_pos(act, ent) else { return };
             let emote = emote.trim().trim_start_matches('/').to_lowercase();
-            for (to, c) in conns.iter() {
-                let (true, Some(e)) = (c.logged_in && c.act == act, c.entity) else { continue };
-                let near = world.player_pos(act, e).is_some_and(|p| p.distance(pos) <= EMOTE_RANGE);
-                if near && st.hears(*to, &me) {
-                    c.send(ServerMsg::Emote { from: me.clone(), emote: emote.clone(), text: text.clone() });
+            if emote == "sit" {
+                if let Err(why) = world.sit(act, ent) {
+                    return crate::notice(conns, id, why);
                 }
+            }
+            show_nearby(world, conns, &st, act, ent, &me, &emote, &text);
+        }
+        ClientMsg::Dice { max } => {
+            let max = max.clamp(2, 10_000);
+            let n = world.dice(max);
+            show_nearby(world, conns, &st, act, ent, &me, "dice", &format!("{me} throws {n} (1 to {max})."));
+        }
+        ClientMsg::Inspect { player } => {
+            let found = conns.values().filter(|c| c.logged_in).find_map(|c| {
+                let e = c.entity?;
+                world.sheet_of(c.act, e).filter(|s| s.name.eq_ignore_ascii_case(player.trim()))?;
+                world.inspect(c.act, e)
+            });
+            match (found, conns.get(&id)) {
+                (Some(who), Some(c)) => c.send(ServerMsg::Inspect { who: Box::new(who) }),
+                _ => crate::notice(conns, id, format!("{} is not here.", player.trim())),
+            }
+        }
+        ClientMsg::Assist { player } => {
+            let mate = conns.values().filter(|c| c.logged_in && c.act == act).find_map(|c| {
+                let e = c.entity?;
+                world.sheet_of(act, e).filter(|s| s.name.eq_ignore_ascii_case(player.trim()))?;
+                Some(e)
+            });
+            match (mate.and_then(|e| world.target_of(act, e)), conns.get(&id)) {
+                (Some(t), Some(c)) => c.send(ServerMsg::Assist { id: t }),
+                _ => crate::notice(conns, id, format!("{} is fighting nothing here.", player.trim())),
             }
         }
         ClientMsg::Who { filter } => {
@@ -671,6 +748,7 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
                         class: s.class.map(|k| k.as_str().to_string()),
                         act: c.act,
                         guild: s.guild.clone(),
+                        title: s.title.clone(),
                     })
                 })
                 .collect();
@@ -740,7 +818,7 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Out;
     use antediluvia_sim::world::new_character;
@@ -748,29 +826,29 @@ mod tests {
     use tokio::sync::mpsc::{self, UnboundedReceiver};
 
     /// The tests share the process-wide state, so they run one at a time.
-    fn serial() -> MutexGuard<'static, ()> {
+    pub(crate) fn serial() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         *state() = State::default();
         g
     }
 
-    struct Rig {
-        world: World,
-        conns: HashMap<u64, Conn>,
-        db: Db,
+    pub(crate) struct Rig {
+        pub(crate) world: World,
+        pub(crate) conns: HashMap<u64, Conn>,
+        pub(crate) db: Db,
         rx: HashMap<u64, UnboundedReceiver<Out>>,
         ticks: u64,
     }
 
     impl Rig {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Rig { world: World::new(77), conns: HashMap::new(), db: Db::open(":memory:").unwrap(), rx: HashMap::new(), ticks: 0 }
         }
 
         /// Log a character in the way main.rs does (saved sheet, spawned
         /// entity, logged-in Conn).
-        fn login(&mut self, id: u64, name: &str, act: Act, pos: Vec2) {
+        pub(crate) fn login(&mut self, id: u64, name: &str, act: Act, pos: Vec2) {
             let mut s = new_character(name);
             s.act = act;
             s.x = pos.x;
@@ -797,27 +875,28 @@ mod tests {
                 resync: false,
                 account: String::new(),
                 login_fails: 0,
+                tot: None,
             });
             self.rx.insert(id, rx);
         }
 
-        fn send(&mut self, id: u64, msg: ClientMsg) {
+        pub(crate) fn send(&mut self, id: u64, msg: ClientMsg) {
             handle_client(id, msg, &mut self.world, &mut self.conns, &self.db);
         }
 
-        fn tick(&mut self) {
+        pub(crate) fn tick(&mut self) {
             tick(self.ticks, &mut self.world, &mut self.conns, &self.db);
             self.ticks += TICK_EVERY;
         }
 
         /// Let a whole flood window go by (refills every message budget).
-        fn pass_window(&mut self) {
+        pub(crate) fn pass_window(&mut self) {
             self.ticks += social::FLOOD_WINDOW_TICKS;
             self.tick();
         }
 
         /// Everything queued for a connection since the last drain.
-        fn drain(&mut self, id: u64) -> Vec<ServerMsg> {
+        pub(crate) fn drain(&mut self, id: u64) -> Vec<ServerMsg> {
             let mut out = Vec::new();
             if let Some(rx) = self.rx.get_mut(&id) {
                 while let Ok(m) = rx.try_recv() {
@@ -829,11 +908,11 @@ mod tests {
             out
         }
 
-        fn notices(&mut self, id: u64) -> Vec<String> {
+        pub(crate) fn notices(&mut self, id: u64) -> Vec<String> {
             self.drain(id).into_iter().filter_map(|m| if let ServerMsg::Notice { text } = m { Some(text) } else { None }).collect()
         }
 
-        fn logout(&mut self, id: u64) {
+        pub(crate) fn logout(&mut self, id: u64) {
             if let Some(c) = self.conns.remove(&id) {
                 if let Some(e) = c.entity {
                     self.world.remove_player(c.act, e);
@@ -842,7 +921,7 @@ mod tests {
             self.rx.remove(&id);
         }
 
-        fn sheet(&self, id: u64) -> antediluvia_protocol::CharacterSheet {
+        pub(crate) fn sheet(&self, id: u64) -> antediluvia_protocol::CharacterSheet {
             let c = &self.conns[&id];
             self.world.player_sheet(c.act, c.entity.unwrap()).unwrap()
         }
@@ -1390,5 +1469,32 @@ mod tests {
         r.world.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&ent).unwrap().pos = Vec2::new(2400.0, 2400.0);
         r.tick();
         assert_eq!(r.drain(1).iter().filter(|m| matches!(m, ServerMsg::ZoneBanner { pvp: true, .. })).count(), 1);
+    }
+
+    #[test]
+    fn essential_self_commands_survive_exhausted_social_flood_bucket() {
+        let _g = serial();
+        let mut r = Rig::new();
+        r.login(1, "Noah", Act::Eden, Vec2::ZERO);
+        r.tick();
+        r.drain(1);
+        // Drain the entire social flood bucket with chat spam.
+        for i in 0..20 {
+            r.send(1, ClientMsg::ChannelSay { channel: "general".into(), text: format!("spam {i}") });
+        }
+        r.drain(1);
+        // Essential self-only gameplay queries must still respond immediately
+        // instead of being silently dropped by the social flood limiter.
+        r.send(1, ClientMsg::GearInfo);
+        r.send(1, ClientMsg::QuestBoard);
+        r.send(1, ClientMsg::FlightList);
+        r.send(1, ClientMsg::FriendList);
+        r.send(1, ClientMsg::ChannelList);
+        let out = r.drain(1);
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Gear { .. })), "GearInfo dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Notice { text } if text.contains("no notice board"))), "QuestBoard dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::FlightPaths { .. })), "FlightList dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Friends { .. })), "FriendList dropped under flood: {out:?}");
+        assert!(out.iter().any(|m| matches!(m, ServerMsg::Channels { .. })), "ChannelList dropped under flood: {out:?}");
     }
 }

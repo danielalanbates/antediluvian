@@ -295,6 +295,20 @@ pub struct CharacterSheet {
     /// Item wear: item id → durability points remaining. Absent = pristine.
     #[serde(default)]
     pub durability: std::collections::BTreeMap<String, u32>,
+    // ── v0.13: deeds ──
+    /// Running counts (kills, harvests, rares brought down, ...).
+    #[serde(default)]
+    pub tally: std::collections::BTreeMap<String, u32>,
+    /// Deeds done, in the order they were done.
+    #[serde(default)]
+    pub deeds: Vec<String>,
+    /// The title worn after the name, earned by a deed.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Lately sold at the inn, newest last: (item, gold paid). Can be bought
+    /// back until the player logs out; not saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sold: Vec<(String, u32)>,
 }
 
 /// First-time character creation payload (C13). Sent inside `Login`; the
@@ -332,6 +346,22 @@ pub enum DevCmd {
     /// Mark a quest done and pay its xp/gold/item rewards (beta testing:
     /// skip quest chains to test later acts). Prereqs are not checked.
     QuestComplete { id: String },
+    // Keepers of a live world (v0.13). Older servers ignore these.
+    /// Who is online, where, and at what level.
+    Online,
+    /// Stand beside a player, in whatever act they are.
+    Goto { player: String },
+    /// Bring a player to where you stand.
+    Bring { player: String },
+    /// Tell every act something across the top of the screen.
+    Tell { text: String },
+    /// The latest player reports.
+    Reports,
+    /// Stop a player's chat for this many minutes (0 lets them speak again).
+    Mute { player: String, minutes: u32 },
+    /// Close a player's session and keep them out for this many minutes
+    /// (0 lets them back in).
+    Bar { player: String, minutes: u32, why: String },
 }
 
 // ─── Client → Server ─────────────────────────────────────────────────────────
@@ -345,10 +375,10 @@ pub enum ClientMsg {
         proto: u32,
         /// The account id: an opaque per-player string (`local-<uuid>` from
         /// the macOS launcher, `web_<hex>` from browser storage, `test_...`
-        /// from tooling). The field name is historical: Sign in with Apple
-        /// was dropped on 2026-11-24 and nothing here is Apple-shaped. It
-        /// stays `apple_id` on the wire and in the DB so existing clients and
-        /// saved accounts keep working.
+        /// from tooling). The field name is historical and it is not an
+        /// Apple identity: Sign in with Apple (`SignIn`) answers with one of
+        /// these keys. It stays `apple_id` on the wire and in the DB so
+        /// existing clients and saved accounts keep working.
         apple_id: String,
         /// Legacy pre-C13 creation path — ignored when `create` is present.
         character_name: Option<String>,
@@ -523,6 +553,52 @@ pub enum ClientMsg {
     Target { id: Option<EntityId> },
     /// Ask for your guild's roster (answered with `GuildInfo`).
     GuildRoster,
+    // ── v0.13 (protocol 18; older servers ignore these) ─────────────────
+    /// Answer a party loot roll: 0 pass, 1 greed, 2 need.
+    LootChoice { id: u32, choice: u8 },
+    /// Wear an earned title (empty: none).
+    SetTitle { title: String },
+    /// Step through the door of a dungeon you are standing at.
+    DungeonEnter { id: String },
+    /// Walk back out of the dungeon you are in.
+    DungeonLeave,
+    /// Ask for a one-time code that opens this account on another device.
+    LinkCode,
+    /// Before login: trade a one-time code for the account key it stands for.
+    LinkRedeem { code: String },
+    /// Sign in with an identity provider ("apple"). `token` is the signed
+    /// identity token, `nonce` the random string it was asked for with, and
+    /// `account` the key this device holds: a first sign-in ties the two
+    /// together, a later one answers with the tied key (`ServerMsg::Account`).
+    SignIn { provider: String, token: String, nonce: String, account: String },
+    /// Look over another player who is online. Reply: `ServerMsg::Inspect`.
+    Inspect { player: String },
+    /// Turn to what a party or raid mate is fighting. Reply:
+    /// `ServerMsg::Assist`.
+    Assist { player: String },
+    /// Throw a number from 1 to `max` that everyone nearby sees.
+    Dice { max: u32 },
+    /// Forget every talent and get the points back (at an inn).
+    Respec,
+    /// Buy back something lately sold at the inn.
+    BuyBack { item: String },
+    /// Ask a player standing near to trade; asking someone who has asked you
+    /// opens the trade.
+    SwapAsk { player: String },
+    /// Everything you put in, whole each time. Takes back both agreements.
+    SwapOffer { items: Vec<String>, gold: u32 },
+    /// Agree to the trade as `rev` shows it (`ServerMsg::Swap`).
+    SwapAgree { rev: u32 },
+    /// Call the trade off.
+    SwapEnd,
+    /// Put a mark (1..=8; 0 takes it off) over something for your group.
+    Mark { id: EntityId, mark: u8 },
+    /// Ask everyone in your group whether they are ready.
+    ReadyCheck,
+    /// The answer to `ServerMsg::ReadyCheck`.
+    Ready { yes: bool },
+    /// Tell the keepers of the server about a player's behaviour.
+    Report { player: String, why: String },
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -611,6 +687,83 @@ pub enum ServerMsg {
     Gear { items: Vec<ItemInfo>, repair_cost: u32 },
     /// Battleground queue / match / scoreboard state (B10).
     BgState { info: BgInfo },
+    // ── v0.13 (protocol 18; older clients ignore these) ─────────────────
+    /// Your party found `item`: answer `LootChoice` within `secs`. `secs`
+    /// 0 means the roll `id` is settled.
+    LootRoll { id: u32, item: String, secs: u32 },
+    /// News worth a banner (an Omen has risen, or fallen).
+    Announce { text: String },
+    /// The dungeon hall you are now in (`None`: back on the map), and which
+    /// of its bosses are down, as bits. Positions inside are relative to the
+    /// hall's middle.
+    Instance { dungeon: Option<String>, bosses: u8 },
+    /// A circle on the floor of your hall: 0 get out of it before `secs` are
+    /// up, 1 get into it, 2 burning for `secs`.
+    Telegraph { x: f32, y: f32, r: f32, secs: f32, kind: u8 },
+    /// Ways into an account this server offers besides the key: one-time
+    /// codes always, Sign in with Apple when a Services ID is set.
+    SignInOptions {
+        #[serde(default)]
+        apple: Option<String>,
+        #[serde(default)]
+        redirect: String,
+    },
+    /// The one-time code asked for, good for `secs`.
+    LinkCode { code: String, secs: u32 },
+    /// The account key to keep and log in with from now on.
+    Account { key: String },
+    /// A code or sign-in was refused, or finished with something to say.
+    LinkNote { ok: bool, text: String },
+    /// Who your target is fighting or following (`None`: nobody).
+    TargetOf { id: EntityId, name: Option<String>, hp: f32, foe: bool },
+    /// Another player, looked over.
+    Inspect { who: Box<Inspected> },
+    /// What the mate asked about is fighting.
+    Assist { id: EntityId },
+    /// The trade you are in; `with` empty: it is over.
+    Swap { deal: Swap },
+    /// Every mark your group has placed.
+    Marks { marks: Vec<(EntityId, u8)> },
+    /// `by` asks whether you are ready; answer within `secs`. `secs` 0: it is
+    /// over.
+    ReadyCheck { by: String, secs: u32 },
+}
+
+/// A two-sided trade as one side sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Swap {
+    pub with: String,
+    /// Changes with every change of either offer.
+    pub rev: u32,
+    pub mine: Offer,
+    pub theirs: Offer,
+}
+
+/// One side of a trade.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    pub items: Vec<String>,
+    pub gold: u32,
+    pub agreed: bool,
+}
+
+/// What a glance at another player tells (`ServerMsg::Inspect`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Inspected {
+    pub name: String,
+    pub title: Option<String>,
+    pub level: u32,
+    pub class: Option<String>,
+    pub faction: Option<String>,
+    pub guild: Option<String>,
+    pub max_health: i32,
+    /// (slot, item) worn.
+    pub gear: Vec<(String, String)>,
+    pub deeds: u32,
+    pub points: u32,
 }
 
 // ── beta-server-track payload types ─────────────────────────────────────────

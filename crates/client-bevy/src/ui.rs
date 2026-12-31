@@ -44,13 +44,17 @@ pub fn has_ability_icon(id: &str) -> bool {
 
 /// Asset path of an ability's icon, if it is a known ability.
 pub fn ability_icon(id: &str) -> Option<String> {
-    has_ability_icon(id).then(|| format!("sprites/icons/{id}.png"))
+    if has_ability_icon(id) {
+        return Some(format!("sprites/icons/{id}.png"));
+    }
+    // Elixirs and good food show the thing that was drunk or eaten.
+    antediluvia_sim::crafts::item(id).map(|i| crate::itemicon::path_of(i.id))
 }
 
 
 // ─── Design tokens ───────────────────────────────────────────────────────────
 
-const PANEL: Color = Color::srgba(0.08, 0.08, 0.12, 0.85);
+const PANEL: Color = Color::srgba(0.08, 0.08, 0.12, 0.90);
 
 const BAR_BG: Color = Color::srgb(0.12, 0.12, 0.15);
 const HP_COLOR: Color = Color::srgb(0.15, 0.78, 0.22);
@@ -92,6 +96,9 @@ pub struct TargetFrameRoot;
 pub struct TargetNameText;
 #[derive(Component)]
 pub struct TargetHpText;
+/// Target-of-target line.
+#[derive(Component)]
+pub struct TargetOfText;
 /// Fill of the target frame's health bar (UI-16).
 #[derive(Component)]
 pub struct TargetHpFill;
@@ -263,6 +270,7 @@ fn spawn_target_frame_in(col: &mut ChildBuilder) {
                 Text::new("Tab: next enemy"),
                 TextFont { font_size: FONT_KEY, ..default() },
                 TextColor(TEXT_DIM),
+                TargetOfText,
             ));
         });
 }
@@ -286,11 +294,11 @@ fn spawn_player_frame(commands: &mut Commands) {
         })
         .insert((BackgroundColor(PANEL), Interaction::default(), Blocks, HudPreLogin))
         .with_children(|frame| {
-            // ─ Name + Level row ─
+            // ─ Name + Level/Lineage header (stacked so long names never collide with lineage) ─
             frame
                 .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(1.0),
                     margin: UiRect::bottom(Val::Px(2.0)),
                     ..default()
                 })
@@ -422,15 +430,45 @@ fn spawn_action_bar(commands: &mut Commands) {
                     }
                 });
 
-            // Class-selection prompt (shown when no class chosen).
-            anchor.spawn((
-                Text::new(""),
-                TextFont { font_size: FONT_LABEL, ..default() },
-                TextColor(GOLD_ACCENT),
-                Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
-                ClassSelectText,
-            ));
+            // Class choice (shown only while the character has none).
+            anchor
+                .spawn((
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                        display: Display::None,
+                        width: Val::Px(400.0),
+                        flex_wrap: FlexWrap::Wrap,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(6.0),
+                        row_gap: Val::Px(5.0),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL),
+                    ClassSelectText,
+                ))
+                .with_children(|r| {
+                    r.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() })
+                        .with_children(|t| crate::win::text(t, "Choose your calling", FONT_LABEL, GOLD_ACCENT));
+                    crate::win::class_buttons(r);
+                });
         });
+}
+
+/// The key written on a bar tile.
+#[derive(Component)]
+pub(crate) struct BarKey(u8);
+
+/// Keep the tiles' keys in step with the player's own.
+pub(crate) fn label_bar_keys(opts: Res<crate::options::Options>, mut q: Query<(&BarKey, &mut Text)>) {
+    if !opts.is_changed() {
+        return;
+    }
+    for (k, mut t) in &mut q {
+        let home = crate::options::ACTIONS.iter().find(|(_, w)| *w == format!("Bar {}", k.0 + 1)).map(|(h, _)| *h);
+        t.0 = home.and_then(|h| crate::options::key_name(opts.keys.now(h))).unwrap_or_default();
+    }
 }
 
 fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
@@ -510,6 +548,7 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
                 Text::new(key),
                 TextFont { font_size: FONT_KEY, ..default() },
                 TextColor(TEXT_DIM),
+                BarKey(slot),
             ));
             // Ability name (centre).
             let default_name = if slot == 0 { "Attack" } else { "" };
@@ -874,15 +913,18 @@ pub fn fit_hud(
         Query<&mut Node, With<crate::castbar::CastBarRoot>>,
         Query<&mut Node, With<crate::win::markers::HintRow>>,
         Query<&mut Node, With<QuestTrackerRoot>>,
+        Query<&mut Node, With<crate::win::chattabs::ChatTabStrip>>,
     )>,
-    mut last: Local<Option<HudFit>>,
+    mut last: Local<Option<(HudFit, bool)>>,
 ) {
     let (sw, sh) = crate::shots::screen_size(windows.iter().next());
     let fit = hud_fit(sw, sh, bar_tiles(session.class));
-    if *last == Some(fit) {
+    // Until a calling is picked, the picker lifts the bar and the hint.
+    let picking = session.class.is_none();
+    if *last == Some((fit, picking)) {
         return;
     }
-    *last = Some(fit);
+    *last = Some((fit, picking));
     for mut n in nodes.p0().iter_mut() {
         n.width = Val::Px(fit.chat_w);
     }
@@ -895,10 +937,13 @@ pub fn fit_hud(
         n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 24.0);
     }
     for mut n in nodes.p3().iter_mut() {
-        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 52.0);
+        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + if picking { 122.0 } else { 52.0 });
     }
     for mut n in nodes.p4().iter_mut() {
         n.max_height = Val::Px(fit.tracker_max_h);
+    }
+    for mut n in nodes.p5().iter_mut() {
+        n.max_width = Val::Px(fit.chat_w);
     }
 }
 
@@ -943,7 +988,7 @@ pub fn update_ui_frames(
     mut icon_cache: Local<[String; BAR_TILES]>,
     mut q_icons: Query<(&ActionBarIcon, &mut ImageNode, &mut Visibility), (Without<ActionBarCooldown>, Without<QuestTrackerRoot>, Without<ClassSelectText>, Without<ChatInputBar>)>,
     mut q_cd_overlay: Query<(&ActionBarCooldown, &mut Visibility, &mut Node), (Without<QuestTrackerRoot>, Without<ActionBarIcon>, Without<HpFill>, Without<MpFill>, Without<XpFill>)>,
-    mut q_class_select: Query<(&mut Visibility, &mut Text), (With<ClassSelectText>, Without<ActionBarCooldown>, Without<ActionBarIcon>, Without<QuestTrackerRoot>, Without<ChatInputBar>)>,
+    mut q_class_select: Query<&mut Node, (With<ClassSelectText>, Without<HpFill>, Without<MpFill>, Without<XpFill>, Without<ActionBarCooldown>, Without<ActionBarIcon>, Without<QuestTrackerRoot>, Without<ChatInputBar>)>,
 ) {
     let now = time.elapsed_secs();
     let sheet = session.sheet.as_ref();
@@ -1074,17 +1119,12 @@ pub fn update_ui_frames(
         set_vis(&mut vis, frac > 0.0);
     }
 
-    // Hint line under the bar: the classless prompt.
-    if let Ok((mut vis, mut text)) = q_class_select.get_single_mut() {
-        // (The cast itself is drawn by castbar.rs.)
-        let line = if session.class.is_none() && session.sheet.is_some() {
-            "No class chosen - type /class warrior | hunter | priest | mage | wanderer | herald | warden | occultist".to_string()
-        } else {
-            String::new()
-        };
-        set_vis(&mut vis, !line.is_empty());
-        if **text != line {
-            **text = line;
+    // The class choice under the bar, until a class is chosen.
+    // `Display` rather than `Visibility`, so the bar sits lower without it.
+    if let Ok(mut node) = q_class_select.get_single_mut() {
+        let want = if session.class.is_none() && session.sheet.is_some() { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
         }
     }
 }
@@ -1369,6 +1409,26 @@ pub fn update_target_frame(
             }
         }
         None => set_vis(&mut vis, false),
+    }
+}
+
+/// Who the target is busy with, in words: "On you", "On Tamar, 60%".
+pub fn target_of_words(of: Option<&(u64, String, f32, bool)>, me: Option<u64>) -> (String, bool) {
+    match of {
+        Some((id, ..)) if Some(*id) == me => ("Attacking you".into(), true),
+        Some((_, name, hp, _)) => (format!("Attacking {} ({}%)", crate::win::pretty(name), (hp * 100.0).ceil() as i32), false),
+        None => ("Tab: next enemy".into(), false),
+    }
+}
+
+pub fn update_target_of(session: Res<Session>, mut q: Query<(&mut Text, &mut TextColor), With<TargetOfText>>) {
+    let (words, me) = target_of_words(session.target_of.as_ref(), session.my_id);
+    for (mut t, mut c) in &mut q {
+        set_text(&mut t, &words);
+        let want = if me { Color::srgb(1.0, 0.55, 0.42) } else if session.target_of.is_some() { TEXT_COLOR } else { TEXT_DIM };
+        if c.0 != want {
+            c.0 = want;
+        }
     }
 }
 

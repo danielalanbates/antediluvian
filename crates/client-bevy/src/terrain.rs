@@ -20,7 +20,7 @@ const SIZE: f32 = antediluvia_protocol::WORLD_BOUNDS * 2.0 + 600.0;
 
 /// Dirt road from the inn (0,0) toward the far side of the map (+x).
 const ROAD_END_X: f32 = antediluvia_protocol::WORLD_BOUNDS * 0.85;
-const ROAD_HALF_WIDTH: f32 = 55.0;
+pub(crate) const ROAD_HALF_WIDTH: f32 = 55.0;
 const ROAD_BLEND: f32 = 130.0;
 
 /// Distance from (x,z) to the road's center segment.
@@ -29,6 +29,26 @@ pub fn road_dist(x: f32, z: f32) -> f32 {
     let px = t * ROAD_END_X;
     ((x - px) * (x - px) + z * z).sqrt()
 }
+/// How far (x,z) is outside the trodden ground of the nearest village square;
+/// zero or less is inside it. The edge wanders so it never reads as a circle.
+pub fn square_dist(x: f32, z: f32) -> f32 {
+    let of = |cx: f32, cz: f32, r: f32| {
+        let (dx, dz) = (x - cx, z - cz);
+        let a = dz.atan2(dx);
+        dx.hypot(dz) - r * (1.0 + 0.12 * (a * 3.0 + 0.7).sin() + 0.07 * (a * 7.0).sin())
+    };
+    let mut d = of(0.0, 0.0, 150.0);
+    for (cx, cz) in CAPITALS {
+        d = d.min(of(cx, cz, 190.0));
+    }
+    d
+}
+
+/// Whether tall grass may stand here: not on the road, not where people walk.
+pub fn grass_grows(x: f32, z: f32) -> bool {
+    road_dist(x, z) > 34.0 && square_dist(x, z) > 0.0
+}
+
 /// The inn stays perfectly flat inside this radius…
 const FLAT_RADIUS: f32 = 240.0;
 /// …and blends into the hills over this additional distance.
@@ -157,6 +177,9 @@ fn landforms(act: Act, x: f32, z: f32) -> f32 {
 /// Water table per act (render height of the translucent water plane):
 /// Eden's rivers fill their channels; the Abyssal Basins sit in floodwater.
 pub fn water_level(act: Act) -> Option<f32> {
+    if crate::dungeon::inside() {
+        return None;
+    }
     match act {
         Act::Eden => Some(-16.0),
         Act::Flood => Some(-28.0),
@@ -167,8 +190,37 @@ pub fn water_level(act: Act) -> Option<f32> {
 /// New-character start: the Gate of Eden glade flattens like the inn does.
 const GATE: (f32, f32) = (2950.0, 0.0);
 
+/// Faction capitals (same centres as `pvp_zones.json` / `village.rs`).
+const CAPITALS: [(f32, f32); 2] = [(-2400.0, -2400.0), (2400.0, 2400.0)];
+/// Fully flat inside this radius (the walled city), blended out to the next.
+const CAPITAL_FLAT: f32 = 640.0;
+const CAPITAL_BLEND: f32 = 340.0;
+
 /// Visual ground height at a server-world position (server y == render z).
+///
+/// v0.12: each act's two capitals stand on a level plateau, raised clear of
+/// the water where the land would have put them in a river or the flood
+/// (Nod in Eden and both Flood capitals sat underwater before).
 pub fn terrain_height(act: Act, x: f32, z: f32) -> f32 {
+    if crate::dungeon::inside() {
+        return 0.0; // dressed stone floors are level
+    }
+    let h = raw_height(act, x, z);
+    for (cx, cz) in CAPITALS {
+        let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();
+        if d >= CAPITAL_FLAT + CAPITAL_BLEND {
+            continue;
+        }
+        let floor = water_level(act).map_or(f32::MIN, |w| w + 26.0);
+        let plateau = raw_height(act, cx, cz).max(floor);
+        let t = ((d - CAPITAL_FLAT) / CAPITAL_BLEND).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        return plateau + (h - plateau) * t;
+    }
+    h
+}
+
+fn raw_height(act: Act, x: f32, z: f32) -> f32 {
     let (amp, wl) = act_shape(act);
     let n = fbm(act).get([(x / wl) as f64, (z / wl) as f64]) as f32;
     let mut h = n * amp;
@@ -209,6 +261,7 @@ fn splat_for(act: Act, x: f32, z: f32, h: f32) -> [f32; 4] {
     // Worn trampled earth around the inn and along the road.
     let d_inn = (x * x + z * z).sqrt();
     dirt = dirt.max((1.0 - (d_inn - 60.0) / 160.0).clamp(0.0, 0.85));
+    dirt = dirt.max((1.0 - (square_dist(x, z) + 20.0) / 60.0).clamp(0.0, 0.8));
     let rd = road_dist(x, z);
     dirt = dirt.max((1.0 - (rd - ROAD_HALF_WIDTH * 0.7) / 30.0).clamp(0.0, 1.0));
     // Shorelines: sand band above the water table, wet dark mud below it.
@@ -308,6 +361,12 @@ mod tests {
         let w = water_level(Act::Flood).unwrap();
         assert!(terrain_height(Act::Flood, 2500.0, 1500.0) < w, "basins flooded");
         assert!(terrain_height(Act::Flood, 0.0, 0.0) > w, "Ark plateau stays dry");
+    }
+
+    #[test]
+    fn grass_keeps_off_the_squares_and_the_road() {
+        assert!(!grass_grows(20.0, 100.0) && !grass_grows(-2400.0, -2380.0) && !grass_grows(900.0, 10.0));
+        assert!(grass_grows(-300.0, 300.0) && grass_grows(900.0, 200.0));
     }
 
     #[test]

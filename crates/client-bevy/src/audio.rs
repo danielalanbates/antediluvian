@@ -27,9 +27,13 @@ pub struct AudioAssets {
     pub levelup: Handle<AudioSource>,
     pub click: Handle<AudioSource>,
     ambient: Vec<(Act, Handle<AudioSource>)>,
+    /// Falling rain, and wind.
+    weather: [Handle<AudioSource>; 2],
     pub muted: bool,
     /// User volume multiplier in `0.0..=1.5` (applied on top of `MASTER_VOLUME`).
     pub volume: f32,
+    /// The score, on its own switch: some players want only the world.
+    pub music: bool,
     /// Monotone counter driving the deterministic pitch wobble.
     pub seq: u32,
 }
@@ -46,7 +50,16 @@ impl AudioAssets {
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
-        persist_prefs(self.muted, self.volume);
+        self.keep();
+    }
+
+    pub fn toggle_music(&mut self) {
+        self.music = !self.music;
+        self.keep();
+    }
+
+    fn keep(&self) {
+        persist_prefs(&prefs_text(self.muted, self.volume, self.music));
     }
 
     pub fn step_volume(&mut self, delta: f32) {
@@ -54,41 +67,63 @@ impl AudioAssets {
         if self.volume > 0.0 {
             self.muted = false;
         }
-        persist_prefs(self.muted, self.volume);
+        self.keep();
     }
 }
 
+/// "muted volume music", as in `0 1.00 1`.
+fn prefs_text(muted: bool, volume: f32, music: bool) -> String {
+    format!("{} {volume:.2} {}", muted as u8, music as u8)
+}
+
+fn parse_prefs(text: &str) -> (bool, f32, bool) {
+    let mut w = text.split_whitespace();
+    let muted = w.next() == Some("1");
+    let volume = w.next().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0);
+    (muted, volume.clamp(0.0, 1.5), w.next() != Some("0"))
+}
+
 #[cfg(target_arch = "wasm32")]
-fn load_prefs() -> (bool, f32) {
-    let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
-        return (false, 1.0);
+fn load_prefs() -> (bool, f32, bool) {
+    let get = |k: &str| {
+        let store = web_sys::window().and_then(|w| w.local_storage().ok().flatten())?;
+        store.get_item(k).ok().flatten()
     };
-    let muted = store.get_item("antediluvia_muted").ok().flatten().is_some_and(|v| v == "1");
-    let vol = store
-        .get_item("antediluvia_vol")
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse::<f32>().ok())
-        .map(|v| v.clamp(0.0, 1.5))
-        .unwrap_or(1.0);
-    (muted, vol)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn load_prefs() -> (bool, f32) {
-    (false, 1.0)
+    let old = || format!("{} {}", get("antediluvia_muted").unwrap_or_default(), get("antediluvia_vol").unwrap_or_default());
+    parse_prefs(&get("antediluvia_sound").unwrap_or_else(old))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn persist_prefs(muted: bool, volume: f32) {
+fn persist_prefs(text: &str) {
     if let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        let _ = store.set_item("antediluvia_muted", if muted { "1" } else { "0" });
-        let _ = store.set_item("antediluvia_vol", &format!("{volume:.2}"));
+        let _ = store.set_item("antediluvia_sound", text);
     }
 }
 
+/// Beside the launcher's account key.
+#[cfg(target_os = "macos")]
+fn prefs_file() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Antediluvia");
+    dir.is_dir().then(|| dir.join("sound"))
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+fn prefs_file() -> Option<std::path::PathBuf> {
+    None
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-fn persist_prefs(_muted: bool, _volume: f32) {}
+fn load_prefs() -> (bool, f32, bool) {
+    parse_prefs(&prefs_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_prefs(text: &str) {
+    // Tests press these buttons too; only the real app keeps the answer.
+    if let Some(p) = prefs_file().filter(|_| !cfg!(test)) {
+        let _ = std::fs::write(p, text);
+    }
+}
 
 /// A looping ambient bed for one act; `target` is the volume the fader eases
 /// toward (0.0 while fading out, then despawn).
@@ -100,7 +135,7 @@ pub struct AmbientBed {
 
 pub fn init_audio_assets(mut commands: Commands, assets: Res<AssetServer>) {
     let load = |p: &str| assets.load::<AudioSource>(p.to_string());
-    let (saved_muted, saved_vol) = load_prefs();
+    let (saved_muted, saved_vol, saved_music) = load_prefs();
     let env_muted = std::env::var("ANTEDILUVIA_MUTE").is_ok_and(|v| v == "1");
     commands.insert_resource(AudioAssets {
         attack: vec![load("audio/sfx/attack_0.ogg"), load("audio/sfx/attack_1.ogg")],
@@ -117,8 +152,10 @@ pub fn init_audio_assets(mut commands: Commands, assets: Res<AssetServer>) {
             .iter()
             .map(|a| (*a, load(&format!("audio/ambient/{}.ogg", a.as_str()))))
             .collect(),
+        weather: [load("audio/ambient/rain.ogg"), load("audio/ambient/wind.ogg")],
         muted: env_muted || saved_muted,
         volume: saved_vol,
+        music: saved_music,
         seq: 0,
     });
 }
@@ -191,7 +228,9 @@ pub fn ambient_system(
     // Night = sun below the horizon (same 0..1 clock the atmosphere uses).
     let tod = session.time_of_day;
     let night = !(0.25..0.75).contains(&tod);
-    let full = (if night { 0.28 } else { 0.4 }) * gain;
+    // No birdsong through a mile of rock.
+    let hush = if crate::dungeon::inside() { 0.12 } else { 1.0 };
+    let full = (if night { 0.28 } else { 0.4 }) * hush * gain;
 
     let mut have_current = false;
     for (ent, mut bed, sink) in &mut beds {
@@ -226,6 +265,43 @@ pub fn ambient_system(
     }
 }
 
+/// The rain or wind loop, while there is any to hear.
+#[derive(Component)]
+pub struct WeatherLoop(usize);
+
+pub fn weather_sound(
+    mut commands: Commands,
+    audio: Res<AudioAssets>,
+    session: Res<crate::Session>,
+    time: Res<Time>,
+    loops: Query<(Entity, &WeatherLoop, Option<&AudioSink>)>,
+) {
+    let w = crate::weather::now(session.act).sound();
+    // The flood land's own bed is rain already.
+    let rain = if session.act == Act::Flood { 0.0 } else { w.0 };
+    let want = [rain, w.1].map(|v| v * 0.45 * audio.effective_gain());
+    let mut on = [false; 2];
+    for (e, l, sink) in &loops {
+        on[l.0] = true;
+        let Some(sink) = sink else { continue };
+        let step = time.delta_secs() * MASTER_VOLUME * 0.3;
+        let v = sink.volume() + (want[l.0] - sink.volume()).clamp(-step, step);
+        sink.set_volume(v);
+        if want[l.0] <= 0.0 && v <= 0.0005 {
+            commands.entity(e).despawn();
+        }
+    }
+    for i in 0..2 {
+        if want[i] > 0.0 && !on[i] {
+            commands.spawn((
+                AudioPlayer::new(audio.weather[i].clone()),
+                PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
+                WeatherLoop(i),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,10 +315,22 @@ mod tests {
             levelup: Handle::default(),
             click: Handle::default(),
             ambient: vec![],
+            weather: Default::default(),
             muted: false,
             volume: 1.0,
+            music: true,
             seq: 0,
         }
+    }
+
+    #[test]
+    fn sound_settings_survive_a_round_trip_and_nonsense() {
+        assert_eq!(parse_prefs(&prefs_text(true, 0.25, false)), (true, 0.25, false));
+        assert_eq!(parse_prefs(&prefs_text(false, 1.5, true)), (false, 1.5, true));
+        assert_eq!(parse_prefs(""), (false, 1.0, true));
+        assert_eq!(parse_prefs("1 0.50"), (true, 0.5, true), "an older client's two settings");
+        assert_eq!(parse_prefs("x NaN y"), (false, 1.0, true));
+        assert_eq!(parse_prefs("0 99 1").1, 1.5);
     }
 
     #[test]

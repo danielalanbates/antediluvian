@@ -5,12 +5,15 @@
 //! `World` and steps every zone at a fixed rate. Clients talk to the game loop
 //! only through channels, so the simulation stays lock-free and deterministic.
 
+mod accounts;
 mod bg;
 mod db;
+mod keeper;
 mod net;
 mod snap;
 // beta-server-track (B05-B08): new message handling lives in these modules.
 mod social_db;
+mod together;
 mod track;
 
 use antediluvia_protocol::{DevCmd, Act, ClientMsg, ServerMsg, EntityId, PROTOCOL_VERSION};
@@ -20,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
-use antediluvia_sim::world::{new_character, World, SimEvent, TICK_HZ};
+use antediluvia_sim::world::{World, SimEvent, TICK_HZ};
 
 /// Commands funneled from connection tasks into the single game loop.
 pub enum GameCmd {
@@ -69,6 +72,17 @@ fn account_id_ok(id: &str) -> bool {
 /// Test servers (bots, swarms, gates) may create characters with raw names.
 fn raw_names_allowed() -> bool {
     std::env::var("ANTEDILUVIA_ALLOW_RAW_NAMES").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Count a refused way in; the socket closes after too many.
+fn login_failed(id: u64, conns: &mut HashMap<u64, Conn>) {
+    if let Some(c) = conns.get_mut(&id) {
+        c.login_fails = c.login_fails.saturating_add(1);
+        if c.login_fails >= MAX_LOGIN_FAILS {
+            // Dropping the sender closes the socket.
+            conns.remove(&id);
+        }
+    }
 }
 
 /// The account id is the player's only credential: logs keep a short prefix.
@@ -120,6 +134,8 @@ struct Conn {
     /// Rejected login attempts on this socket; the socket is closed at
     /// `MAX_LOGIN_FAILS` (each attempt costs a DB read on the game loop).
     login_fails: u8,
+    /// Target-of-target as last sent (health in twentieths).
+    tot: Option<(EntityId, u8)>,
 }
 
 impl Conn {
@@ -157,6 +173,15 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    // `--reports`: print the latest player reports and exit.
+    if std::env::args().any(|a| a == "--reports") {
+        for line in db.reports(200)? {
+            println!("{line}");
+        }
+        return Ok(());
+    }
+
+    accounts::start();
     let (tx, rx) = mpsc::unbounded_channel::<GameCmd>();
 
     // A panic anywhere is logged through tracing (journald) first.
@@ -293,10 +318,12 @@ async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::
                 dispatch_events(&mut world, &mut conns, events, &hub, &mut listeners);
                 track::tick(ticks, &mut world, &mut conns, &db); // beta-server-track hook
                 bg::tick(&mut world, &mut conns); // B10 battleground
+                together::tick(ticks, &world, &conns);
                 // Snapshots at 10 Hz (every other sim tick) — C15 budget.
                 if ticks % 2 == 0 {
                     let s0 = std::time::Instant::now();
                     broadcast_snapshots(&world, &mut conns, &mut hub);
+                    send_target_of(&world, &mut conns);
                     let s = s0.elapsed();
                     snap_accum += s;
                     snap_max = snap_max.max(s);
@@ -405,6 +432,7 @@ fn handle_cmd(
                 resync: false,
                 account: String::new(),
                 login_fails: 0,
+                tot: None,
             });
         }
         GameCmd::Disconnect { id } => {
@@ -448,7 +476,7 @@ fn handle_client_msg(
     // B10 chunk: the older social messages share the flood gate and honour
     // ignore lists; battleground messages are handled in bg.rs.
     if !matches!(msg, ClientMsg::Login { .. }) {
-        if !track::legacy_gate(id, &msg, conns) {
+        if !track::legacy_gate(id, &msg, conns) || !keeper::may_speak(id, &msg, conns, db) {
             return;
         }
         let target = match &msg {
@@ -466,7 +494,7 @@ fn handle_client_msg(
                 return notice(conns, id, format!("{t} is not accepting that from you."));
             }
         }
-        if bg::handle(id, &msg, world, conns) {
+        if accounts::handle(id, &msg, conns, db) || bg::handle(id, &msg, world, conns) || together::handle(id, &msg, world, conns, db) {
             return;
         }
     }
@@ -474,14 +502,10 @@ fn handle_client_msg(
         ClientMsg::Login { proto, apple_id, character_name, create, wire } => {
             let apple_id = apple_id.trim().to_string();
             let reject = |conns: &mut HashMap<u64, Conn>, reason: &str| {
-                if let Some(c) = conns.get_mut(&id) {
+                if let Some(c) = conns.get(&id) {
                     c.send(ServerMsg::LoginRejected { reason: reason.into() });
-                    c.login_fails = c.login_fails.saturating_add(1);
-                    if c.login_fails >= MAX_LOGIN_FAILS {
-                        // Dropping the sender closes the socket.
-                        conns.remove(&id);
-                    }
                 }
+                login_failed(id, conns);
             };
             if proto != PROTOCOL_VERSION {
                 // Clients match on the first three words; the rest is for
@@ -514,7 +538,7 @@ fn handle_client_msg(
             // Load or create the character via the account id (the
             // protocol's historical `apple_id` field; any opaque string).
             let mut newborn = false;
-            let mut sheet = match db.load_by_apple_id(&apple_id) {
+            let sheet = match db.load_by_apple_id(&apple_id) {
                 Ok(Some(mut s)) => {
                     // Characters saved before the look field keep their old
                     // skin and hair picks; a stored look is re-clamped in case
@@ -584,6 +608,9 @@ fn handle_client_msg(
                             (n, None, None, [(seed % 4) as u32, 0, 0], look)
                         }
                         (None, None) => {
+                            if let Some(c) = conns.get(&id) {
+                                c.send(accounts::options());
+                            }
                             return reject(conns, "no character on this account - run the character builder");
                         }
                     };
@@ -614,6 +641,9 @@ fn handle_client_msg(
             if active_names.contains(&key) {
                 return reject(conns, "that character is already online");
             }
+            if let Ok(Some((left, why))) = db.penalty(&name, "bar", accounts::unix_now()) {
+                return reject(conns, &keeper::barred(left, &why));
+            }
 
             let act = sheet.act;
             let guild = sheet.guild.clone();
@@ -632,6 +662,11 @@ fn handle_client_msg(
                 c.account = apple_id.clone();
                 c.login_fails = 0;
                 c.send(ServerMsg::Welcome { entity_id, character: sheet, is_dev });
+                c.send(accounts::options());
+                match db.mail_count(&name) {
+                    Ok(0) | Err(_) => {}
+                    Ok(n) => c.send(ServerMsg::Notice { text: format!("{n} parcel{} at the inn for you. Speak to an innkeeper, or type /mailcheck there.", if n == 1 { " waits" } else { "s wait" }) }),
+                }
                 if newborn {
                     // Prologue (Gen 3): every mortal's story starts at the
                     // shut gate, clothed in skins.
@@ -788,8 +823,8 @@ fn handle_client_msg(
             };
             match their {
                 Some(their_ent) if world.start_duel(my_act, my_ent, their_ent) => {
-                    notice(conns, id, "Duel started - fight!".into());
-                    notice(conns, cid, "Your duel challenge was accepted - fight!".into());
+                    notice(conns, id, "The duel begins in 3...".into());
+                    notice(conns, cid, "Your challenge was accepted. The duel begins in 3...".into());
                 }
                 _ => notice(conns, id, "The challenger is no longer available.".into()),
             }
@@ -878,6 +913,15 @@ fn handle_client_msg(
                 return notice(conns, id, "You are not a developer.".into());
             }
             tracing::info!(conn = id, %who, ?cmd, "DEV AUDIT");
+            if let Some(text) = keeper::handle(id, &who, &cmd, world, conns, db) {
+                for (cid, why) in keeper::shut_out(&cmd, conns) {
+                    if let Some(c) = conns.get(&cid) {
+                        c.send(ServerMsg::Notice { text: why });
+                    }
+                    handle_cmd(GameCmd::Disconnect { id: cid }, world, conns, active_names, db);
+                }
+                return notice(conns, id, text);
+            }
             let text = match cmd {
                 DevCmd::Teleport { x, y } => world.dev_teleport(act, ent, x, y),
                 DevCmd::GiveItem { item, n } => world.dev_give(act, ent, &item, n.min(100)),
@@ -892,6 +936,8 @@ fn handle_client_msg(
                     world.time_override = Some(t.rem_euclid(1.0));
                     format!("[dev] time set to {:.2}", t.rem_euclid(1.0))
                 }
+                // Answered above.
+                _ => return,
             };
             notice(conns, id, text);
             send_stats(world, conns, id);
@@ -902,6 +948,31 @@ fn handle_client_msg(
                 Ok(text) | Err(text) => notice(conns, id, text),
             }
             send_stats(world, conns, id);
+        }
+        ClientMsg::LootChoice { id: roll, choice } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.loot_choice(act, ent, roll, antediluvia_sim::lootroll::Choice::from_wire(choice)) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+        }
+        ClientMsg::SetTitle { title } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.set_title(act, ent, &title) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+            send_stats(world, conns, id);
+        }
+        ClientMsg::DungeonEnter { id: which } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.dungeon_enter(act, ent, &which) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+        }
+        ClientMsg::DungeonLeave => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.dungeon_leave(act, ent) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
         }
         ClientMsg::GuildCreate { name } => {
             let gname = name.trim().to_string();
@@ -980,15 +1051,15 @@ fn handle_client_msg(
             if let Some(c) = conns.get_mut(&id) {
                 c.guild = Some(guild.clone());
             }
-            if let Some(c) = conns.get(&id) {
-                c.send(guild_info(conns, db, &guild));
-            }
-            // Tell the guild.
+            // Broadcast updated roster + join notice to every online guild member.
+            let info = guild_info(conns, db, &guild);
             for c in conns.values() {
                 if c.logged_in && c.guild.as_deref() == Some(guild.as_str()) {
+                    c.send(info.clone());
                     c.send(ServerMsg::Notice { text: format!("{me} joined the guild.") });
                 }
             }
+            send_stats(world, conns, id);
         }
         ClientMsg::GuildLeave => {
             let (guild, me) = match conns.get(&id) {
@@ -1005,6 +1076,14 @@ fn handle_client_msg(
                 c.guild = None;
             }
             notice(conns, id, format!("You left <{guild}>."));
+            send_stats(world, conns, id);
+            let info = guild_info(conns, db, &guild);
+            for c in conns.values() {
+                if c.logged_in && c.guild.as_deref() == Some(guild.as_str()) {
+                    c.send(info.clone());
+                    c.send(ServerMsg::Notice { text: format!("{me} left the guild.") });
+                }
+            }
         }
         ClientMsg::GuildChat { text } => {
             let (guild, from) = match conns.get(&id) {
@@ -1270,7 +1349,12 @@ fn handle_client_msg(
             }
             let me = conns.get(&id).and_then(|c| c.name.clone()).unwrap_or_default();
             match db.auction_insert(&me, &item, price) {
-                Ok(aid) => notice(conns, id, format!("Listed {item} for {price}g (lot #{aid}).")),
+                Ok(aid) => {
+                    // Save immediately so a crash within 10s cannot leave the item
+                    // both in the player's bags and on the auction house.
+                    save_now(world, conns, db, id);
+                    notice(conns, id, format!("Listed {item} for {price}g (lot #{aid})."));
+                }
                 Err(e) => {
                     tracing::error!("auction_insert: {e}");
                     world.give_item(act, ent, item);
@@ -1319,6 +1403,7 @@ fn handle_client_msg(
                         "Your {} sold for {}g ({}g after the house cut).",
                         listing.item, listing.price, antediluvia_sim::economy::ah_cut(listing.price)
                     ));
+                    save_now(world, conns, db, scid);
                     send_stats(world, conns, scid);
                 }
                 None => {
@@ -1327,6 +1412,7 @@ fn handle_client_msg(
                     }
                 }
             }
+            save_now(world, conns, db, id);
             notice(conns, id, format!("You bought {} for {}g.", listing.item, listing.price));
             send_stats(world, conns, id);
         }
@@ -1337,8 +1423,10 @@ fn handle_client_msg(
             }
         }
         ClientMsg::SetAoi { radius } => {
-            if let Some(c) = conns.get_mut(&id) {
-                c.aoi = radius.clamp(100.0, AOI_RADIUS);
+            if radius.is_finite() {
+                if let Some(c) = conns.get_mut(&id) {
+                    c.aoi = radius.clamp(100.0, AOI_RADIUS);
+                }
             }
         }
         ClientMsg::Ping => {
@@ -1473,6 +1561,13 @@ fn dispatch_events(
             }
             continue;
         }
+        // News for an act, or for everyone.
+        if let SimEvent::Announce { act, text } = ev {
+            for c in conns.values().filter(|c| c.logged_in && act.is_none_or(|a| c.act == a)) {
+                c.send(ServerMsg::Announce { text: text.clone() });
+            }
+            continue;
+        }
         // Aura lists: to the entity's owner and to every player who put an
         // aura on it (so a target frame can show your DoTs).
         if let SimEvent::AurasChanged { act, entity } = ev {
@@ -1558,7 +1653,8 @@ fn dispatch_events(
             SimEvent::CastStart { owner, .. } => *owner,
             SimEvent::AbilityUsed { owner, .. } => *owner,
             SimEvent::Vitals { owner } => *owner,
-            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
+            SimEvent::LootRoll { owner, .. } | SimEvent::Telegraph { owner, .. } | SimEvent::Instance { owner, .. } => *owner,
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),
         };
         let Some(c) = conns.get(&owner) else { continue };
         match ev {
@@ -1584,7 +1680,19 @@ fn dispatch_events(
                 c.send(ServerMsg::AbilityUsed { ability: ability.to_string(), cooldown });
             }
             SimEvent::Vitals { .. } => {} // just the refreshed stat block below
-            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
+            SimEvent::LootRoll { id, item, secs, .. } => {
+                c.send(ServerMsg::LootRoll { id, item, secs });
+                continue;
+            }
+            SimEvent::Telegraph { x, y, r, secs, kind, .. } => {
+                c.send(ServerMsg::Telegraph { x, y, r, secs, kind });
+                continue;
+            }
+            SimEvent::Instance { visit, .. } => {
+                c.send(antediluvia_sim::dungeons::instance_msg(visit));
+                continue;
+            }
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),
         }
         if let Some(ent) = c.entity {
             if let Some(sheet) = world.player_sheet(c.act, ent) {
@@ -1597,6 +1705,8 @@ fn dispatch_events(
 /// Radius (world units) a client is told about. Entities beyond this are culled
 /// from that player's snapshot — the core MMO bandwidth control.
 const AOI_RADIUS: f32 = 1400.0;
+/// Length of a game day in real seconds.
+const GAME_DAY_SECS: u64 = 48 * 60;
 /// Hard ceiling on entities in one JSON snapshot frame, nearest-first. This
 /// is the interest-management backstop of the text wire: AOI alone does not
 /// bound anything when a thousand players pile into the same square. The
@@ -1607,12 +1717,30 @@ const MAX_ENTITIES_PER_FRAME: usize = 150;
 /// clients get delta frames from `snap`; JSON clients (test tools) get their
 /// nearest `MAX_ENTITIES_PER_FRAME` entities in full. Both walk the AoI grid:
 /// no entity is read or serialized unless some client can see it.
+/// Tell each player who their target is busy with, when that changes.
+fn send_target_of(world: &World, conns: &mut HashMap<u64, Conn>) {
+    for c in conns.values_mut().filter(|c| c.logged_in) {
+        let Some(me) = c.entity else { continue };
+        let now = world.target_of_target(c.act, me);
+        let key = now.as_ref().map(|(id, _, hp, _)| (*id, (hp * 20.0).ceil() as u8));
+        if key == c.tot {
+            continue;
+        }
+        c.tot = key;
+        c.send(match now {
+            Some((id, name, hp, foe)) => ServerMsg::TargetOf { id, name: Some(name), hp, foe },
+            None => ServerMsg::TargetOf { id: 0, name: None, hp: 0.0, foe: false },
+        });
+    }
+}
+
 fn broadcast_snapshots(world: &World, conns: &mut HashMap<u64, Conn>, hub: &mut snap::SnapHub) {
     let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-    // 86400 seconds in a day. time_of_day = 0.0 at midnight UTC, 0.5 at noon UTC.
+    // A game day lasts 48 minutes and is the same for everyone, so nobody
+    // only ever plays in the dark. 0.0 = midnight, 0.5 = noon.
     let time_of_day = world
         .time_override
-        .unwrap_or((now_secs % 86400) as f32 / 86400.0);
+        .unwrap_or((now_secs % GAME_DAY_SECS) as f32 / GAME_DAY_SECS as f32);
 
     // Binary delta clients.
     let mut reqs: Vec<snap::ClientReq> = Vec::new();

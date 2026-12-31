@@ -20,7 +20,11 @@
 //!   static prop-like use (trophies, corpses, statues) would want.
 //! - Geometry and colour follow `propgen`'s rules exactly: shared
 //!   [`propgen::Builder`] primitives, colour in VERTEX attributes so the whole
-//!   set batches under one material, faceted flat normals.
+//!   set batches under one material. Unlike props, creatures are shaded with
+//!   SMOOTH normals (welded per position, creased past ~55°) over denser
+//!   blobs, so bodies read as organic instead of faceted rock, and their
+//!   vertex colours are PAINTED per species (countershading, stripes, spots,
+//!   saddles, dorsal bands) — see [`paint`].
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Mesh, VertexAttributeValues};
@@ -28,6 +32,21 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::mesh::PrimitiveTopology;
 
 use crate::propgen::{h01, rng, Builder, Rgba};
+
+/// Creature-density blobs: twice the rings, ~1.5× the segments and a gentler
+/// warp than props use, so a smooth-shaded body has a round silhouette rather
+/// than an octahedron's.
+trait HiRes {
+    #[allow(clippy::too_many_arguments)]
+    fn blob_hi(&mut self, centre: Vec3, r: Vec3, rings: u32, segs: u32, warp: f32, seed: u64, c: Rgba);
+}
+
+impl HiRes for Builder {
+    fn blob_hi(&mut self, centre: Vec3, r: Vec3, rings: u32, segs: u32, warp: f32, seed: u64, c: Rgba) {
+        self.blob(centre, r, (rings * 2).max(4), (segs * 3 / 2).max(8), warp * 0.6, seed, c);
+    }
+}
+
 
 /// Number of distinct body plans. Bump this and extend `plan_name` +
 /// `build_plan` together; the name test enforces the pairing.
@@ -159,7 +178,7 @@ fn limb_mesh(seed: u64, len: f32, girth: f32, segs: u32, splay: f32, c: Rgba) ->
         // Build each segment as a downward prism: place it, then step down.
         b.prism(
             at - Vec3::Y * seg_len,
-            5,
+            8,
             r1.max(0.004),
             r0.max(0.004),
             seg_len,
@@ -172,7 +191,7 @@ fn limb_mesh(seed: u64, len: f32, girth: f32, segs: u32, splay: f32, c: Rgba) ->
         at += Vec3::new(lean.x, -seg_len, lean.z);
     }
     // Foot: a squat pad so the limb doesn't end in a needle point.
-    b.blob(at, Vec3::new(girth * 1.5, girth * 0.7, girth * 2.1), 3, 6, 0.12, seed ^ 0x0F00, c);
+    b.blob_hi(at, Vec3::new(girth * 1.5, girth * 0.7, girth * 2.1), 3, 6, 0.12, seed ^ 0x0F00, c);
     b.finish()
 }
 
@@ -188,7 +207,7 @@ fn segment_chain(seed: u64, count: u32, len: f32, r0: f32, r1: f32, sag: f32, c:
         // Sag droops the chain as it extends — a tail that stays perfectly
         // level reads as a broomstick.
         let y = -sag * t * t * len;
-        b.blob(
+        b.blob_hi(
             Vec3::new(0.0, y, z),
             Vec3::new(r, r * 0.92, step * 0.72),
             3,
@@ -220,7 +239,7 @@ fn membrane_mesh(seed: u64, span: f32, chord: f32, zsign: f32, c: Rgba) -> Mesh 
         for k in 0..BEADS {
             let u = (k as f32 + 0.5) / BEADS as f32;
             let r = chord * (0.05 - u * 0.03);
-            b.blob(
+            b.blob_hi(
                 dir * l * u,
                 Vec3::new(l / BEADS as f32 * 0.62, r, r),
                 2,
@@ -232,7 +251,7 @@ fn membrane_mesh(seed: u64, span: f32, chord: f32, zsign: f32, c: Rgba) -> Mesh 
         }
     }
     // The skin itself: one thin slab, warped so it isn't a flat card.
-    b.blob(
+    b.blob_hi(
         Vec3::new(span * 0.42, 0.0, zsign * chord * 0.22),
         Vec3::new(span * 0.5, span * 0.035, chord * 0.55),
         3,
@@ -310,7 +329,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
                 _ => 1.05 - t * 0.35,
             };
             let r = body_r * bulge;
-            b.blob(
+            b.blob_hi(
                 Vec3::new(0.0, 0.0, -(s as f32) * step + body_len * 0.5),
                 Vec3::new(r * (0.9 + h01(seed ^ (s as u64 + 71)) * 0.3), r, step * 0.78),
                 4,
@@ -322,7 +341,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
         }
         // Carapace/shell for the armoured plans — a low dome over the back.
         if matches!(plan, 5 | 8) {
-            b.blob(
+            b.blob_hi(
                 Vec3::new(0.0, body_r * 0.45, 0.0),
                 Vec3::new(body_r * 1.45, body_r * 0.9, body_len * 0.52),
                 4,
@@ -345,7 +364,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
         let mut b = Builder::default();
         let hr = body_r * (0.62 + h01(seed ^ 0x21) * 0.45);
         // Skull.
-        b.blob(Vec3::ZERO, Vec3::new(hr * 0.86, hr, hr * 1.15), 4, 8, 0.10, seed ^ 0x22, c);
+        b.blob_hi(Vec3::ZERO, Vec3::new(hr * 0.86, hr, hr * 1.15), 4, 8, 0.10, seed ^ 0x22, c);
         match plan {
             3 => {
                 // Beak: a forward cone.
@@ -394,7 +413,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
             _ => {
                 // Muzzle/snout of seeded length — the main head-shape lever.
                 let snout = 0.5 + h01(seed ^ 0x26) * 1.3;
-                b.blob(
+                b.blob_hi(
                     Vec3::new(0.0, -hr * 0.22, -hr * (0.7 + snout * 0.5)),
                     Vec3::new(hr * 0.52, hr * 0.46, hr * snout * 0.8),
                     3,
@@ -404,7 +423,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
                     c,
                 );
                 // Lower jaw, slightly open, so the head reads as a face.
-                b.blob(
+                b.blob_hi(
                     Vec3::new(0.0, -hr * 0.5, -hr * (0.6 + snout * 0.4)),
                     Vec3::new(hr * 0.42, hr * 0.2, hr * snout * 0.7),
                     3,
@@ -447,7 +466,7 @@ pub fn creature_parts(seed: u64, plan: u32) -> Vec<Part> {
             for k in 0..=n {
                 let u = k as f32 / n as f32;
                 let r = body_r * (0.55 - u * 0.2).max(0.2);
-                nb.blob(gap * u, Vec3::splat(r), 3, 6, 0.08, seed ^ (0x2A0 + k as u64), c);
+                nb.blob_hi(gap * u, Vec3::splat(r), 3, 6, 0.08, seed ^ (0x2A0 + k as u64), c);
             }
             parts.push(Part {
                 attach: Attach::Head,
@@ -605,13 +624,182 @@ pub fn creature_mesh_plan(seed: u64, plan: u32) -> Mesh {
             col.push(vc.and_then(|c| c.get(i).copied()).unwrap_or([1.0, 1.0, 1.0, 1.0]));
         }
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     // Parts arrive already de-indexed (Builder::finish duplicates vertices),
     // so concatenating them yields a valid unindexed triangle soup.
-    mesh.compute_flat_normals();
+    let nrm = smooth_normals(&pos, CREASE_COS);
+    paint(seed, plan, &pos, &nrm, &mut col);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     mesh
+}
+
+/// Faces meeting at more than ~55° keep a hard edge (claws, horn tips, caps).
+const CREASE_COS: f32 = 0.57;
+
+/// Smooth vertex normals for an unindexed triangle soup: every corner takes
+/// the area-weighted average of the face normals that share its position and
+/// lie within the crease angle of its own face. Organic bodies shade round;
+/// genuinely sharp features stay sharp.
+pub fn smooth_normals(pos: &[[f32; 3]], crease_cos: f32) -> Vec<[f32; 3]> {
+    use std::collections::HashMap;
+    let tris = pos.len() / 3;
+    // Area-weighted (unnormalised cross product) and unit face normals.
+    let mut fw = Vec::with_capacity(tris);
+    let mut fu = Vec::with_capacity(tris);
+    for t in 0..tris {
+        let (a, b, c) = (Vec3::from(pos[t * 3]), Vec3::from(pos[t * 3 + 1]), Vec3::from(pos[t * 3 + 2]));
+        let n = (b - a).cross(c - a);
+        fw.push(n);
+        fu.push(n.normalize_or_zero());
+    }
+    let key = |p: &[f32; 3]| -> (i32, i32, i32) {
+        const Q: f32 = 2048.0;
+        ((p[0] * Q).round() as i32, (p[1] * Q).round() as i32, (p[2] * Q).round() as i32)
+    };
+    let mut at: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::with_capacity(pos.len() / 4);
+    for (i, p) in pos.iter().enumerate() {
+        at.entry(key(p)).or_default().push(i as u32);
+    }
+    let mut out = vec![[0.0f32, 1.0, 0.0]; pos.len()];
+    for (i, p) in pos.iter().enumerate() {
+        let own = fu[i / 3];
+        let mut sum = Vec3::ZERO;
+        for &j in &at[&key(p)] {
+            let f = j as usize / 3;
+            if fu[f].dot(own) >= crease_cos {
+                sum += fw[f];
+            }
+        }
+        let n = sum.normalize_or(own);
+        out[i] = if n.is_finite() && n != Vec3::ZERO { n.to_array() } else { [0.0, 1.0, 0.0] };
+    }
+    out
+}
+
+/// The coat pattern a species wears. Chosen from the seed, weighted by plan so
+/// insects get bands and big cats get spots more often than not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coat {
+    Plain,
+    Stripes,
+    Spots,
+    Saddle,
+    Dorsal,
+    Bands,
+}
+
+pub fn coat(seed: u64, plan: u32) -> Coat {
+    let r = h01(seed ^ 0xC0A7);
+    match plan % CREATURE_PLANS {
+        // Arthropods: banded segments or a dorsal stripe.
+        4 | 5 | 8 => [Coat::Bands, Coat::Bands, Coat::Dorsal, Coat::Spots, Coat::Plain][(r * 5.0) as usize % 5],
+        // Scaled: dorsal stripe, saddles, spots.
+        2 | 6 => [Coat::Dorsal, Coat::Saddle, Coat::Spots, Coat::Bands, Coat::Plain][(r * 5.0) as usize % 5],
+        // Feathered and winged: mostly plain with a strong underside.
+        3 | 9 => [Coat::Plain, Coat::Plain, Coat::Bands, Coat::Spots][(r * 4.0) as usize % 4],
+        _ => [Coat::Stripes, Coat::Spots, Coat::Saddle, Coat::Dorsal, Coat::Plain, Coat::Stripes][(r * 6.0) as usize % 6],
+    }
+}
+
+/// A seeded accent colour for markings: darker, and pushed toward one of a few
+/// natural pigments so a pattern never reads as a random hue.
+fn accent(seed: u64) -> [f32; 3] {
+    match (h01(seed ^ 0xACC3) * 5.0) as u32 {
+        0 => [0.08, 0.07, 0.06], // soot
+        1 => [0.30, 0.12, 0.06], // rust
+        2 => [0.36, 0.30, 0.14], // ochre
+        3 => [0.10, 0.14, 0.12], // deep moss
+        _ => [0.42, 0.40, 0.36], // pale bone (reverse markings)
+    }
+}
+
+/// Cheap lattice value noise in [0,1], for spot fields.
+fn vnoise(p: Vec3, seed: u64) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let u = f * f * (Vec3::splat(3.0) - 2.0 * f);
+    let h = |x: f32, y: f32, z: f32| {
+        let k = (x as i64 as u64).wrapping_mul(0x9E37_79B9) ^ (y as i64 as u64).wrapping_mul(0x85EB_CA6B) ^ (z as i64 as u64).wrapping_mul(0xC2B2_AE35);
+        h01(seed ^ k)
+    };
+    let mut acc = 0.0;
+    for dz in 0..2 {
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let w = (if dx == 0 { 1.0 - u.x } else { u.x }) * (if dy == 0 { 1.0 - u.y } else { u.y }) * (if dz == 0 { 1.0 - u.z } else { u.z });
+                acc += w * h(i.x + dx as f32, i.y + dy as f32, i.z + dz as f32);
+            }
+        }
+    }
+    acc
+}
+
+/// Paint a species' coat into its vertex colours: countershading (a lighter
+/// belly and a darker back, the single strongest "this is an animal" cue),
+/// then one seeded pattern on top. Everything is in rest-pose space, so the
+/// pattern rides the body exactly as a texture would.
+pub fn paint(seed: u64, plan: u32, pos: &[[f32; 3]], nrm: &[[f32; 3]], col: &mut [[f32; 4]]) {
+    if pos.is_empty() {
+        return;
+    }
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for p in pos {
+        let v = Vec3::from(*p);
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let size = (hi - lo).max(Vec3::splat(0.05));
+    let coat = coat(seed, plan);
+    let acc = accent(seed);
+    let freq = 5.0 + h01(seed ^ 0x57A1) * 7.0; // stripes across the length
+    let spot_scale = 4.0 + h01(seed ^ 0x5B07) * 5.0;
+    let strength = 0.80 + h01(seed ^ 0x57E2) * 0.20;
+    let belly_tint = [1.32, 1.24, 1.08];
+    for i in 0..pos.len() {
+        let p = Vec3::from(pos[i]);
+        let n = Vec3::from(nrm[i]);
+        let rel = (p - lo) / size; // 0..1 per axis
+        let c = &mut col[i];
+        // Countershading: underside up to ~30% lighter and warmer, top a touch
+        // darker. Legs hang below the body so we key on the normal, not y.
+        let under = (-n.y).clamp(0.0, 1.0);
+        let top = n.y.clamp(0.0, 1.0);
+        for k in 0..3 {
+            c[k] *= 1.0 + (belly_tint[k] - 1.0) * under - 0.10 * top;
+        }
+        // Markings never paint the belly; they fade in over the flanks.
+        let dorsal_w = (n.y * 0.5 + 0.5).powf(1.2) * (1.0 - under * 0.9);
+        let m = match coat {
+            Coat::Plain => 0.0,
+            Coat::Stripes => {
+                let s = (rel.z * freq * std::f32::consts::TAU + vnoise(p * 3.0, seed) * 2.2).sin();
+                ((s - 0.05) * 3.0).clamp(0.0, 1.0) * (0.3 + dorsal_w * 0.7)
+            }
+            Coat::Bands => {
+                let s = (rel.z * freq * 0.7 * std::f32::consts::TAU).sin();
+                ((s + 0.1) * 3.0).clamp(0.0, 1.0) * (0.5 + dorsal_w * 0.5)
+            }
+            Coat::Spots => {
+                let v = vnoise(p * spot_scale, seed ^ 0x5B);
+                ((v - 0.55) * 6.0).clamp(0.0, 1.0) * (0.35 + dorsal_w * 0.65)
+            }
+            Coat::Saddle => {
+                let v = vnoise(p * 1.6, seed ^ 0x5AD) + (rel.z * 3.0 * std::f32::consts::TAU).sin() * 0.18;
+                ((v - 0.42) * 4.0).clamp(0.0, 1.0) * (0.2 + dorsal_w * 0.8)
+            }
+            Coat::Dorsal => {
+                // A stripe down the spine: strongest where the normal points up
+                // and the vertex sits near the centre line.
+                let centre = 1.0 - ((rel.x - 0.5).abs() * 4.0).min(1.0);
+                (top.powf(2.0) * centre * 1.4).clamp(0.0, 1.0)
+            }
+        } * strength;
+        for k in 0..3 {
+            c[k] = c[k] * (1.0 - m) + acc[k] * m;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -885,6 +1073,40 @@ mod tests {
 
     /// The whole point: no two creatures may share geometry. This is the same
     /// guarantee propgen's `hundreds_of_distinct_props` makes for props.
+    #[test]
+    fn smooth_normals_are_unit_and_coats_spread() {
+        let mut coats = std::collections::HashSet::new();
+        for k in 0..60u64 {
+            let seed = k * 7919 + 3;
+            let plan = (k % CREATURE_PLANS as u64) as u32;
+            let m = creature_mesh_plan(seed, plan);
+            let Some(VertexAttributeValues::Float32x3(n)) = m.attribute(Mesh::ATTRIBUTE_NORMAL) else {
+                panic!("no normals")
+            };
+            assert_eq!(n.len(), positions(&m).len());
+            for v in n {
+                let l = Vec3::from(*v).length();
+                assert!((l - 1.0).abs() < 1e-3, "normal length {l}");
+            }
+            coats.insert(format!("{:?}", coat(seed, plan)));
+        }
+        assert!(coats.len() >= 5, "only {} coat patterns in use", coats.len());
+    }
+
+    /// Smoothing must actually smooth: on a body, most corners should share
+    /// their normal with a neighbour at the same position (welded), not keep
+    /// one per face as flat shading does.
+    #[test]
+    fn bodies_are_smooth_shaded() {
+        let m = creature_mesh_plan(42, 0);
+        let p = positions(&m);
+        let Some(VertexAttributeValues::Float32x3(n)) = m.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
+        // Within one triangle, flat shading gives three identical normals.
+        let tris = p.len() / 3;
+        let varied = (0..tris).filter(|t| Vec3::from(n[t * 3]).dot(Vec3::from(n[t * 3 + 1])) < 0.9999).count();
+        assert!(varied * 2 > tris, "only {varied}/{tris} triangles shade smoothly");
+    }
+
     #[test]
     fn hundreds_of_distinct_creatures() {
         let mut seen = std::collections::HashSet::new();

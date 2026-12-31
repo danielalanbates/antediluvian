@@ -35,9 +35,18 @@ fn pref(win: Win) -> (f32, f32, u8) {
         Win::Loot => (260.0, 260.0, 2),
         Win::Social => (380.0, 520.0, 3),
         Win::Guild => (380.0, 520.0, 3),
-        Win::Bags => (336.0, 420.0, 3),
+        Win::Bags => (336.0, 470.0, 3),
         Win::Auction => (440.0, 560.0, 1),
         Win::Keybinds => (560.0, 620.0, 2),
+        Win::Crafting => (520.0, 560.0, 1),
+        Win::Deeds => (460.0, 560.0, 1),
+        Win::Bank => (336.0, 584.0, 1),
+        Win::Mail => (440.0, 500.0, 1),
+        Win::Rolls => (300.0, 300.0, 2),
+        Win::Options => (420.0, 520.0, 2),
+        Win::Player => (330.0, 520.0, 1),
+        Win::Swap => (348.0, 580.0, 1),
+        Win::Ready => (300.0, 150.0, 2),
     }
 }
 
@@ -46,10 +55,19 @@ pub fn tall(win: Win) -> bool {
     matches!(win, Win::Map | Win::Spellbook)
 }
 
+/// Side of the map picture on a screen this tall: the whole picture shows
+/// without scrolling, under the window's title and over its legend.
+pub fn map_side(sh: f32) -> f32 {
+    (sh - 60.0 - BOTTOM.min(sh * 0.2) - 116.0).clamp(300.0, super::worldmap::MAP_PX)
+}
+
 /// Where a window sits on a `sw` x `sh` screen. Always fully on screen for
 /// any screen at least 640x480; shrinks rather than overflowing.
 pub fn rect(win: Win, sw: f32, sh: f32) -> Rect {
-    let (pw, ph, col) = pref(win);
+    let (mut pw, ph, col) = pref(win);
+    if win == Win::Map {
+        pw = map_side(sh) + 24.0;
+    }
     let w = pw.min(sw - 2.0 * MARGIN).max(120.0);
     // The map and spellbook are tall: they sit right of the unit frame and
     // may use the band beside it as well.

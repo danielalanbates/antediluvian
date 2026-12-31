@@ -51,7 +51,7 @@ pub fn start_local(
                 ),
                 None => {
                     let seed = antediluvia_protocol::Look::seed_for_name(&display_name);
-                    (display_name.clone(), None, None, [(seed % 4) as u32, 0, 0], antediluvia_protocol::Look::random(seed).pack())
+                    (display_name.clone(), None, None, [(seed % 4) as u32, 0, 0], antediluvia_protocol::Look { skin: 2, build: 2, height: 4, face: 5, ..Default::default() }.pack())
                 }
             };
             let mut sheet = new_character_with(&name, class, faction, appearance);
@@ -69,6 +69,7 @@ pub fn start_local(
             let mut next = Instant::now();
             let start = Instant::now();
             let mut ticks: u64 = 0;
+            let mut tot: Option<(EntityId, u8)> = None;
             let mut region: Option<(antediluvia_protocol::Act, String)> = None;
 
             loop {
@@ -108,6 +109,14 @@ pub fn start_local(
                             dirty = true;
                         }
                         SimEvent::Vitals { .. } => dirty = true,
+                        SimEvent::Announce { act: a, text } => {
+                            if a.is_none_or(|a| a == act) {
+                                send(ServerMsg::Announce { text });
+                            }
+                        }
+                        SimEvent::LootRoll { id, item, secs, .. } => send(ServerMsg::LootRoll { id, item, secs }),
+                        SimEvent::Telegraph { x, y, r, secs, kind, .. } => send(ServerMsg::Telegraph { x, y, r, secs, kind }),
+                        SimEvent::Instance { visit, .. } => send(antediluvia_sim::dungeons::instance_msg(visit)),
                         SimEvent::Combat { act: a, kind, src, dst } => {
                             send(ServerMsg::Event { act: a, kind, src, dst });
                         }
@@ -145,10 +154,21 @@ pub fn start_local(
 
                 // Snapshot at ~10 Hz (every other tick), whole zone (solo = no AoI).
                 if ticks % 2 == 0 {
-                    let (tick, entities) = world.zone_snapshot(act);
-                    let tod = (start.elapsed().as_secs_f32() / 120.0).fract(); // 2-min day
+                    let (tick, mut entities) = world.zone_snapshot(act);
+                    // Only the map, or only the hall you are in.
+                    let slot = world.player_pos(act, me).and_then(antediluvia_sim::dungeons::slot_of);
+                    let here: std::collections::HashSet<EntityId> = world.ids_in_slot(act, slot);
+                    entities.retain(|e| here.contains(&e.id));
+                    let tod = (0.42 + start.elapsed().as_secs_f32() / 2880.0).fract(); // a 48-minute day, from mid-morning
                     let time_of_day = world.time_override.unwrap_or(tod);
                     send(ServerMsg::Snapshot { act, tick, time_of_day, entities });
+                    let now = world.target_of_target(act, me);
+                    let key = now.as_ref().map(|(id, _, hp, _)| (*id, (hp * 20.0).ceil() as u8));
+                    if key != tot {
+                        tot = key;
+                        let (id, name, hp, foe) = now.map_or((0, None, 0.0, false), |(i, n, h, f)| (i, Some(n), h, f));
+                        send(ServerMsg::TargetOf { id, name, hp, foe });
+                    }
                 }
 
                 ticks += 1;
@@ -195,6 +215,13 @@ fn apply(
         ClientMsg::UseItem { item } => { match world.use_item(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Equip { item } => { match world.equip(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Craft { recipe } => { match world.craft(a, me, &recipe) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::SetTitle { title } => { match world.set_title(a, me, &title) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::DungeonEnter { id } => { match world.dungeon_enter(a, me, &id) { Ok(t) | Err(t) => notice(t) }; false }
+        ClientMsg::DungeonLeave => { match world.dungeon_leave(a, me) { Ok(t) | Err(t) => notice(t) }; false }
+        ClientMsg::LootChoice { id, choice } => {
+            match world.loot_choice(a, me, id, antediluvia_sim::lootroll::Choice::from_wire(choice)) { Ok(t) | Err(t) => notice(t) };
+            false
+        }
         ClientMsg::Buy { item } => { match world.buy(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Sell { item } => { match world.sell(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Mount => { match world.toggle_mount(a, me) { Ok(t) | Err(t) => notice(t) }; true }
@@ -238,11 +265,20 @@ fn apply(
                     world.time_override = Some(t.rem_euclid(1.0));
                     format!("[dev] time set to {:.2}", t.rem_euclid(1.0))
                 }
+                DevCmd::Tell { text } => {
+                    send(ServerMsg::Announce { text });
+                    return true;
+                }
+                DevCmd::Online | DevCmd::Goto { .. } | DevCmd::Bring { .. } | DevCmd::Reports | DevCmd::Mute { .. } | DevCmd::Bar { .. } => {
+                    "You are the only one here.".into()
+                }
             };
             notice(text); true
         }
         ClientMsg::Chat { text } => { send(ServerMsg::Chat { from: "you".into(), text }); false }
         ClientMsg::Ping => { send(ServerMsg::Pong); false }
+        // Codes and sign-in belong to a server with other devices on it.
+        ClientMsg::LinkCode | ClientMsg::LinkRedeem { .. } | ClientMsg::SignIn { .. } => false,
         ClientMsg::Target { id } => { world.set_target(a, me, id); false }
         ClientMsg::GuildRoster => { notice("Not available in solo play.".into()); false }
         // Multiplayer-only in solo play.
@@ -302,6 +338,19 @@ fn apply(
             true
         }
         ClientMsg::ReleaseSpirit => { match world.release_spirit(a, me) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::Respec => { match world.respec(a, me) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::BuyBack { item } => { match world.buy_back(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
+        // Alone there is one mark at a time, and nobody else to see it.
+        ClientMsg::Mark { id, mark } => {
+            let marks = if (1..=8).contains(&mark) && world.is_alive(id) { vec![(id, mark)] } else { Vec::new() };
+            send(ServerMsg::Marks { marks });
+            false
+        }
+        ClientMsg::SwapAsk { .. } | ClientMsg::ReadyCheck | ClientMsg::Report { .. } => {
+            notice("Nobody else is here in solo play.".into());
+            false
+        }
+        ClientMsg::SwapOffer { .. } | ClientMsg::SwapAgree { .. } | ClientMsg::SwapEnd | ClientMsg::Ready { .. } => false,
         ClientMsg::Repair => {
             match world.repair(a, me) { Ok(t) | Err(t) => notice(t) };
             if let Some((items, repair_cost)) = world.gear_info(a, me) {
@@ -324,6 +373,7 @@ fn apply(
                     class: s.class.map(|c| c.as_str().to_string()),
                     act: a,
                     guild: s.guild,
+                    title: s.title,
                 };
                 send(ServerMsg::WhoList { players: vec![entry], total: 1 });
             }
@@ -331,10 +381,34 @@ fn apply(
         }
         ClientMsg::Emote { emote, target } => {
             let name = world.player_sheet(a, me).map(|s| s.name).unwrap_or_else(|| "You".into());
+            if emote == "sit" {
+                if let Err(why) = world.sit(a, me) {
+                    notice(why);
+                    return false;
+                }
+            }
             match antediluvia_sim::social::emote_text(&emote, &name, target.as_deref()) {
                 Some(text) => send(ServerMsg::Emote { from: name, emote, text }),
                 None => notice(format!("Unknown emote: {emote}")),
             }
+            false
+        }
+        ClientMsg::Dice { max } => {
+            let max = max.clamp(2, 10_000);
+            let name = world.player_sheet(a, me).map(|s| s.name).unwrap_or_else(|| "You".into());
+            let text = format!("{name} throws {} (1 to {max}).", world.dice(max));
+            send(ServerMsg::Emote { from: name, emote: "dice".into(), text });
+            false
+        }
+        ClientMsg::Inspect { player } => {
+            match world.inspect(a, me).filter(|w| w.name.eq_ignore_ascii_case(player.trim())) {
+                Some(w) => send(ServerMsg::Inspect { who: Box::new(w) }),
+                None => notice(format!("{} is not here.", player.trim())),
+            }
+            false
+        }
+        ClientMsg::Assist { .. } => {
+            notice("Nobody is here to help but you.".into());
             false
         }
         // B10: a battleground needs other players and a server.

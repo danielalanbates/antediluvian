@@ -417,8 +417,8 @@ pub struct Site {
     pub act_idx: u64,
 }
 
-pub const FORMATION_SITES: u64 = 1200;
-pub const PROP_SITES: u64 = 600;
+pub const FORMATION_SITES: u64 = 820;
+pub const PROP_SITES: u64 = 420;
 /// Share of formation sites that grow a landform instead of a dome rock.
 const LAND_SHARE: f32 = 0.45;
 
@@ -429,6 +429,7 @@ pub fn act_sites(act_idx: u64, pois: &[(f32, f32)], bounds: f32, clearance: f32)
     let mut out = Vec::new();
     let blocked = |x: f32, z: f32| {
         (x * x + z * z).sqrt() < 320.0
+            || crate::village::is_settled_idx(act_idx, x, z)
             || pois.iter().any(|(px, pz)| ((x - px).powi(2) + (z - pz).powi(2)).sqrt() < clearance)
     };
     for i in 0..FORMATION_SITES {
@@ -621,9 +622,10 @@ mod tests {
             let pois: Vec<(f32, f32)> = antediluvia_sim::pois::pois_for_act(*act).map(|p| (p.x, p.y)).collect();
             let sites = act_sites(i as u64, &pois, antediluvia_protocol::WORLD_BOUNDS, 260.0);
             let land: Vec<u32> = sites.iter().filter_map(|s| if let SiteKind::Land(f) = s.kind { Some(f) } else { None }).collect();
-            assert!(land.len() >= 300, "{act:?}: only {} landforms", land.len());
+            // v0.12 cut the scatter by about a third (CPU/GPU), so the floors drop too.
+            assert!(land.len() >= 200, "{act:?}: only {} landforms", land.len());
             assert!(sites.iter().any(|s| s.kind == SiteKind::Rock));
-            assert!(sites.iter().filter(|s| s.kind == SiteKind::Prop).count() >= 300);
+            assert!(sites.iter().filter(|s| s.kind == SiteKind::Prop).count() >= 200);
             // The act's favoured families outnumber any single other family.
             let count = |f: u32| land.iter().filter(|x| **x == f).count();
             let fav_min = ACT_FAVOURS[i].iter().map(|f| count(*f)).min().unwrap();

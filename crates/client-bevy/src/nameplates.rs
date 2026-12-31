@@ -18,7 +18,7 @@ use crate::{MainCamera, PlayerTag};
 /// Width of the box a name is centred in.
 pub const PLATE_W: f32 = 240.0;
 /// One name line, for de-overlap.
-pub const PLATE_H: f32 = 18.0;
+pub const PLATE_H: f32 = 20.0;
 /// Past this distance from the player, names are hidden, as in WoW.
 pub const NAME_RANGE: f32 = 900.0;
 /// At most this many nudges up when names collide.
@@ -31,10 +31,17 @@ pub struct NameLabel {
     pub chars: f32,
     /// Height above the root where the name floats.
     pub height: f32,
+    /// Distance from the player past which it is hidden.
+    pub range: f32,
 }
 
 /// Spawn the name plate for `root`.
 pub fn spawn_plate(commands: &mut Commands, root: Entity, name: &str, colour: Color, height: f32) {
+    spawn_plate_within(commands, root, name, colour, height, NAME_RANGE);
+}
+
+/// A name plate that shows only within `range` of the player.
+pub fn spawn_plate_within(commands: &mut Commands, root: Entity, name: &str, colour: Color, height: f32, range: f32) {
     commands
         .spawn((
             Node {
@@ -46,15 +53,23 @@ pub fn spawn_plate(commands: &mut Commands, root: Entity, name: &str, colour: Co
             // Under the HUD and windows: a name is part of the world.
             GlobalZIndex(-1),
             Visibility::Hidden,
-            NameLabel { root, chars: name.chars().count() as f32, height },
+            NameLabel { root, chars: name.chars().count() as f32, height, range },
         ))
         .with_children(|p| {
+            // A soft dark ground keeps a name readable over sky and plaster.
             p.spawn((
-                Text::new(name),
-                TextFont { font_size: 15.0, ..default() },
-                TextColor(colour),
-                TextLayout::new_with_no_wrap(),
-            ));
+                Node { padding: UiRect::axes(Val::Px(6.0), Val::Px(0.0)), ..default() },
+                BackgroundColor(Color::srgba(0.03, 0.03, 0.05, 0.42)),
+                BorderRadius::all(Val::Px(5.0)),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Text::new(name),
+                    TextFont { font_size: 14.0, ..default() },
+                    TextColor(colour),
+                    TextLayout::new_with_no_wrap(),
+                ));
+            });
         });
 }
 
@@ -102,7 +117,9 @@ pub fn update_name_labels(
     roots: Query<&GlobalTransform>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     player: Query<&GlobalTransform, With<PlayerTag>>,
+    opts: Res<crate::options::Options>,
 ) {
+    let ui = crate::options::ui();
     let Ok((camera, cam_xf)) = cam.get_single() else { return };
     let cam_pos = cam_xf.translation();
     let fwd = cam_xf.forward().as_vec3();
@@ -117,10 +134,10 @@ pub fn update_name_labels(
             continue;
         };
         let world = root.translation() + Vec3::Y * label.height;
-        let near = root.translation().distance(me) < NAME_RANGE;
-        let p = (near && in_front(cam_pos, fwd, world)).then(|| camera.world_to_viewport(cam_xf, world).ok()).flatten();
+        let near = root.translation().distance(me) < label.range;
+        let p = (opts.names && near && in_front(cam_pos, fwd, world)).then(|| camera.world_to_viewport(cam_xf, world).ok()).flatten();
         match p {
-            Some(p) => shown.push((ent, world.distance(cam_pos), p.x, p.y - 10.0, text_w(label.chars))),
+            Some(p) => shown.push((ent, world.distance(cam_pos), p.x / ui, p.y / ui - 10.0, text_w(label.chars))),
             None => hidden.push(ent),
         }
     }

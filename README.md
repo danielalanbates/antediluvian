@@ -14,15 +14,15 @@ a shared simulation crate.
 
 | Area | Systems |
 |------|---------|
-| Characters | Character builder (8 classes, 2 lineages, 200+ look options), levels 1-60, talents, rested XP |
+| Characters | Character builder (8 classes, 2 lineages, 268 look options), levels 1-60, talents, rested XP, deeds and titles |
 | Combat | 64 class abilities with icons, cast bars, cooldowns, auras (DoTs, HoTs, stuns, roots, shields), threat tables, targeting, crits and misses, floating combat text |
-| World | 5 acts with POIs, caves and dungeon bosses, day/night, flight masters, graveyards, sanctuaries |
+| World | 5 acts with POIs, caves, five private dungeons, world bosses and named rares, weather, day/night, flight masters, graveyards, sanctuaries |
 | Quests | Hand-authored story chains per act plus about 950 generated board quests |
-| Items | Rarity, durability and repair, vendors, crafting, bank, mail, trade, auction house |
+| Items | Rarity, durability and repair, vendors with buyback, seven crafts and five gathering skills, bank, mail, two-sided trades, loot rolls, auction house |
 | Social | Parties, raids (40), guilds, chat channels, whispers, friends and ignore, /who, emotes, duels |
 | PvP | Opt-in flag, auto-flag near enemy capitals, honor, the Relic of Seth battleground |
 | Scale | Binary delta snapshots; 1,000 players on one screen measured at about 50 fps and 22 KB/s per client (loopback) |
-| Ops | Dev console and dev panel for allow-listed accounts, graceful shutdown, daily DB backups, safe deploy script |
+| Ops | Dev console, dev panel and keeper tools (go to, bring, mute, remove, reports) for allow-listed accounts, graceful shutdown, daily DB backups, safe deploy script |
 
 ## Workspace
 
@@ -62,8 +62,8 @@ Tests: `cargo test --release -p antediluvia-sim -- --test-threads=1`, and the sa
 | macOS app | `scripts/make_app.sh` (defaults to the public world at `wss://batesai.org/ws`; the first launch needs right-click > Open because the app is ad-hoc signed) |
 | Game server | `deploy/deploy_prod.sh <git-ref>` (backup, `--check-db`, rollback); `--dev` for staging |
 
-The full release runbook is `docs/beta/RELEASE.md`. Current status and next steps
-are in the newest `docs/beta/HANDOFF_*.md`.
+The full release runbook is `docs/beta/RELEASE.md`. Current status, limits and next
+steps are in `docs/beta/V0_13_NOTES.md`.
 
 ## Licence and contact
 

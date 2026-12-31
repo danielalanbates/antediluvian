@@ -1,6 +1,7 @@
-# Archived: Sign in with Apple
+# Archived: the native Sign in with Apple helper
 
-Dropped for good on 2026-11-24. The owner left the Apple Developer Program on
+Sign in with Apple now runs in the browser client (`docs/beta/ACCOUNTS.md`).
+This is the older native helper for the Mac app, dropped on 2026-11-24. The owner left the Apple Developer Program on
 2026-11-18, and real Sign in with Apple needs a paid membership (App ID
 capability, provisioning profile, Developer ID signing). It was never active:
 every build was ad-hoc signed, so the helper always fell back to a per-machine

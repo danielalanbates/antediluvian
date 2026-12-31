@@ -35,8 +35,22 @@ const RESPAWN_SECS: f32 = 6.0;
 /// Regeneration is applied in whole points on a half-second beat (a per-tick
 /// fraction rounds to zero at 20 Hz, which is why nothing used to regenerate).
 const REGEN_BEAT_SECS: f32 = 0.5;
-const HEALTH_REGEN_PER_BEAT: i32 = 1; // 2 hp/s
-const MANA_REGEN_PER_BEAT: i32 = 1; // 2 mana/s
+/// Part of a full bar that comes back each beat out of a fight: about a
+/// minute from empty to whole on your feet.
+const REST_PER_BEAT: f32 = 0.0085;
+/// Mana still trickles back in the middle of a fight.
+const FIGHT_MANA_PER_BEAT: f32 = 0.0035;
+/// Sitting down mends this many times faster.
+const SIT_MENDS: f32 = 3.0;
+/// How long the fallen lie where a companion could still raise them.
+const RAISE_SECS: f32 = 45.0;
+/// How near that companion must be.
+const RAISE_RANGE: f32 = 1500.0;
+
+/// What one regeneration beat gives back of a bar of `max` (never nothing).
+fn mend(max: i32, part: f32) -> i32 {
+    ((max as f32 * part).round() as i32).max(1)
+}
 /// Stamina returns one point every other tick (10/s).
 const STAMINA_REGEN_TICKS: u64 = 2;
 /// Global cooldown between ability casts (WoW-style GCD).
@@ -46,7 +60,7 @@ pub const INN_RADIUS: f32 = 220.0;
 /// Rested XP gained per second while at an inn, and its cap.
 const RESTED_PER_SEC: u32 = 20;
 const RESTED_CAP: u32 = 2000;
-const PROFESSION_CAP: u32 = 300;
+pub const PROFESSION_CAP: u32 = 300;
 
 // ─── Class abilities ─────────────────────────────────────────────────────────
 // The kits themselves are data in `crate::abilities`; this file only
@@ -245,6 +259,27 @@ fn active_mount(sheet: &CharacterSheet) -> Option<&str> {
     sheet.equipment.get("mount").and_then(|m| m.strip_prefix("mount:"))
 }
 
+/// Speed multiplier of the active mount.
+fn mount_pace(sheet: &CharacterSheet) -> f32 {
+    active_mount(sheet).map_or(1.6, |sp| mount_tier(sp).0) * riding(sheet.level)
+}
+
+/// Riding comes with practice: a tenth faster at 40, a fifth at 60.
+pub fn riding(level: u32) -> f32 {
+    match level {
+        0..=39 => 1.0,
+        40..=59 => 1.1,
+        _ => 1.2,
+    }
+}
+
+/// Units a second a character walks or rides at, snares aside. The game
+/// client predicts its own steps with this.
+pub fn travel_speed(sheet: &CharacterSheet, mounted: bool) -> f32 {
+    let tired = if sheet.wakefulness < 5.0 { 0.5 } else { 1.0 };
+    PLAYER_SPEED * tired * if mounted { mount_pace(sheet) } else { 1.0 }
+}
+
 /// Bag capacity: 40, +8 while a brute mount is the active mount.
 pub fn inv_cap(sheet: &CharacterSheet) -> usize {
     40 + active_mount(sheet).map_or(0, |sp| mount_tier(sp).1)
@@ -358,7 +393,8 @@ pub const BOSS_RESPAWN_SECS: (f32, f32) = (600.0, 900.0);
 /// Is this mob a boss for respawn purposes (CL-17)?
 pub fn is_boss(e: &Entity) -> bool {
     e.kind == EntityKind::Enemy
-        && (e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
+        && (e.cx.relic.is_some()
+            || e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
             || (e.name.is_some() && e.max_health >= 900))
 }
 
@@ -389,7 +425,7 @@ pub fn in_sanctuary(act: Act, p: Vec2) -> bool {
 /// Move a hostile spawn point radially out of any sanctuary it falls in
 /// (plus a small margin). Deterministic, so it never shifts the seeded
 /// layout of anything else.
-fn out_of_sanctuary(act: Act, mut p: Vec2) -> Vec2 {
+pub(crate) fn out_of_sanctuary(act: Act, mut p: Vec2) -> Vec2 {
     const MARGIN: f32 = 30.0;
     for (c, r) in sanctuaries(act) {
         if r > 0.0 && p.distance(c) < r + MARGIN {
@@ -449,7 +485,7 @@ pub const CONSUMABLES: &[&str] = &[
 ];
 
 pub fn item_def(id: &str) -> Option<&'static ItemDef> {
-    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def))
+    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def)).or_else(|| crate::crafts::item(id).and_then(|i| i.gear.as_ref()))
 }
 
 /// CL-18: a character's maximum health from first principles: 100, the
@@ -467,7 +503,7 @@ pub fn base_max_health(s: &CharacterSheet) -> i32 {
         .filter_map(|i| item_def(i))
         .map(|d| d.hp)
         .sum();
-    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + TALENT_TOUGHNESS_HP * tough as i32 + gear
+    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + TALENT_TOUGHNESS_HP * tough as i32 + gear + crate::crafts::set_bonus(s).2
 }
 
 /// Set a player's maximum health to `base_max_health` (current health
@@ -490,7 +526,8 @@ fn gear_bonus(sheet: &CharacterSheet) -> (i32, i32) {
             spell += d.spell;
         }
     }
-    (melee, spell)
+    let set = crate::crafts::set_bonus(sheet);
+    (melee + set.0, spell + set.1)
 }
 
 use crate::quests::{quest, quests_for, Objective, QUEST_CAP};
@@ -536,6 +573,8 @@ pub enum AiState {
 /// needs a single `cx: CombatExt::default()` line.
 #[derive(Default)]
 pub struct CombatExt {
+    /// Seconds until a duel just agreed to may begin.
+    pub duel_wait: f32,
     /// Battleground team while on the field (never saved).
     pub bg_team: Option<u8>,
     /// Enemies: classic threat, (player, amount). Damage adds its amount,
@@ -550,6 +589,14 @@ pub struct CombatExt {
     /// credit, loot) goes to the tagger and their party, not to whoever
     /// lands the last blow. Cleared when the mob evades.
     pub tagger: Option<EntityId>,
+    /// A named rare: the relic it may give up (see `crate::crafts`).
+    pub relic: Option<&'static str>,
+    /// In a dungeon: the last spot that was inside its walls.
+    pub held: Vec2,
+    /// The hall this player was last told it is in.
+    pub visit: Option<crate::dungeons::Visit>,
+    /// Sitting down to rest: mends faster until a step or a blow.
+    pub sitting: bool,
 }
 
 /// Chance a melee blow misses (player or mob), when `World::rolls` is on.
@@ -652,11 +699,12 @@ pub struct Entity {
 
 impl Entity {
     pub fn to_state(&self) -> EntityState {
+        let at = crate::dungeons::local(self.pos);
         EntityState {
             id: self.id,
             kind: self.kind,
-            x: self.pos.x,
-            y: self.pos.y,
+            x: at.x,
+            y: at.y,
             rot: self.rot,
             health: self.health,
             max_health: self.max_health,
@@ -707,6 +755,14 @@ pub struct Zone {
     /// Replacements waiting to come back at their home spot, as
     /// (due tick, entity). Not in `entities` or the grid until due.
     pub respawns: Vec<(u64, Entity)>,
+    /// The Omen walking this act, if one has risen (`crate::omens`).
+    pub omen: Option<crate::omens::Rising>,
+    /// Party loot being rolled for (`crate::lootroll`).
+    pub rolls: Vec<crate::lootroll::Open>,
+    /// Dungeon halls open in this act (`crate::dungeons`).
+    pub halls: Vec<crate::dungeons::Live>,
+    /// Blows landed by the ground itself: (who, how hard, whose doing).
+    pub blasts: Vec<(EntityId, i32, EntityId)>,
 }
 
 impl Zone {
@@ -736,6 +792,14 @@ impl Zone {
         }
     }
 
+    pub(crate) fn insert(&mut self, id: EntityId, e: Entity) {
+        self.insert_entity(id, e);
+    }
+
+    pub(crate) fn remove(&mut self, id: &EntityId) -> Option<Entity> {
+        self.remove_entity(id)
+    }
+
     /// Insert an entity, filing it in the AoI grid.
     fn insert_entity(&mut self, id: EntityId, mut e: Entity) {
         e.cell = aoi::cell_of(e.pos.x, e.pos.y) as u32;
@@ -744,7 +808,7 @@ impl Zone {
     }
 
     /// Remove an entity, unfiling it from the AoI grid.
-    fn remove_entity(&mut self, id: &EntityId) -> Option<Entity> {
+    pub(crate) fn remove_entity(&mut self, id: &EntityId) -> Option<Entity> {
         let e = self.entities.remove(id)?;
         self.grid.remove(*id, e.cell as usize);
         Some(e)
@@ -803,13 +867,15 @@ pub struct World {
     /// Dev override of the day clock (C14); None = wall clock.
     pub time_override: Option<f32>,
     pub zones: HashMap<Act, Zone>,
-    next_id: EntityId,
+    pub(crate) next_id: EntityId,
     rng: Rng,
     /// Party id by owner conn id (P1) — ephemeral shared-credit groups.
-    party_of: HashMap<u64, u64>,
+    pub(crate) party_of: HashMap<u64, u64>,
     /// Random combat rolls (crits, misses). Off by default so tests stay
     /// exact; the server and the solo driver turn it on.
     pub rolls: bool,
+    /// Events raised between ticks (an elixir drunk), sent with the next.
+    pending: Vec<SimEvent>,
 }
 
 /// Something that happened this tick and needs to be reported outside the sim
@@ -834,6 +900,14 @@ pub enum SimEvent {
     CombatText { act: Act, src: EntityId, dst: EntityId, amount: i32, flags: u8, src_owner: Option<u64>, dst_owner: Option<u64> },
     /// The auras on `entity` changed (applied, refreshed or expired).
     AurasChanged { act: Act, entity: EntityId },
+    /// News for everyone in an act, or everyone everywhere (`act: None`).
+    Announce { act: Option<Act>, text: String },
+    /// A party member is asked to roll for a drop; `secs` 0 closes it.
+    LootRoll { owner: u64, id: u32, item: String, secs: u32 },
+    /// A circle on a dungeon's floor (hall coordinates; see `dungeons`).
+    Telegraph { owner: u64, x: f32, y: f32, r: f32, secs: f32, kind: u8 },
+    /// A player went into a hall, came out, or a boss in it fell.
+    Instance { owner: u64, visit: Option<crate::dungeons::Visit> },
 }
 
 impl World {
@@ -847,6 +921,7 @@ impl World {
             gold_sunk: 0,
             time_override: None,
             rolls: false,
+            pending: Vec::new(),
         };
         for act in Act::ALL {
             let mut zone = Zone {
@@ -856,6 +931,10 @@ impl World {
                 entry: Vec2::ZERO,
                 grid: AoiGrid::new(),
                 respawns: Vec::new(),
+                omen: None,
+                rolls: Vec::new(),
+                halls: Vec::new(),
+                blasts: Vec::new(),
             };
             w.populate_zone(&mut zone);
             w.zones.insert(act, zone);
@@ -1053,6 +1132,28 @@ impl World {
         boss.aggro_range = 300.0;
         zone.entities.insert(id, boss);
         crate::questgen::seed_camps(zone, &mut self.next_id); // beta-server-track hook (B05)
+        // v0.13: gathering nodes and named rares, laid out from their own
+        // random stream so nothing above moves.
+        crate::crafts::seed_nodes(zone, &mut self.next_id);
+        crate::crafts::seed_rares(zone, &mut self.next_id);
+        // v0.12: camps, nodes and wildlife were laid out before the towns;
+        // anything that landed inside a building moves to clear ground (and
+        // keeps that spot as its home, so respawns land there too).
+        let homes: Vec<(Option<String>, Vec2)> = zone.entities.values().map(|e| (e.tag.clone(), e.pos)).collect();
+        for e in zone.entities.values_mut() {
+            if e.kind != EntityKind::Player && crate::buildings::blocked(act, e.pos, 9.0) {
+                // Lean toward the rest of its camp (same tag within 260).
+                let mates: Vec<Vec2> = homes
+                    .iter()
+                    .filter(|(t, p)| *t == e.tag && p.distance(e.pos) < 260.0 && *p != e.pos)
+                    .map(|(_, p)| *p)
+                    .collect();
+                let prefer = if mates.is_empty() { e.pos } else { mates.iter().copied().sum::<Vec2>() / mates.len() as f32 };
+                e.pos = crate::buildings::free_spot_toward(act, e.pos, 9.0, prefer);
+                e.origin = e.pos;
+                e.wander_target = e.pos;
+            }
+        }
         // File every boot entity in the AoI grid now that the zone is populated.
         zone.rebuild_grid();
     }
@@ -1140,10 +1241,16 @@ impl World {
     /// Advance every zone one tick. Returns per-tick events keyed by owner
     /// connection so the caller can notify the right players.
     pub fn step(&mut self) -> Vec<SimEvent> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.pending);
         let acts: Vec<Act> = self.zones.keys().copied().collect();
         for act in acts {
             self.step_zone(act, &mut events);
+            if let Some(z) = self.zones.get_mut(&act) {
+                crate::omens::tick(z, &mut self.next_id, &mut events);
+                crate::lootroll::tick(z, &mut self.rng, &mut events);
+                crate::dungeons::tick(z, &mut self.next_id, &mut self.rng, &mut events);
+                crate::deeds::tick(z, &mut events);
+            }
         }
         events
     }
@@ -1156,6 +1263,24 @@ impl World {
         if let Some(e) = z.entities.get_mut(&id) {
             e.cx.target = target;
         }
+    }
+
+    /// Who the target of `id` is busy with: (that entity, its name, health
+    /// 0..1, whether it is a foe of players).
+    pub fn target_of_target(&self, act: Act, id: EntityId) -> Option<(EntityId, String, f32, bool)> {
+        let z = self.zones.get(&act)?;
+        let t = z.entities.get(&z.entities.get(&id)?.cx.target?)?;
+        if t.health <= 0 {
+            return None;
+        }
+        let who = match t.kind {
+            EntityKind::Enemy if t.state == AiState::Chase => t.cx.chasing?,
+            EntityKind::Player => t.cx.target?,
+            _ => return None,
+        };
+        let w = z.entities.get(&who)?;
+        let name = w.name.clone().or_else(|| w.tag.clone())?;
+        Some((who, name, (w.health.max(0) as f32 / w.max_health.max(1) as f32).min(1.0), w.kind == EntityKind::Enemy))
     }
 
     /// Battleground team while on the field (`None` off it).
@@ -1195,6 +1320,7 @@ impl World {
         zone.tick += 1;
         // Killed / harvested / tamed entities whose delay is up come back home.
         zone.drain_respawns();
+        crate::together::mind_duels(&mut zone.entities, events);
         let sanct = sanctuaries(act);
         let safe = |p: Vec2| sanct.iter().any(|(c, r)| p.distance(*c) < *r);
 
@@ -1250,10 +1376,13 @@ impl World {
 
         // (target_id, damage, attacker_owner_entity_if_player_source)
         // (target, damage, credited player attacker, HIT_* kind, visible source)
-        let mut damage: Vec<(EntityId, i32, Option<EntityId>, u8, EntityId)> = Vec::new();
+        let mut damage: Vec<(EntityId, i32, Option<EntityId>, u8, EntityId)> =
+            zone.blasts.drain(..).map(|(who, n, src)| (who, n, None, HIT_SPELL, src)).collect();
         // Ability effects on (possibly other) entities, applied after the loop.
         let mut aura_q: Vec<(EntityId, Aura)> = Vec::new();
         let mut heal_q: Vec<(EntityId, i32, EntityId)> = Vec::new();
+        // (caster, party, reach, percent of health): the fallen to raise.
+        let mut raise_q: Vec<(EntityId, u64, f32, u32)> = Vec::new();
         let entry = zone.entry;
         let ztick = zone.tick;
 
@@ -1306,6 +1435,17 @@ impl World {
                         if e.dead_timer <= 0.0 {
                             let home = e.sheet.as_ref().and_then(|s| s.home_act);
                             e.health = e.max_health;
+                            // Fallen in a dungeon: up again at its threshold.
+                            if let Some(h) = crate::dungeons::hall_at(&zone.halls, e.pos) {
+                                e.pos = h.threshold();
+                                e.cx.held = e.pos;
+                                e.combat_timer = 0.0;
+                                if let Some(o) = e.owner {
+                                    events.push(SimEvent::Vitals { owner: o });
+                                    events.push(SimEvent::Info { owner: o, text: format!("You wake at the threshold of {}.", h.def.name) });
+                                }
+                                continue;
+                            }
                             e.pos = entry;
                             if let Some(o) = e.owner {
                                 // If home is in another act, main.rs migrates
@@ -1331,17 +1471,11 @@ impl World {
                     }
                     if e.intent.length_squared() > 0.0001 && !st.stunned && !st.rooted {
                         let dir = e.intent.normalize_or_zero();
-                        let mount_mult = if e.mounted {
-                            e.sheet
-                                .as_ref()
-                                .and_then(|s| active_mount(s))
-                                .map(|sp| mount_tier(sp).0)
-                                .unwrap_or(1.6)
-                        } else {
-                            1.0
-                        };
+                        let mount_mult = if e.mounted { e.sheet.as_ref().map_or(1.6, mount_pace) } else { 1.0 };
                         e.pos += dir * (e.speed * fatigue_penalty * mount_mult * st.speed) * DT;
-                        e.pos = e.pos.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                        if crate::dungeons::slot_of(e.pos).is_none() {
+                            e.pos = e.pos.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                        }
                         e.rot = dir.y.atan2(dir.x);
                     }
                     // World-PvP capital zones (C16): standing in an ENEMY
@@ -1403,12 +1537,18 @@ impl World {
                         e.regen_accum -= REGEN_BEAT_SECS;
                     }
                     if let Some(s) = e.sheet.as_mut() {
+                        let calm = e.combat_timer <= 0.0;
+                        if !calm || e.intent != Vec2::ZERO || e.mounted {
+                            e.cx.sitting = false;
+                        }
+                        let rest = REST_PER_BEAT * if e.cx.sitting { SIT_MENDS } else { 1.0 };
                         if beat && e.health < e.max_health {
-                            e.health = (e.health + HEALTH_REGEN_PER_BEAT).min(e.max_health);
+                            let gain = if calm { mend(e.max_health, rest) } else { 1 };
+                            e.health = (e.health + gain).min(e.max_health);
                         }
                         s.health = e.health;
                         if beat && s.mana < s.max_mana {
-                            s.mana = (s.mana + MANA_REGEN_PER_BEAT).min(s.max_mana);
+                            s.mana = (s.mana + mend(s.max_mana, if calm { rest } else { FIGHT_MANA_PER_BEAT })).min(s.max_mana);
                         }
                         if ztick % STAMINA_REGEN_TICKS == 0 && s.stamina < s.max_stamina {
                             s.stamina += 1;
@@ -1423,6 +1563,9 @@ impl World {
                                     events.push(SimEvent::Vitals { owner: o });
                                 }
                             }
+                        }
+                        if ztick % (TICK_HZ * 60) == 0 {
+                            *s.tally.entry("minutes".into()).or_insert(0) += 1;
                         }
                         // Inn: resting near the zone entry banks rested XP.
                         if e.pos.distance(entry) <= INN_RADIUS && s.rested_xp < RESTED_CAP {
@@ -1505,7 +1648,7 @@ impl World {
                         .filter(|(pid, _, ppvp, pduel, pteam)| {
                             *pid != e.id
                                 && !(my_team.is_some() && *pteam == my_team)
-                                && (e.duel_with == Some(*pid) && *pduel == Some(e.id)
+                                && (e.duel_with == Some(*pid) && *pduel == Some(e.id) && e.cx.duel_wait <= 0.0
                                     || (my_pvp && *ppvp))
                         })
                         .map(|(pid, ppos, _, _, _)| (*pid, *ppos))
@@ -1745,6 +1888,11 @@ impl World {
                                             heal_q.push((*t, amount, src));
                                         }
                                     }
+                                    Fx::Raise(p) => {
+                                        if let Some(party) = my_party {
+                                            raise_q.push((e.id, party, ab.range, p));
+                                        }
+                                    }
                                     Fx::Hot { heal, secs } => {
                                         aura(&friends, AuraKind::Hot, secs, (heal as f32 * heal_m * lvl_mult).round().max(1.0))
                                     }
@@ -1847,9 +1995,12 @@ impl World {
                     let nearest = taunter.or(provoker).or_else(|| nearest_of(&hunted, e.pos));
                     // Static quest objects (speed 0) never leash or evade.
                     let mobile = e.speed > 0.0;
-                    let leashed = mobile && e.pos.distance(e.origin) > LEASH_RANGE;
+                    let hall = crate::dungeons::hall_at(&zone.halls, e.pos);
+                    let leashed = mobile && hall.map_or_else(|| e.pos.distance(e.origin) > LEASH_RANGE, |h| h.strayed(e));
+                    // Walls hide you until you have been noticed.
+                    let sees = |p: Vec2| hall.is_none_or(|h| h.sees(epos, p));
                     let was_chasing = e.state == AiState::Chase;
-                    let engage = nearest.filter(|(_, _, d)| taunted || *d <= e.aggro_range);
+                    let engage = nearest.filter(|(_, p, d)| taunted || (*d <= e.aggro_range && sees(*p)));
                     match engage {
                         // Lost the target (it died, outran us or stepped
                         // into a sanctuary) or ran too far from home: evade.
@@ -1870,7 +2021,8 @@ impl World {
                             let ranged = e.tag.as_deref().is_some_and(caster_tag);
                             let reach_d = if ranged { CASTER_RANGE } else { ENEMY_MELEE_RANGE };
                             let to = ppos - e.pos;
-                            if dist > reach_d {
+                            if dist > reach_d || !sees(ppos) {
+                                let to = hall.map_or(to, |h| h.toward(e.pos, ppos) - e.pos);
                                 let dir = to.normalize_or_zero();
                                 e.pos += dir * e.speed * CHASE_SPEED_MULT * move_mult * DT;
                                 e.rot = dir.y.atan2(dir.x);
@@ -1969,6 +2121,33 @@ impl World {
             }
         }
 
+        // Buildings (v0.12): villages, outposts and walled capitals are solid
+        // for players, mobs and wildlife (`buildings.rs`). Evading mobs walk
+        // home straight through so one can never wedge itself while immune.
+        // A camp laid out before the towns existed gets its home moved to
+        // the nearest clear ground the first time a mob is pushed.
+        const BODY_RADIUS: f32 = 9.0;
+        for e in zone.entities.values_mut() {
+            let mover = matches!(e.kind, EntityKind::Player | EntityKind::Enemy | EntityKind::Wildlife);
+            if !mover || e.health <= 0 || e.state == AiState::Return {
+                continue;
+            }
+            if let Some(h) = crate::dungeons::hall_at(&zone.halls, e.pos) {
+                let from = if crate::dungeons::slot_of(e.cx.held).is_some() { e.cx.held } else { e.pos };
+                e.pos = h.hold(from, e.pos);
+                e.cx.held = e.pos;
+                continue;
+            }
+            let out = crate::buildings::push_out(act, e.pos, BODY_RADIUS);
+            if out != e.pos {
+                e.pos = out.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                if e.kind != EntityKind::Player && crate::buildings::blocked(act, e.origin, BODY_RADIUS) {
+                    e.origin = crate::buildings::free_spot(act, e.origin, BODY_RADIUS);
+                    e.wander_target = e.origin;
+                }
+            }
+        }
+
         // Battleground v1 (P6): holding ground inside an enemy capital zone
         // while PvP-flagged earns honor every 60 seconds.
         if zone.tick % (TICK_HZ as u64 * 60) == 0 {
@@ -2009,6 +2188,11 @@ impl World {
             if matches!(aura.kind, AuraKind::Stun | AuraKind::Root) && cc_immune(t) {
                 continue;
             }
+            // A dungeon boss shakes off a stun quickly.
+            let mut aura = aura;
+            if aura.kind == AuraKind::Stun && t.tag.as_deref().is_some_and(|k| crate::dungeons::boss(k).is_some()) {
+                aura.left = aura.left.min(1.5);
+            }
             // Destructible objects have no will to bend.
             if aura.kind == AuraKind::Taunt && t.damage == 0 {
                 continue;
@@ -2036,6 +2220,25 @@ impl World {
         // Heals: floating text for both owners, and half the healed amount
         // as threat on every mob already fighting the healed player.
         let mut heal_threat: Vec<(EntityId, EntityId, f32)> = Vec::new();
+        for (src, party, reach, pct) in raise_q {
+            let Some((at, who)) = zone.entities.get(&src).map(|e| (e.pos, e.name.clone().unwrap_or_default())) else { continue };
+            for t in zone.entities.values_mut() {
+                let mate = t.kind == EntityKind::Player && t.owner.is_some_and(|o| party_of.get(&o) == Some(&party));
+                if !mate || t.health > 0 || t.cx.bg_team.is_some() || t.pos.distance(at) > reach {
+                    continue;
+                }
+                t.health = (t.max_health * pct as i32 / 100).max(1);
+                t.dead_timer = 0.0;
+                t.intent = Vec2::ZERO;
+                if let Some(s) = t.sheet.as_mut() {
+                    s.health = t.health;
+                }
+                if let Some(o) = t.owner {
+                    events.push(SimEvent::Vitals { owner: o });
+                    events.push(SimEvent::Info { owner: o, text: format!("{who} calls you back to your feet.") });
+                }
+            }
+        }
         for (tid, amount, src) in heal_q {
             let src_owner = zone.entities.get(&src).and_then(|e| e.owner);
             let Some(t) = zone.entities.get_mut(&tid) else { continue };
@@ -2213,7 +2416,13 @@ impl World {
                                 continue;
                             }
                         }
-                        t.dead_timer = RESPAWN_SECS;
+                        // With a companion near who might raise them, the
+                        // fallen lie longer; releasing is always open.
+                        let party = t.owner.and_then(|o| party_of.get(&o).copied());
+                        let helped = party.is_some()
+                            && t.cx.bg_team.is_none()
+                            && allies.iter().any(|(aid, apos, p, _, _)| *aid != target && *p == party && apos.distance(t.pos) <= RAISE_RANGE);
+                        t.dead_timer = if helped { RAISE_SECS } else { RESPAWN_SECS };
                         crate::durability::on_death(t); // beta-server-track hook (B06)
                     }
                     events.push(SimEvent::Combat {
@@ -2268,9 +2477,12 @@ impl World {
                 Some(t) if t.kind == EntityKind::Player => {
                     // World-PvP kill: victim respawns via dead_timer; killer
                     // gets a notice but no XP (no farming players for levels).
-                    if let Some(att) = attacker_ent.and_then(|a| zone.entities.get(&a)) {
+                    if let Some(att) = attacker_ent.and_then(|a| zone.entities.get_mut(&a)) {
                         if let Some(o) = att.owner {
                             events.push(SimEvent::Info { owner: o, text: "Honorable kill!".into() });
+                        }
+                        if let Some(s) = att.sheet.as_mut() {
+                            *s.tally.entry("honor_kills".into()).or_insert(0) += 1;
                         }
                     }
                     continue;
@@ -2284,10 +2496,23 @@ impl World {
             // boss stats), back at the dead one's home spot after a delay.
             // It used to appear at once at a random point anywhere in the
             // zone, which emptied every camp players cleared for good.
-            let nid = self_next_id(&mut next_id);
-            let (d0, d1) = if is_boss(&gone) { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
-            let delay = rng.range(d0, d1);
-            zone.queue_respawn(&gone, nid, delay);
+            // An Omen does not come back until the next is due, and pays
+            // everyone who fought it in its own way.
+            if zone.omen.is_some_and(|o| o.id == target_id) {
+                zone.omen = None;
+                let roll = rng.range(0.0, 1.0);
+                crate::omens::reward(zone, &gone, roll, events);
+                continue;
+            }
+            let boss = is_boss(&gone);
+            let hall_boss = etag.as_deref().and_then(crate::dungeons::boss);
+            // What falls in a dungeon stays down until the hall is new.
+            if crate::dungeons::slot_of(gone.pos).is_none() {
+                let nid = self_next_id(&mut next_id);
+                let (d0, d1) = if boss { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
+                let delay = rng.range(d0, d1);
+                zone.queue_respawn(&gone, nid, delay);
+            }
             let (reward_item, xp) = match kind {
                 EntityKind::Enemy => {
                     let tag = etag.as_deref().unwrap_or("serpent");
@@ -2304,6 +2529,8 @@ impl World {
                     } else if let Some(res) = tag.strip_suffix("_dweller") {
                         // Cave mini-boss (C09): guaranteed crafting-rare drop.
                         (res.to_string(), xp_value)
+                    } else if hall_boss.is_some() {
+                        (crate::dungeons::boss_material(act).to_string(), xp_value)
                     } else if tag.ends_with("_alpha") {
                         // The act boss drops a rare.
                         ("thick_hide".to_string(), xp_value)
@@ -2313,7 +2540,9 @@ impl World {
                 }
                 EntityKind::Resource => {
                     let tag = etag.as_deref().unwrap_or("tree");
-                    if let Some(res) = tag.strip_prefix("ore_") {
+                    if let Some((item, _, _)) = crate::crafts::harvest(act, tag, 0, 1.0, 1.0) {
+                        (item.to_string(), 0)
+                    } else if let Some(res) = tag.strip_prefix("ore_") {
                         // Cave ore (C09).
                         (res.to_string(), 0)
                     } else {
@@ -2327,9 +2556,23 @@ impl World {
             // CP-08: gear - alphas and Dwellers always, other living foes now and then.
             let gear_drop = if kind == EntityKind::Enemy {
                 let (r1, r2) = (rng.range(0.0, 1.0), rng.range(0.0, 1.0));
-                crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+                let relic = gone.cx.relic.filter(|_| r1 < crate::crafts::RELIC_CHANCE);
+                // A dungeon boss always leaves one of its two.
+                let relic = relic.or(hall_boss.map(|b| b.relics[usize::from(r2 >= 0.5)]));
+                relic.or_else(|| {
+                    // A named rare without its relic leaves a rare piece.
+                    let r1 = if gone.cx.relic.is_some() { 0.0 } else { r1 };
+                    crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+                })
             } else {
                 None
+            };
+            // v0.13: hides, cloth, meat and essences for the crafts.
+            let (sr, hr) = ([rng.range(0.0, 1.0), rng.range(0.0, 1.0), rng.range(0.0, 1.0)], (rng.range(0.0, 1.0), rng.range(0.0, 1.0)));
+            let side = if kind == EntityKind::Enemy && gone.speed > 0.0 {
+                crate::crafts::side_drops(act, etag.as_deref().unwrap_or(""), boss, sr)
+            } else {
+                Vec::new()
             };
             // Award xp + loot. Party members (P1) within PARTY_SHARE_RANGE
             // of the killer split the XP evenly and all gain quest credit;
@@ -2385,6 +2628,15 @@ impl World {
             let purse = 2 + tier * 2;
             let n_credit = credited.len().max(1) as u32;
             let (coin_each, coin_rest) = (purse / n_credit, purse % n_credit);
+            // Two or more to share it: the piece is rolled for instead.
+            let gear_drop = match gear_drop {
+                Some(g) if credited.len() > 1 => {
+                    crate::lootroll::open(zone, g, &credited, events);
+                    None
+                }
+                g => g,
+            };
+            let shared = credited.len() > 1;
             for (owner_ent, is_killer) in recipients {
                 let is_looter = Some(owner_ent) == looter;
                 if let Some(p) = zone.entities.get_mut(&owner_ent) {
@@ -2403,6 +2655,20 @@ impl World {
                             });
                         }
                         if let Some(s) = p.sheet.as_mut() {
+                            if kind == EntityKind::Enemy {
+                                let mut up = |k: String| *s.tally.entry(k).or_insert(0) += 1;
+                                up("kills".into());
+                                up(format!("kills_{}", act.as_str()));
+                                if shared {
+                                    up("shared_kills".into());
+                                }
+                                if boss {
+                                    up("bosses".into());
+                                }
+                                if let Some(r) = gone.cx.relic {
+                                    up(crate::deeds::rare_key(r));
+                                }
+                            }
                             match kind {
                                 // Enemy kills pay coin to everyone credited
                                 // (split) and rep to the tagger.
@@ -2435,8 +2701,8 @@ impl World {
                                 }
                                 // Harvesting levels the matching profession.
                                 EntityKind::Resource if is_killer => {
-                                    let is_ore = etag.as_deref().is_some_and(|t| t.starts_with("ore_"));
-                                    let prof = if reward_item == "stone" || is_ore { "mining" } else { "woodcutting" };
+                                    let prof = crate::crafts::node_skill(etag.as_deref().unwrap_or("tree"));
+                                    *s.tally.entry("harvests".into()).or_insert(0) += 1;
                                     let skill = s.professions.entry(prof.to_string()).or_insert(0);
                                     if *skill < PROFESSION_CAP {
                                         *skill += 1;
@@ -2510,8 +2776,25 @@ impl World {
                             // The drop goes to this kill's looter.
                             if is_looter {
                                 // Cave ore nodes yield double (C09).
-                                let yield_n = if kind == EntityKind::Resource
+                                let mut yield_n = if kind == EntityKind::Resource
                                     && etag.as_deref().is_some_and(|t| t.starts_with("ore_")) { 2 } else { 1 };
+                                let mut reward_item = reward_item.clone();
+                                let mut extras: Vec<&'static str> = Vec::new();
+                                if kind == EntityKind::Resource {
+                                    let tag = etag.as_deref().unwrap_or("tree");
+                                    let skill = crate::crafts::skill_of(s, crate::crafts::node_skill(tag));
+                                    if let Some((item, n, find)) = crate::crafts::harvest(act, tag, skill, hr.0, hr.1) {
+                                        (reward_item, yield_n) = (item.to_string(), n);
+                                        extras.extend(find);
+                                    }
+                                }
+                                for (item, teaches) in &side {
+                                    if let Some(t) = teaches {
+                                        let v = s.professions.entry(t.to_string()).or_insert(0);
+                                        *v = (*v + 1).min(PROFESSION_CAP);
+                                    }
+                                    extras.push(item);
+                                }
                                 let mut got = 0;
                                 for _ in 0..yield_n {
                                     if s.inventory.len() < inv_cap(s) {
@@ -2525,7 +2808,7 @@ impl World {
                                 } else {
                                     events.push(SimEvent::Info { owner: o, text: bags_full_text(&reward_item) });
                                 }
-                                if let Some(g) = gear_drop {
+                                for g in extras.into_iter().chain(gear_drop) {
                                     if s.inventory.len() < inv_cap(s) {
                                         s.inventory.push(g.to_string());
                                         events.push(SimEvent::Loot { owner: o, item: g.to_string() });
@@ -2572,9 +2855,59 @@ impl World {
     pub fn set_intent(&mut self, act: Act, id: EntityId, dir: Vec2) {
         if let Some(z) = self.zones.get_mut(&act) {
             if let Some(e) = z.entities.get_mut(&id) {
-                e.intent = dir;
+                e.intent = if dir.is_finite() {
+                    dir.clamp(Vec2::splat(-1.0e4), Vec2::splat(1.0e4))
+                } else {
+                    Vec2::ZERO
+                };
             }
         }
+    }
+
+    /// Sit down and rest. Refused in a fight, in the saddle or on the move.
+    pub fn sit(&mut self, act: Act, id: EntityId) -> Result<(), String> {
+        let e = self.entity_mut(act, id).ok_or("no such player")?;
+        if e.health <= 0 || e.combat_timer > 0.0 {
+            return Err("You cannot rest in the middle of a fight.".into());
+        }
+        if e.mounted {
+            return Err("Climb down first.".into());
+        }
+        e.intent = Vec2::ZERO;
+        e.cx.sitting = true;
+        Ok(())
+    }
+
+    /// The foe a player has selected, while it lives.
+    pub fn target_of(&self, act: Act, id: EntityId) -> Option<EntityId> {
+        let z = self.zones.get(&act)?;
+        let t = z.entities.get(&id)?.cx.target?;
+        z.entities.get(&t).filter(|e| e.health > 0).map(|_| t)
+    }
+
+    /// What another player sees when they look `id` over.
+    pub fn inspect(&self, act: Act, id: EntityId) -> Option<antediluvia_protocol::Inspected> {
+        let s = self.sheet_of(act, id)?;
+        let mut gear: Vec<(String, String)> = s.equipment.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        gear.sort();
+        Some(antediluvia_protocol::Inspected {
+            name: s.name.clone(),
+            title: s.title.clone(),
+            level: s.level,
+            class: s.class.map(|c| c.as_str().to_string()),
+            faction: s.faction.clone(),
+            guild: s.guild.clone(),
+            max_health: s.max_health,
+            gear,
+            deeds: s.deeds.len() as u32,
+            points: crate::deeds::points(s),
+        })
+    }
+
+    /// A throw of the dice, 1 to `max`.
+    pub fn dice(&mut self, max: u32) -> u32 {
+        let max = max.clamp(2, 10_000);
+        (self.rng.range(1.0, max as f32 + 1.0) as u32).clamp(1, max)
     }
 
     pub fn queue_attack(&mut self, act: Act, id: EntityId) {
@@ -2591,11 +2924,11 @@ impl World {
         }
     }
 
-    fn entity_mut(&mut self, act: Act, id: EntityId) -> Option<&mut Entity> {
+    pub(crate) fn entity_mut(&mut self, act: Act, id: EntityId) -> Option<&mut Entity> {
         self.zones.get_mut(&act)?.entities.get_mut(&id)
     }
 
-    fn sheet_mut(&mut self, act: Act, id: EntityId) -> Option<&mut CharacterSheet> {
+    pub(crate) fn sheet_mut(&mut self, act: Act, id: EntityId) -> Option<&mut CharacterSheet> {
         self.entity_mut(act, id)?.sheet.as_mut()
     }
 
@@ -2651,6 +2984,9 @@ impl World {
 
     /// Craft a recipe: checks profession skill, consumes inputs, adds output.
     pub fn craft(&mut self, act: Act, id: EntityId, recipe: &str) -> Result<String, String> {
+        if let Some(r) = crate::crafts::recipe(recipe) {
+            return crate::crafts::craft(self.sheet_mut(act, id).ok_or("no sheet")?, r);
+        }
         let r = RECIPES.iter().find(|r| r.id == recipe).ok_or("Unknown recipe.")?;
         let s = self.sheet_mut(act, id).ok_or("no sheet")?;
         if let Some((prof, min)) = r.needs {
@@ -2672,7 +3008,13 @@ impl World {
             }
         }
         s.inventory.push(r.output.to_string());
-        Ok(format!("You craft a {}.", r.output))
+        *s.tally.entry("crafted".into()).or_insert(0) += 1;
+        Ok(format!("You craft a {}.", crate::questgen::pretty(r.output)))
+    }
+
+    /// Wear an earned title (`ClientMsg::SetTitle`; empty for none).
+    pub fn set_title(&mut self, act: Act, id: EntityId, title: &str) -> Result<String, String> {
+        crate::deeds::set_title(self.sheet_mut(act, id).ok_or("no sheet")?, title)
     }
 
     /// Use a consumable from the inventory.
@@ -2687,6 +3029,13 @@ impl World {
                 .iter()
                 .position(|i| i == item)
                 .ok_or("You don't have that.")?;
+            if let Some(it) = crate::crafts::item(item).filter(|i| i.consumable()) {
+                let r = crate::crafts::use_consumable(e, idx, it);
+                if r.is_ok() && it.aura.is_some() {
+                    self.pending.push(SimEvent::AurasChanged { act, entity: id });
+                }
+                return r;
+            }
             let mut moved = false;
             let result = match item {
                 "bread" => {
@@ -2980,6 +3329,9 @@ impl World {
         if e.mounted {
             e.mounted = false;
             return Ok("You dismount.".into());
+        }
+        if crate::dungeons::slot_of(e.pos).is_some() {
+            return Err("There is no room to ride in here.".into());
         }
         let s = e.sheet.as_ref().ok_or("no sheet")?;
         let species = active_mount(s).map(str::to_string);
@@ -3317,6 +3669,7 @@ impl World {
         };
         s.inventory.remove(idx);
         s.gold += price;
+        crate::together::remember_sale(s, item, price);
         self.gold_minted += price as u64;
         Ok(format!("Sold {item} for {price}g."))
     }
@@ -3369,6 +3722,14 @@ impl World {
 
     pub fn dev_teleport(&mut self, act: Act, id: EntityId, x: f32, y: f32) -> String {
         let b = antediluvia_protocol::WORLD_BOUNDS - 10.0;
+        // Inside a dungeon, coordinates are the hall's own.
+        if let Some(z) = self.zones.get_mut(&act) {
+            if let Some(at) = z.entities.get(&id).and_then(|e| crate::dungeons::hall_at(&z.halls, e.pos)).map(|h| h.at(Vec2::new(x, y))) {
+                let e = z.entities.get_mut(&id).unwrap();
+                (e.pos, e.cx.held) = (at, at);
+                return format!("[dev] teleported to {x:.0} {y:.0} in the hall");
+            }
+        }
         let found = match self.entity_mut(act, id) {
             Some(e) => {
                 e.pos = Vec2::new(x.clamp(-b, b), y.clamp(-b, b));
@@ -3491,8 +3852,15 @@ impl World {
         if !z.entities.contains_key(&a) || !z.entities.contains_key(&b) {
             return false;
         }
-        z.entities.get_mut(&a).unwrap().duel_with = Some(b);
-        z.entities.get_mut(&b).unwrap().duel_with = Some(a);
+        // One duel at a time: a third person cannot cut in.
+        if [a, b].iter().any(|i| z.entities[i].duel_with.is_some()) || a == b {
+            return false;
+        }
+        for (me, them) in [(a, b), (b, a)] {
+            let e = z.entities.get_mut(&me).unwrap();
+            e.duel_with = Some(them);
+            e.cx.duel_wait = crate::together::DUEL_WAIT;
+        }
         true
     }
 
@@ -3563,8 +3931,9 @@ impl World {
     pub fn player_sheet(&self, act: Act, id: EntityId) -> Option<CharacterSheet> {
         let e = self.zones.get(&act)?.entities.get(&id)?;
         let mut s = e.sheet.clone()?;
-        s.x = e.pos.x;
-        s.y = e.pos.y;
+        let at = crate::dungeons::saved_at(&self.zones[&act].halls, act, e.pos);
+        s.x = at.x;
+        s.y = at.y;
         s.act = act;
         s.health = e.health;
         Some(s)
@@ -3573,6 +3942,11 @@ impl World {
     pub fn zone_snapshot(&self, act: Act) -> (u64, Vec<EntityState>) {
         let z = &self.zones[&act];
         (z.tick, z.entities.values().map(|e| e.to_state()).collect())
+    }
+
+    /// Everything on the map (`None`) or in one dungeon hall.
+    pub fn ids_in_slot(&self, act: Act, slot: Option<usize>) -> std::collections::HashSet<EntityId> {
+        self.zones.get(&act).map(|z| z.entities.values().filter(|e| crate::dungeons::slot_of(e.pos) == slot).map(|e| e.id).collect()).unwrap_or_default()
     }
 
     /// A player's current position (for area-of-interest culling).
@@ -3702,6 +4076,7 @@ fn respawn_of(gone: &Entity, id: EntityId) -> Entity {
     e.speed = gone.speed;
     e.aggro_range = gone.aggro_range;
     e.patrol_radius = gone.patrol_radius;
+    e.cx.relic = gone.cx.relic;
     if gone.speed <= 0.0 {
         e.state = AiState::Static;
     }
@@ -4053,7 +4428,7 @@ fn nearest_of(players: &[(EntityId, Vec2)], from: Vec2) -> Option<(EntityId, Vec
 
 /// Grant xp, applying level-ups. Rested XP (banked at inns) doubles kill XP
 /// until the bank runs out, WoW-style. Returns true if the player leveled.
-fn award_xp(p: &mut Entity, xp: u32) -> bool {
+pub(crate) fn award_xp(p: &mut Entity, xp: u32) -> bool {
     let Some(s) = p.sheet.as_mut() else { return false };
     crate::progression::migrate_sheet(s); // before adding: it clamps xp
     let rested_bonus = xp.min(s.rested_xp);
@@ -4095,6 +4470,10 @@ mod sanctuary_tests;
 #[cfg(test)]
 #[path = "content_tests.rs"]
 mod content_tests;
+
+#[cfg(test)]
+#[path = "systems_tests.rs"]
+mod systems_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4243,6 +4622,7 @@ mod tests {
                 // hands its rare to the whole party by design (P5), which
                 // is not what this test measures.
                 .find(|e| e.kind == EntityKind::Enemy
+                    && !is_boss(e)
                     && crate::caves::caves_for_act(Act::Eden).all(|c| Vec2::new(c.x, c.y).distance(e.pos) > 600.0))
                 .expect("eden has enemies");
             e.pos
@@ -5312,7 +5692,7 @@ mod tests {
                 .unwrap();
             (e.pos, e.tag.clone().unwrap())
         };
-        let prof = if tag == "rock" || tag.starts_with("ore_") { "mining" } else { "woodcutting" };
+        let prof = crate::crafts::node_skill(&tag);
         let pid = spawn_at(&mut w, 1, "Gatherer", res_pos.x - 12.0, res_pos.y);
         w.queue_attack(Act::Eden, pid);
         w.step();
@@ -5500,34 +5880,26 @@ mod tests {
         assert_eq!(pb, Vec2::new(1040.0, 1000.0), "B was never displaced");
     }
 
-    /// Kill one enemy whose tag starts with `tag` using an existing player.
-    fn kill_one_tagged_with(w: &mut World, pid: EntityId, tag: &str) -> CharacterSheet {
-        let (tid, tpos) = {
-            let z = &w.zones[&Act::Eden];
-            let e = z.entities.values()
-                .find(|e| e.kind == EntityKind::Enemy
-                    && e.tag.as_deref().is_some_and(|t| t.starts_with(tag)))
-                .unwrap();
-            (e.id, e.pos)
-        };
-        {
-            let z = w.zones.get_mut(&Act::Eden).unwrap();
-            z.entities.get_mut(&tid).unwrap().health = 1;
-            let p = z.entities.get_mut(&pid).unwrap();
-            p.pos = tpos + Vec2::new(-12.0, 0.0);
-            if let Some(s) = p.sheet.as_mut() { s.health = 4000; s.max_health = 4000; }
-            p.health = 4000; p.max_health = 4000;
-        }
-        for _ in 0..30 {
-            w.queue_attack(Act::Eden, pid);
+    #[test]
+    fn set_intent_sanitizes_non_finite_and_extreme_vectors() {
+        let mut w = World::new(42);
+        let pid = w.spawn_player(1, new_character("SanitizeHero"));
+        // NaN and +/-Infinity must be coerced to zero, never poisoning position.
+        for bad in [
+            Vec2::new(f32::NAN, 1.0),
+            Vec2::new(1.0, f32::INFINITY),
+            Vec2::new(f32::NEG_INFINITY, f32::NAN),
+        ] {
+            w.set_intent(Act::Eden, pid, bad);
             w.step();
-            let s = w.player_sheet(Act::Eden, pid).unwrap();
-            if !s.reputation.is_empty() || s.faction.is_none() {
-                return s;
-            }
-            // retarget in case the weakened mob wandered or another died first
+            let pos = w.zones[&Act::Eden].entities[&pid].pos;
+            assert!(pos.x.is_finite() && pos.y.is_finite(), "non-finite pos after {bad:?}: {pos:?}");
         }
-        w.player_sheet(Act::Eden, pid).unwrap()
+        // Extreme finite vector (1e38) must be clamped so length() never overflows to Inf -> NaN.
+        w.set_intent(Act::Eden, pid, Vec2::new(1e38, -1e38));
+        w.step();
+        let pos = w.zones[&Act::Eden].entities[&pid].pos;
+        assert!(pos.x.is_finite() && pos.y.is_finite(), "non-finite pos after 1e38: {pos:?}");
     }
 }
 
@@ -5589,6 +5961,10 @@ pub fn new_character_with(
         quests: std::collections::BTreeMap::new(),
         quests_done: Vec::new(),
         durability: Default::default(), // beta-server-track (B06)
+        tally: Default::default(),
+        deeds: Vec::new(),
+        title: None,
+        sold: Vec::new(),
     }
 }
 
@@ -5603,4 +5979,8 @@ impl World {
 
 pub(crate) fn st_make_enemy(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
     make_enemy(id, pos, tag, act)
+}
+
+pub(crate) fn st_make_resource(id: EntityId, pos: Vec2, tag: &str) -> Entity {
+    make_resource(id, pos, tag)
 }

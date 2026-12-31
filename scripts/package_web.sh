@@ -22,7 +22,12 @@ TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$TARGET_DIR"
 OUT="$TARGET_DIR/antediluvia-web-$STAMP.tar.gz"
 # No macOS metadata (._ AppleDouble files) in the archive.
-COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT" --format ustar --uid 0 --gid 0 -C "$DIST" .
+# bsdtar (macOS) takes --uid/--gid; GNU tar (Linux builders) --owner/--group.
+if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  tar --no-xattrs -czf "$OUT" --format ustar --owner 0 --group 0 -C "$DIST" .
+else
+  COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT" --format ustar --uid 0 --gid 0 -C "$DIST" .
+fi
 if command -v shasum >/dev/null 2>&1; then
   SHA=$(shasum -a 256 "$OUT" | cut -d' ' -f1)
 else

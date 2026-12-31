@@ -17,7 +17,7 @@ use crate::world::{item_def, mount_tier, Entity, World, CONSUMABLES, INN_RADIUS,
 use antediluvia_protocol::{Act, CharacterSheet, EntityId, ItemInfo, Rarity};
 
 /// Slots whose items wear. Jewellery, cloaks and mounts never do.
-pub const DURABLE_SLOTS: &[&str] = &["weapon", "chest", "legs", "head", "wrist"];
+pub const DURABLE_SLOTS: &[&str] = &["weapon", "chest", "legs", "head", "wrist", "hands", "feet"];
 /// Share of maximum durability lost by every worn piece on death.
 pub const DEATH_LOSS_PCT: u32 = 10;
 /// One swing in this many (on average) costs the weapon a point.
@@ -42,6 +42,9 @@ pub fn rarity_of(item: &str) -> Rarity {
     // Act gear pools (CP-08): tier 1 Uncommon, tier 2 Rare, at any level.
     if let Some(g) = crate::gear::piece(item) {
         return if g.tier >= 2 { Rarity::Rare } else { Rarity::Uncommon };
+    }
+    if let Some(i) = crate::crafts::item(item) {
+        return crate::crafts::rarity(i);
     }
     if let Some(species) = item.strip_prefix("mount:") {
         return if mount_tier(species).0 >= 1.7 { Rarity::Epic } else { Rarity::Rare };

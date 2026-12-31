@@ -198,6 +198,7 @@ dependencies = [
  "anyhow",
  "futures-util",
  "glam",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

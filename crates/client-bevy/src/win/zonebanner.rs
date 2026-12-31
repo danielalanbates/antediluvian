@@ -19,6 +19,8 @@ pub fn alpha(left: f32) -> f32 {
 
 #[derive(Component)]
 pub(crate) struct ZoneText(u8);
+#[derive(Component)]
+pub(crate) struct ZonePlate;
 
 pub(crate) fn spawn(mut commands: Commands) {
     commands
@@ -29,21 +31,38 @@ pub(crate) fn spawn(mut commands: Commands) {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: Val::Px(2.0),
             ..default()
         })
-        .with_children(|col| {
+        .with_children(|full| {
+            // A dark plate, so the words read over a bright roof or sky.
+            full.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::axes(Val::Px(28.0), Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                BorderRadius::all(Val::Px(10.0)),
+                ZonePlate,
+            ))
+            .with_children(|col| {
             col.spawn((Text::new(""), TextFont { font_size: 40.0, ..default() }, TextColor(GOLD), ZoneText(0)));
             col.spawn((Text::new(""), TextFont { font_size: 17.0, ..default() }, TextColor(TEXT), ZoneText(1)));
+            });
         });
 }
 
-pub(crate) fn update(time: Res<Time>, mut st: ResMut<WinState>, mut q: Query<(&ZoneText, &mut Text, &mut TextColor)>) {
+pub(crate) fn update(time: Res<Time>, mut st: ResMut<WinState>, mut q: Query<(&ZoneText, &mut Text, &mut TextColor)>, mut plate: Query<&mut BackgroundColor, With<ZonePlate>>) {
     let Some(card) = st.zone.as_ref() else {
         for (_, mut t, _) in &mut q {
             if !t.is_empty() {
                 **t = String::new();
             }
+        }
+        for mut b in &mut plate {
+            b.set_if_neq(BackgroundColor(Color::NONE));
         }
         return;
     };
@@ -51,6 +70,9 @@ pub(crate) fn update(time: Res<Time>, mut st: ResMut<WinState>, mut q: Query<(&Z
     let left = card.left - time.delta_secs().min(0.1);
     let a = alpha(left);
     let title = if card.pvp { Color::srgb(0.95, 0.30, 0.25) } else { GOLD };
+    for mut b in &mut plate {
+        b.0 = Color::srgba(0.03, 0.03, 0.05, 0.5 * a);
+    }
     for (which, mut t, mut c) in &mut q {
         let (s, col) = if which.0 == 0 { (&card.name, title) } else { (&card.subtitle, TEXT) };
         if **t != **s {

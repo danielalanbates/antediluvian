@@ -4,13 +4,13 @@
 
 use antediluvia_protocol::{CharacterSheet, ClientMsg};
 use antediluvia_sim::abilities::{class_resource, Resource};
-use antediluvia_sim::{durability, world as simw};
+use antediluvia_sim::{crafts, durability, world as simw};
 use bevy::prelude::*;
 
 use super::{bags, button, card, layout, pretty, row, text, Action, Blocks, Ctx, Tip, BAD, GOLD, GOOD, TEXT, TEXT_DIM};
 
 /// Paperdoll slots, head to hand.
-pub const SLOTS: [&str; 8] = ["head", "neck", "back", "chest", "wrist", "legs", "finger", "weapon"];
+pub const SLOTS: [&str; 10] = ["head", "neck", "back", "chest", "wrist", "hands", "legs", "feet", "finger", "weapon"];
 
 /// Totals granted by worn gear: (melee, spell, health).
 pub fn gear_totals(sheet: &CharacterSheet) -> (i32, i32, i32) {
@@ -56,7 +56,11 @@ pub fn wear_summary(sheet: &CharacterSheet) -> (u32, u32, u32) {
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let s = ctx.sheet;
     let class = s.class.map(|c| pretty(c.as_str())).unwrap_or_else(|| "Classless".into());
-    text(p, format!("{} - level {} {}", s.name, s.level, class), 14.0, TEXT);
+    let name = match s.title.as_deref() {
+        Some(t) => format!("{} {t}", s.name),
+        None => s.name.clone(),
+    };
+    text(p, format!("{name} - level {} {}", s.level, class), 14.0, TEXT);
 
     // ── Paperdoll ──
     card(p, |c| {
@@ -65,7 +69,9 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 Node {
                     flex_direction: FlexDirection::Row,
                     justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
                     column_gap: Val::Px(6.0),
+                    min_height: Val::Px(24.0),
                     ..default()
                 },
                 Interaction::default(),
@@ -76,12 +82,16 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 }),
             ))
             .with_children(|r| {
-                text(r, pretty(slot), 12.0, TEXT_DIM);
+                r.spawn(Node { width: Val::Px(52.0), ..default() }).with_children(|k| text(k, pretty(slot), 12.0, TEXT_DIM));
+                if let Some(item) = s.equipment.get(slot) {
+                    crate::itemicon::spawn(r, item, 24.0);
+                }
                 match s.equipment.get(slot) {
                     Some(item) => {
                         let max = durability::max_durability(item);
                         let cur = durability::current(s, item);
-                        text(r, pretty(item), 12.0, layout::rarity_color(durability::rarity_of(item)));
+                        r.spawn(Node { flex_grow: 1.0, flex_shrink: 1.0, ..default() })
+                            .with_children(|k| text(k, pretty(item), 12.0, layout::rarity_color(durability::rarity_of(item))));
                         let wear = if max == 0 { "-".to_string() } else { format!("{cur}/{max}") };
                         text(r, wear, 12.0, layout::wear_color(cur, max));
                     }
@@ -110,8 +120,25 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         }
     });
 
+    // ── Suits ──
+    let worn = crafts::worn_sets(s);
+    if worn.iter().any(|n| *n > 0) {
+        card(p, |c| {
+            for (k, n) in worn.into_iter().enumerate().filter(|(_, n)| *n > 0) {
+                let set = &crafts::sets()[k];
+                let next = [2, 4, 6].into_iter().find(|x| n < *x);
+                row(c, |r| {
+                    text(r, format!("{} ({n} of 10)", set.name), 12.0, GOOD);
+                    text(r, next.map(|x| format!("next bonus at {x}")).unwrap_or_else(|| "all bonuses".into()), 11.0, TEXT_DIM);
+                });
+            }
+        });
+    }
+
     // ── Numbers ──
     let (melee, spell, hp) = gear_totals(s);
+    let suit = crafts::set_bonus(s);
+    let (melee, spell, hp) = (melee + suit.0, spell + suit.1, hp + suit.2);
     let stamina = s.class.is_some_and(|c| class_resource(c) == Resource::Stamina);
     let pool = if stamina { format!("Stamina {}", s.max_stamina) } else { format!("Mana {}", s.max_mana) };
     card(p, |c| {

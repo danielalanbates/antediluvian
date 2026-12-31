@@ -44,7 +44,7 @@ pub fn lines(i: &BgInfo) -> Vec<String> {
             let mut rows = i.rows.clone();
             rows.sort_by(|a, b| a.team.cmp(&b.team).then(b.caps.cmp(&a.caps)).then(b.kills.cmp(&a.kills)).then(a.name.cmp(&b.name)));
             for r in rows.iter().take(ROWS - 3) {
-                out.push(format!("{} {:<14} {:>2} / {:>2} / {:>2}", if r.team == 0 { "S" } else { "C" }, r.name, r.caps, r.kills, r.deaths));
+                out.push(format!("{}   {} / {} / {}   {}", if r.team == 0 { "S" } else { "C" }, r.caps, r.kills, r.deaths, r.name));
             }
         }
         _ => return out,
@@ -137,7 +137,7 @@ mod tests {
         let l = lines(&info("live"));
         assert_eq!(l[0], "Sethites 2 - 1 Cainites   2:05   relic: Enosh");
         assert!(l[1].contains("Cainites"));
-        assert!(l[2].starts_with("S Enosh"), "Sethites listed first: {l:?}");
+        assert!(l[2].starts_with("S ") && l[2].ends_with("Enosh"), "Sethites listed first: {l:?}");
         assert!(l.last().unwrap().contains("Shieldbearer"));
         let mut e = info("ended");
         e.winner = Some(0);

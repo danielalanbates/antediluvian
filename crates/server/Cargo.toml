@@ -22,3 +22,6 @@ tracing-subscriber = { workspace = true }
 rusqlite = { workspace = true }
 glam = { workspace = true }
 anyhow = { workspace = true }
+# RS256 checks and hashing for Sign in with Apple (already in the lock file
+# through rustls).
+ring = "0.17"

@@ -26,7 +26,7 @@ pub const OUTFIT_FILES: [&str; 4] = [
 ];
 
 /// Skin tones, sRGB. Index 2 is the tone the rigs were painted in.
-pub const SKIN: [(&str, Rgb); 20] = [
+pub const SKIN: [(&str, Rgb); 32] = [
     ("Porcelain", [0.98, 0.87, 0.80]),
     ("Ivory", [0.96, 0.82, 0.72]),
     ("Fair", [0.965, 0.757, 0.616]),
@@ -47,11 +47,23 @@ pub const SKIN: [(&str, Rgb); 20] = [
     ("Ruddy", [0.82, 0.48, 0.40]),
     ("Golden", [0.88, 0.70, 0.36]),
     ("Dusk", [0.50, 0.42, 0.48]),
+    ("Pearl", [0.94, 0.89, 0.86]),
+    ("Peach", [0.96, 0.76, 0.66]),
+    ("Almond", [0.82, 0.66, 0.50]),
+    ("Cinnamon", [0.62, 0.38, 0.22]),
+    ("Walnut", [0.44, 0.28, 0.18]),
+    ("Cocoa", [0.30, 0.18, 0.12]),
+    ("Fawn", [0.86, 0.68, 0.52]),
+    ("Desert", [0.80, 0.60, 0.40]),
+    ("Clay", [0.66, 0.44, 0.32]),
+    ("Weathered", [0.60, 0.50, 0.40]),
+    ("Pale grey", [0.82, 0.80, 0.78]),
+    ("Bluish", [0.56, 0.60, 0.70]),
 ];
 /// The painted skin tone of the source rigs (texture average).
 pub const SKIN_REF: Rgb = [0.965, 0.757, 0.616];
 
-pub const HAIR_COLOR: [(&str, Rgb); 24] = [
+pub const HAIR_COLOR: [(&str, Rgb); 32] = [
     ("Raven", [0.07, 0.06, 0.07]),
     ("Soot", [0.15, 0.14, 0.14]),
     ("Dark brown", [0.23, 0.15, 0.10]),
@@ -76,9 +88,17 @@ pub const HAIR_COLOR: [(&str, Rgb); 24] = [
     ("Slate", [0.34, 0.42, 0.52]),
     ("Rust", [0.58, 0.28, 0.16]),
     ("Sandstone", [0.74, 0.62, 0.48]),
+    ("Honey blond", [0.78, 0.58, 0.30]),
+    ("Mahogany", [0.32, 0.12, 0.08]),
+    ("Salt and pepper", [0.40, 0.40, 0.41]),
+    ("Snow", [0.99, 0.99, 1.00]),
+    ("Teal", [0.12, 0.38, 0.38]),
+    ("Violet", [0.36, 0.20, 0.50]),
+    ("Ember", [0.78, 0.22, 0.08]),
+    ("Pale gold", [0.90, 0.78, 0.46]),
 ];
 
-pub const EYES: [(&str, Rgb); 14] = [
+pub const EYES: [(&str, Rgb); 16] = [
     ("Black", [0.05, 0.05, 0.06]),
     ("Dark brown", [0.20, 0.11, 0.06]),
     ("Brown", [0.36, 0.20, 0.09]),
@@ -93,10 +113,12 @@ pub const EYES: [(&str, Rgb); 14] = [
     ("Ice", [0.50, 0.72, 0.86]),
     ("Violet", [0.42, 0.24, 0.62]),
     ("Russet", [0.56, 0.18, 0.10]),
+    ("Sea green", [0.24, 0.56, 0.52]),
+    ("Pale silver", [0.76, 0.78, 0.82]),
 ];
 
 /// Garment dyes. Index 0 leaves the outfit as painted.
-pub const DYE: [(&str, Rgb); 24] = [
+pub const DYE: [(&str, Rgb); 32] = [
     ("Undyed", [0.42, 0.33, 0.22]),
     ("Bone", [0.82, 0.78, 0.66]),
     ("Ash", [0.48, 0.48, 0.47]),
@@ -121,6 +143,14 @@ pub const DYE: [(&str, Rgb); 24] = [
     ("Slate", [0.30, 0.36, 0.44]),
     ("Wine", [0.36, 0.08, 0.16]),
     ("Sky", [0.48, 0.66, 0.82]),
+    ("Royal purple", [0.28, 0.10, 0.44]),
+    ("Leaf green", [0.30, 0.52, 0.18]),
+    ("Amber", [0.80, 0.48, 0.10]),
+    ("Snow white", [0.94, 0.94, 0.92]),
+    ("Turquoise", [0.16, 0.60, 0.58]),
+    ("Coral", [0.86, 0.46, 0.36]),
+    ("Pine", [0.14, 0.22, 0.12]),
+    ("Dusk blue", [0.24, 0.24, 0.44]),
 ];
 
 pub const MARK_COLOR: [(&str, Rgb); 8] = [
@@ -169,7 +199,7 @@ pub const HAIR: [&str; 32] = [
     "Warrior's queue",
 ];
 
-pub const BEARD: [&str; 14] = [
+pub const BEARD: [&str; 16] = [
     "None",
     "Goatee",
     "Short beard",
@@ -184,9 +214,11 @@ pub const BEARD: [&str; 14] = [
     "Soul patch",
     "Twin-braided beard",
     "Sage's beard",
+    "Braided goatee and moustache",
+    "Mutton chops",
 ];
 
-pub const MANTLE: [&str; 6] = ["None", "Cape", "Shoulder pelt", "Sash", "Scarf", "Shawl"];
+pub const MANTLE: [&str; 8] = ["None", "Cape", "Shoulder pelt", "Sash", "Scarf", "Shawl", "Cowl", "Fur collar"];
 
 /// Build: (name, [width, depth]) multipliers on the rig.
 pub const BUILD: [(&str, [f32; 2]); 8] = [
@@ -200,7 +232,9 @@ pub const BUILD: [(&str, [f32; 2]); 8] = [
     ("Barrel-chested", [1.26, 1.14]),
 ];
 
-pub const HEIGHT: [(&str, f32); 9] = [
+/// Heights. The last three were added in v0.12 at the ends of the range; the
+/// builder lists heights in size order (`HEIGHT_ORDER`), not index order.
+pub const HEIGHT: [(&str, f32); 12] = [
     ("Very short", 0.86),
     ("Short", 0.90),
     ("Below average", 0.94),
@@ -210,9 +244,15 @@ pub const HEIGHT: [(&str, f32); 9] = [
     ("Tall", 1.06),
     ("Very tall", 1.10),
     ("Towering", 1.14),
+    ("Diminutive", 0.82),
+    ("Statuesque", 1.12),
+    ("Giant-blooded", 1.18),
 ];
 
-pub const MARKING: [&str; 20] = [
+/// Height indices from shortest to tallest.
+pub const HEIGHT_ORDER: [u8; 12] = [9, 0, 1, 2, 3, 4, 5, 6, 7, 10, 8, 11];
+
+pub const MARKING: [&str; 32] = [
     "None",
     "Brow band",
     "Eye mask",
@@ -233,14 +273,35 @@ pub const MARKING: [&str; 20] = [
     "Scar through the brow",
     "Burn scar",
     "Full face paint",
+    "Jaw line",
+    "Temple marks",
+    "Chevron",
+    "Lightning bolt",
+    "Freckles",
+    "Third eye",
+    "Under-eye bars",
+    "Chin stripes",
+    "Diagonal sash",
+    "Mask of dots",
+    "Scar across the chin",
+    "Hunter's bars",
 ];
+
+/// Adornments worn on the head (the 13th look field).
+pub const ADORNMENT: [&str; 4] = ["None", "Gold circlet", "Earrings", "Nose ring"];
 
 const JAW: [&str; 4] = ["Narrow", "Oval", "Broad", "Square"];
 const NOSE: [&str; 3] = ["small nose", "straight nose", "strong nose"];
 const BROW: [&str; 2] = ["soft brow", "heavy brow"];
+/// Faces 24..31 (v0.12): high cheekbones, with a narrow or a broad nose.
+const CHEEK_NOSE: [&str; 2] = ["fine nose", "wide nose"];
 
 pub fn face_name(i: u8) -> String {
-    let i = i as usize % 24;
+    let i = i as usize % 32;
+    if i >= 24 {
+        let k = i - 24;
+        return format!("{}, high cheekbones, {}", JAW[k % 4], CHEEK_NOSE[k / 4]);
+    }
     format!("{}, {}, {}", JAW[i % 4], NOSE[(i / 4) % 3], BROW[i / 12])
 }
 
@@ -257,13 +318,14 @@ pub const F_MARK_COLOR: usize = 8;
 pub const F_EYES: usize = 9;
 pub const F_MANTLE: usize = 10;
 pub const F_DYE: usize = 11;
+pub const F_ADORN: usize = 12;
 
 /// Player-facing label of a look field.
 pub fn field_label(field: usize) -> &'static str {
     [
         "Face", "Hair", "Hair colour", "Facial hair", "Skin", "Build", "Height", "Marking",
-        "Marking colour", "Eyes", "Mantle", "Dye",
-    ][field % 12]
+        "Marking colour", "Eyes", "Mantle", "Dye", "Adornment",
+    ][field % 13]
 }
 
 /// Player-facing name of one option.
@@ -281,6 +343,7 @@ pub fn option_name(field: usize, v: u8) -> String {
         F_MARK_COLOR => MARK_COLOR[i % MARK_COLOR.len()].0.into(),
         F_EYES => EYES[i % EYES.len()].0.into(),
         F_MANTLE => MANTLE[i % MANTLE.len()].into(),
+        F_ADORN => ADORNMENT[i % ADORNMENT.len()].into(),
         _ => DYE[i % DYE.len()].0.into(),
     }
 }
@@ -353,12 +416,13 @@ pub fn spawn_look_sheet(
         // Guarantee the sheet shows beards, markings and mantles even though
         // a random look usually has none.
         if i % 3 == 0 {
-            look.beard = 1 + ((seed + i) % 13) as u8;
+            look.beard = 1 + ((seed + i) % 15) as u8;
         }
         if i % 2 == 0 {
-            look.marking = 1 + ((seed * 7 + i) % 19) as u8;
+            look.marking = 1 + ((seed * 7 + i) % 31) as u8;
         }
-        look.mantle = (i % 6) as u8;
+        look.mantle = (i % 8) as u8;
+        look.adornment = (i % 4) as u8;
         let (c, r) = (i % cols, i / cols);
         let pos = Vec3::new((c as f32 - (cols - 1) as f32 * 0.5) * SPACING, r as f32 * 2.5, -(r as f32) * 2.0);
         commands.spawn((
@@ -398,7 +462,7 @@ mod tests {
     #[test]
     fn tables_match_the_wire_field_counts() {
         let lens = [
-            24,
+            32,
             HAIR.len(),
             HAIR_COLOR.len(),
             BEARD.len(),
@@ -410,6 +474,7 @@ mod tests {
             EYES.len(),
             MANTLE.len(),
             DYE.len(),
+            ADORNMENT.len(),
         ];
         for (i, f) in LOOK_FIELDS.iter().enumerate() {
             assert_eq!(lens[i], f.count as usize, "{} table length", f.name);
@@ -465,14 +530,18 @@ mod tests {
     #[test]
     fn body_scale_is_sane_and_monotonic_in_height() {
         let mut last = 0.0;
-        for h in 0..HEIGHT.len() as u8 {
+        let mut order: Vec<u8> = HEIGHT_ORDER.to_vec();
+        order.sort();
+        order.dedup();
+        assert_eq!(order.len(), HEIGHT.len(), "HEIGHT_ORDER lists every height once");
+        for h in HEIGHT_ORDER {
             let s = body_scale(Look { height: h, build: 2, ..Look::default() });
             assert!(s.y > last);
             last = s.y;
             assert!(s.min_element() > 0.8 && s.max_element() < 1.2);
         }
         for b in 0..BUILD.len() as u8 {
-            for h in [0u8, 8] {
+            for h in [9u8, 11] {
                 let s = body_scale(Look { height: h, build: b, ..Look::default() });
                 assert!(s.min_element() > 0.7 && s.max_element() < 1.4, "{s:?}");
             }

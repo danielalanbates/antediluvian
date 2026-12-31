@@ -21,11 +21,21 @@ pub const CELL_SIZE: f32 = 512.0;
 /// clamped to ±WORLD_BOUNDS anyway).
 pub const GRID_DIM: usize = 15;
 /// Total cells per zone.
-pub const GRID_CELLS: usize = GRID_DIM * GRID_DIM; // 225
+const MAP_CELLS: usize = GRID_DIM * GRID_DIM; // 225
+/// The map's cells, then one for each dungeon hall (`crate::dungeons`).
+pub const GRID_CELLS: usize = MAP_CELLS + crate::dungeons::SLOTS;
+
+/// The cell that holds everything in one dungeon hall.
+pub fn hall_cell(slot: usize) -> usize {
+    MAP_CELLS + slot
+}
 
 /// Cell index for a world position, in row-major order (`cy * GRID_DIM + cx`).
 /// Clamped, so out-of-range positions still file deterministically.
 pub fn cell_of(x: f32, y: f32) -> usize {
+    if let Some(s) = crate::dungeons::slot_of_x(x) {
+        return hall_cell(s);
+    }
     let cx = (((x + WORLD_BOUNDS) / CELL_SIZE) as i32).clamp(0, GRID_DIM as i32 - 1) as usize;
     let cy = (((y + WORLD_BOUNDS) / CELL_SIZE) as i32).clamp(0, GRID_DIM as i32 - 1) as usize;
     cy * GRID_DIM + cx
@@ -42,6 +52,8 @@ pub fn cell_xy(cell: usize) -> (usize, usize) {
 /// zone entities.
 pub fn cells_in_radius(center: Vec2, radius: f32) -> impl Iterator<Item = usize> {
     let r = radius.max(0.0);
+    // Inside a hall there is only the hall.
+    let hall = crate::dungeons::slot_of_x(center.x).map(hall_cell);
     let x0 =
         (((center.x - r + WORLD_BOUNDS) / CELL_SIZE).floor() as i32).clamp(0, GRID_DIM as i32 - 1);
     let x1 =
@@ -50,7 +62,8 @@ pub fn cells_in_radius(center: Vec2, radius: f32) -> impl Iterator<Item = usize>
         (((center.y - r + WORLD_BOUNDS) / CELL_SIZE).floor() as i32).clamp(0, GRID_DIM as i32 - 1);
     let y1 =
         (((center.y + r + WORLD_BOUNDS) / CELL_SIZE).floor() as i32).clamp(0, GRID_DIM as i32 - 1);
-    (y0..=y1).flat_map(move |cy| {
+    let rows = if hall.is_some() { 1..=0 } else { y0..=y1 };
+    hall.into_iter().chain(rows.flat_map(move |cy| {
         (x0..=x1)
             .filter(move |cx| {
                 // Keep the cell iff the closest point of its rectangle to the
@@ -62,7 +75,7 @@ pub fn cells_in_radius(center: Vec2, radius: f32) -> impl Iterator<Item = usize>
                 dx * dx + dy * dy <= r * r
             })
             .map(move |cx| cy as usize * GRID_DIM + cx as usize)
-    })
+    }))
 }
 
 /// Per-zone spatial index: every live entity id filed in exactly one cell.
@@ -127,8 +140,12 @@ mod tests {
         let c = cell_of(0.0, 0.0);
         assert_eq!(cell_xy(c), (7, 7));
         // Far corner clamps into the last cell; wild coordinates clamp to the edge.
-        assert_eq!(cell_of(3600.0, 3600.0), GRID_CELLS - 1);
-        assert_eq!(cell_of(99999.0, -99999.0), GRID_DIM - 1);
+        assert_eq!(cell_of(3600.0, 3600.0), MAP_CELLS - 1);
+        assert_eq!(cell_of(9999.0, -99999.0), GRID_DIM - 1);
+        // Dungeon halls have a cell each, and see nothing but it.
+        assert_eq!(cell_of(20_000.0, 500.0), MAP_CELLS);
+        assert_eq!(cell_of(27_000.0, -500.0), MAP_CELLS + 1);
+        assert_eq!(cells_in_radius(Vec2::new(20_300.0, 0.0), 1400.0).collect::<Vec<_>>(), [MAP_CELLS]);
         // A step of one cell moves the index by exactly one.
         assert_eq!(cell_of(-3600.0 + CELL_SIZE, -3600.0), 1);
         assert_eq!(cell_of(-3600.0, -3600.0 + CELL_SIZE), GRID_DIM);

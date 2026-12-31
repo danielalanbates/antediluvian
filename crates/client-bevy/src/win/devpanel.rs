@@ -14,7 +14,8 @@ const DIM: Color = Color::srgb(0.62, 0.60, 0.55);
 
 /// The panel's contents: (group heading, [(button label, command)]).
 /// Covers every `DevCmd` variant except free-form quest completion, which
-/// needs an id and stays on the console (` key: `questdone ID`).
+/// needs an id and stays on the console (` key: `questdone ID`), and what
+/// needs a player's name, which is on that player's card.
 pub fn groups() -> Vec<(&'static str, Vec<(String, MenuCmd)>)> {
     let dev = |label: &str, cmd: DevCmd| (label.to_string(), MenuCmd::Dev(cmd));
     let give = |item: &str, n: u32| {
@@ -72,8 +73,14 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, MenuCmd)>)> {
                 tp("East cairns", 1700.0, -1700.0),
                 tp("West cairns", -1700.0, 1700.0),
                 tp("Gate of Eden", 2950.0, 0.0),
+                // v0.12 walled capitals, just inside the gate on the avenue
+                // (PvP-flagged for the other lineage).
+                tp("Sethite capital gate", -2131.0, -2131.0),
+                tp("Cainite capital gate", 2131.0, 2131.0),
+                tp("Arena row (Nephilim)", -3150.0, 3250.0),
             ],
         ),
+        ("Players", vec![dev("Who is on", DevCmd::Online), dev("Reports", DevCmd::Reports)]),
         ("Travel", Act::ALL.iter().map(|a| (crate::win::pretty(a.as_str()), MenuCmd::Travel(*a))).collect()),
     ]
 }
@@ -103,7 +110,7 @@ pub(crate) fn build(panel: &mut ChildBuilder) {
             });
     }
     panel.spawn((
-        Text::new("Console (` key) for the rest: tp X Y | give ITEM N | spawn TAG | questdone ID | time T"),
+        Text::new("Console (` key) for the rest: tp X Y | give ITEM N | spawn TAG | questdone ID | time T | dungeon ID\nPlayers: goto NAME | bring NAME | announce TEXT | mute NAME MINUTES | kick NAME | bar NAME DAYS WHY (also /keeper in chat, and on a player's card)"),
         TextFont { font_size: 11.0, ..default() },
         TextColor(DIM),
     ));
@@ -135,7 +142,7 @@ mod tests {
             for (_, cmd) in buttons {
                 if let MenuCmd::Dev(DevCmd::GiveItem { item, .. }) = cmd {
                     let known = antediluvia_sim::world::item_def(&item).is_some()
-                        || antediluvia_sim::world::CONSUMABLES.contains(&item.as_str())
+                        || antediluvia_sim::crafts::is_consumable(&item)
                         || antediluvia_sim::economy::vendor_price(&item).is_some();
                     assert!(known, "dev panel gives an unknown item: {item}");
                 }

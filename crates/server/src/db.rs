@@ -71,6 +71,13 @@ struct SheetExt {
     // beta-server-track (B06)
     #[serde(default)]
     durability: std::collections::BTreeMap<String, u32>,
+    // v0.13
+    #[serde(default)]
+    tally: std::collections::BTreeMap<String, u32>,
+    #[serde(default)]
+    deeds: Vec<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 fn default_ext_wakefulness() -> f32 {
@@ -105,6 +112,28 @@ impl Db {
                 inventory  TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS links (
+                subject  TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                account  TEXT NOT NULL,
+                made     INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS reports (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                by_name TEXT NOT NULL,
+                about   TEXT NOT NULL,
+                why     TEXT NOT NULL,
+                at      TEXT NOT NULL,
+                sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS penalties (
+                name_key TEXT NOT NULL,
+                kind     TEXT NOT NULL,
+                until    INTEGER NOT NULL,
+                why      TEXT NOT NULL,
+                by_name  TEXT NOT NULL,
+                PRIMARY KEY (name_key, kind)
             );
             CREATE TABLE IF NOT EXISTS guilds (
                 name_key TEXT PRIMARY KEY,
@@ -207,6 +236,10 @@ impl Db {
                         stamina: ext.stamina,
                         max_stamina: ext.max_stamina,
                         durability: ext.durability, // beta-server-track (B06)
+                        tally: ext.tally,
+                        deeds: ext.deeds,
+                        title: ext.title,
+                        sold: Vec::new(),
                     })
                 },
             )
@@ -265,6 +298,9 @@ impl Db {
             stamina: c.stamina,
             max_stamina: c.max_stamina,
             durability: c.durability.clone(), // beta-server-track (B06)
+            tally: c.tally.clone(),
+            deeds: c.deeds.clone(),
+            title: c.title.clone(),
         })?;
         self.conn.execute(
             "INSERT INTO accounts
@@ -285,6 +321,24 @@ impl Db {
     }
 
     // ── Guilds ───────────────────────────────────────────────────────────────
+
+    /// The account key tied to a sign-in identity (`accounts.rs`).
+    pub fn link_get(&self, subject: &str) -> Result<Option<String>> {
+        let mut q = self.conn.prepare("SELECT account FROM links WHERE subject = ?1")?;
+        let mut rows = q.query([subject])?;
+        Ok(match rows.next()? {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        })
+    }
+
+    pub fn link_set(&self, subject: &str, provider: &str, account: &str, now: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO links (subject, provider, account, made) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![subject, provider, account, now as i64],
+        )?;
+        Ok(())
+    }
 
     /// Create a guild with `leader` as its first member. Errors if the name is taken.
     pub fn guild_create(&self, name: &str, leader: &str) -> Result<bool> {
@@ -324,6 +378,45 @@ impl Db {
         Ok(rows.collect::<std::result::Result<Vec<String>, _>>()?)
     }
 
+    /// Keep a player's report about another.
+    pub fn report_add(&self, by: &str, about: &str, why: &str, at: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO reports (by_name, about, why, at) VALUES (?1, ?2, ?3, ?4)",
+            params![by, about, why, at],
+        )?;
+        Ok(())
+    }
+
+    /// The latest reports, newest first, one line each.
+    pub fn reports(&self, most: u32) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT sent_at, by_name, about, at, why FROM reports ORDER BY id DESC LIMIT ?1")?;
+        let it = st.query_map(params![most], |r| {
+            let s = |i| r.get::<_, String>(i);
+            Ok(format!("{}  {} about {} ({}): {}", s(0)?, s(1)?, s(2)?, s(3)?, s(4)?))
+        })?;
+        Ok(it.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Mute or bar a character until `until` (unix seconds); 0 lifts it.
+    pub fn penalty_set(&self, name: &str, kind: &str, until: u64, why: &str, by: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO penalties (name_key, kind, until, why, by_name) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(name_key, kind) DO UPDATE SET until = excluded.until, why = excluded.why, by_name = excluded.by_name",
+            params![name.trim().to_lowercase(), kind, until as i64, why, by],
+        )?;
+        Ok(())
+    }
+
+    /// Seconds left on a penalty and what it was for, if it still holds.
+    pub fn penalty(&self, name: &str, kind: &str, now: u64) -> Result<Option<(u64, String)>> {
+        let mut st = self.conn.prepare_cached("SELECT until, why FROM penalties WHERE name_key = ?1 AND kind = ?2 AND until > ?3")?;
+        let mut rows = st.query(params![name.trim().to_lowercase(), kind, now as i64])?;
+        Ok(match rows.next()? {
+            Some(r) => Some((r.get::<_, i64>(0)? as u64 - now, r.get(1)?)),
+            None => None,
+        })
+    }
+
     // ── Mail (P3) ────────────────────────────────────────────────────────────
 
     /// Character name exists (has a saved sheet)?
@@ -342,6 +435,12 @@ impl Db {
             params![to.trim().to_lowercase(), from, item, gold as i64],
         )?;
         Ok(())
+    }
+
+    /// Letters waiting for a character.
+    pub fn mail_count(&self, to: &str) -> Result<u32> {
+        let mut st = self.conn.prepare_cached("SELECT COUNT(*) FROM mail WHERE to_key = ?1")?;
+        Ok(st.query_row(params![to.trim().to_lowercase()], |r| r.get(0))?)
     }
 
     /// Pop up to `limit` pending mails for a character: (from, item, gold).
@@ -535,6 +634,24 @@ mod look_tests {
     }
 
     /// Three-place rule for the look: protocol field, SheetExt, load + save.
+    /// What a character has done and earned outlasts a restart.
+    #[test]
+    fn deeds_tally_title_and_bank_survive_save_and_load() {
+        let db = Db::open(":memory:").unwrap();
+        let mut s = antediluvia_sim::world::new_character("Recordkeeper");
+        s.tally.insert("kills".into(), 1234);
+        s.tally.insert("minutes".into(), 90);
+        s.deeds = vec!["kills_1000".into()];
+        s.title = Some("the Slayer".into());
+        s.bank = vec!["herb".into()];
+        s.bank_gold = 77;
+        s.quests.insert("eden_voices_below_the_garden".into(), 1);
+        db.save(&s, Some("acct-record")).unwrap();
+        let b = db.load_by_apple_id("acct-record").unwrap().unwrap();
+        assert_eq!((b.tally, b.deeds, b.title), (s.tally, s.deeds, s.title));
+        assert_eq!((b.bank, b.bank_gold, b.quests), (s.bank, s.bank_gold, s.quests));
+    }
+
     #[test]
     fn look_survives_save_and_load() {
         let db = Db::open(":memory:").unwrap();

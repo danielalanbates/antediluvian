@@ -2,8 +2,8 @@
 //! Character look: every character-creation choice beyond class, lineage and
 //! outfit (the outfit is `appearance[0]`, kept where it always was).
 //!
-//! On the wire, in the sheet and in the database a look is ONE `u64`: twelve
-//! small indices packed into 51 bits. That keeps the per-player cost in a
+//! On the wire, in the sheet and in the database a look is ONE `u64`: thirteen
+//! small indices packed into 53 bits. That keeps the per-player cost in a
 //! snapshot to a single number, and the three-place rule to a single field.
 //! The server never trusts the number: [`Look::clamped`] folds every index
 //! into its valid range before a character is saved.
@@ -18,20 +18,28 @@ pub struct LookField {
 
 /// Packing order (low bits first). Appending a field is compatible; changing
 /// a width or reordering is not.
-pub const LOOK_FIELDS: [LookField; 12] = [
-    LookField { name: "face", bits: 5, count: 24 },
+///
+/// v0.12 raised several counts inside their existing widths (old packed
+/// numbers decode to the same choices) and appended `adornment` in the last
+/// two bits that still fit under JSON's 53-bit exact-integer limit.
+pub const LOOK_FIELDS: [LookField; 13] = [
+    LookField { name: "face", bits: 5, count: 32 },
     LookField { name: "hair", bits: 5, count: 32 },
-    LookField { name: "hair_color", bits: 5, count: 24 },
-    LookField { name: "beard", bits: 4, count: 14 },
-    LookField { name: "skin", bits: 5, count: 20 },
+    LookField { name: "hair_color", bits: 5, count: 32 },
+    LookField { name: "beard", bits: 4, count: 16 },
+    LookField { name: "skin", bits: 5, count: 32 },
     LookField { name: "build", bits: 3, count: 8 },
-    LookField { name: "height", bits: 4, count: 9 },
-    LookField { name: "marking", bits: 5, count: 20 },
+    LookField { name: "height", bits: 4, count: 12 },
+    LookField { name: "marking", bits: 5, count: 32 },
     LookField { name: "mark_color", bits: 3, count: 8 },
-    LookField { name: "eyes", bits: 4, count: 14 },
-    LookField { name: "mantle", bits: 3, count: 6 },
-    LookField { name: "dye", bits: 5, count: 24 },
+    LookField { name: "eyes", bits: 4, count: 16 },
+    LookField { name: "mantle", bits: 3, count: 8 },
+    LookField { name: "dye", bits: 5, count: 32 },
+    LookField { name: "adornment", bits: 2, count: 4 },
 ];
+
+/// Number of look fields (`Look::to_array` length).
+pub const LOOK_LEN: usize = LOOK_FIELDS.len();
 
 /// Outfits (`appearance[0]`): the four starting garments.
 pub const OUTFITS: u32 = 4;
@@ -50,6 +58,7 @@ pub struct Look {
     pub eyes: u8,
     pub mantle: u8,
     pub dye: u8,
+    pub adornment: u8,
 }
 
 fn mix(mut x: u64) -> u64 {
@@ -60,14 +69,15 @@ fn mix(mut x: u64) -> u64 {
 }
 
 impl Look {
-    pub fn to_array(self) -> [u8; 12] {
+    pub fn to_array(self) -> [u8; LOOK_LEN] {
         [
             self.face, self.hair, self.hair_color, self.beard, self.skin, self.build,
             self.height, self.marking, self.mark_color, self.eyes, self.mantle, self.dye,
+            self.adornment,
         ]
     }
 
-    pub fn from_array(a: [u8; 12]) -> Self {
+    pub fn from_array(a: [u8; LOOK_LEN]) -> Self {
         Self {
             face: a[0],
             hair: a[1],
@@ -81,6 +91,7 @@ impl Look {
             eyes: a[9],
             mantle: a[10],
             dye: a[11],
+            adornment: a[12],
         }
     }
 
@@ -107,7 +118,7 @@ impl Look {
     /// every index is clamped, so a hostile or stale number cannot produce an
     /// out-of-range option.
     pub fn unpack(packed: u64) -> Self {
-        let mut a = [0u8; 12];
+        let mut a = [0u8; LOOK_LEN];
         let mut shift = 0;
         for (v, f) in a.iter_mut().zip(LOOK_FIELDS.iter()) {
             *v = ((packed >> shift) & ((1u64 << f.bits) - 1)) as u8;
@@ -124,7 +135,7 @@ impl Look {
     /// A stable pseudo-random look for a seed (the builder's Randomise
     /// button, and characters made without the builder).
     pub fn random(seed: u64) -> Self {
-        let mut a = [0u8; 12];
+        let mut a = [0u8; LOOK_LEN];
         for (i, (v, f)) in a.iter_mut().zip(LOOK_FIELDS.iter()).enumerate() {
             let r = mix(seed ^ ((i as u64 + 1) << 40));
             *v = (r % f.count as u64) as u8;
@@ -137,6 +148,9 @@ impl Look {
         }
         if mix(seed ^ 0x3A2C) % 5 < 3 {
             l.marking = 0;
+        }
+        if mix(seed ^ 0xAD02) % 3 < 2 {
+            l.adornment = 0;
         }
         l
     }
@@ -190,7 +204,7 @@ mod tests {
     fn pack_round_trips_every_option() {
         for (i, f) in LOOK_FIELDS.iter().enumerate() {
             for v in 0..f.count {
-                let mut a = [0u8; 12];
+                let mut a = [0u8; LOOK_LEN];
                 a[i] = v;
                 let l = Look::from_array(a);
                 assert_eq!(Look::unpack(l.pack()), l, "{} = {v}", f.name);

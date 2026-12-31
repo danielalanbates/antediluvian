@@ -5,7 +5,7 @@
 //! coordinates underneath.
 
 use antediluvia_protocol::{Act, EntityKind};
-use antediluvia_sim::{questgen, travel};
+use antediluvia_sim::{dungeons, questgen, travel};
 use bevy::prelude::*;
 
 use super::{WinState, BORDER, GOLD, PANEL, TEXT};
@@ -16,6 +16,10 @@ pub const SIZE: f32 = 164.0;
 /// World units from the centre to the rim.
 pub const RANGE: f32 = 950.0;
 const DOTS: usize = 56;
+/// Range inside a dungeon, where rooms are what matters.
+const HALL_RANGE: f32 = 620.0;
+/// Floor pieces of the largest dungeon.
+const PLAN: usize = 20;
 
 /// Offset from the minimap centre for something `dx, dy` world units from
 /// the player, or `None` when it is outside the circle.
@@ -62,6 +66,9 @@ pub fn landmarks(act: Act, x: f32, y: f32, range: f32) -> Vec<(f32, f32, [f32; 3
     for n in travel::flight_nodes().iter().filter(|n| n.act == act && !n.inn && near(n.pos.x, n.pos.y)) {
         out.push((n.pos.x, n.pos.y, [0.45, 0.85, 1.0], 7.0));
     }
+    for d in dungeons::DUNGEONS.iter().filter(|d| d.act == act && near(d.at.x, d.at.y)) {
+        out.push((d.at.x, d.at.y, [0.80, 0.50, 0.95], 9.0));
+    }
     out
 }
 
@@ -81,6 +88,9 @@ pub(crate) struct MiniRoot;
 pub(crate) struct MiniDot(usize);
 #[derive(Component)]
 pub(crate) struct MiniLabel;
+/// One stretch of dungeon floor.
+#[derive(Component)]
+pub(crate) struct MiniFloor(usize);
 
 /// Indices of the fixed dots at the end of the pool.
 const NOSE: usize = DOTS;
@@ -118,6 +128,14 @@ pub(crate) fn spawn(mut commands: Commands) {
                 BorderRadius::all(Val::Px(10.0)),
             ))
             .with_children(|map| {
+                for i in 0..PLAN {
+                    map.spawn((
+                        Node { position_type: PositionType::Absolute, ..default() },
+                        BackgroundColor(Color::NONE),
+                        Visibility::Hidden,
+                        MiniFloor(i),
+                    ));
+                }
                 for i in 0..DOTS + 2 {
                     let (size, color) = match i {
                         ME => (9.0, Color::srgb(0.25, 1.0, 0.35)),
@@ -168,6 +186,7 @@ pub(crate) fn update(
     session: Res<Session>,
     st: Res<WinState>,
     mut root: Query<&mut Visibility, (With<MiniRoot>, Without<MiniDot>)>,
+    mut floors: Query<(&MiniFloor, &mut Node, &mut BackgroundColor, &mut Visibility), (Without<MiniRoot>, Without<MiniDot>)>,
     mut dots: Query<(&MiniDot, &mut Node, &mut BackgroundColor, &mut Visibility), Without<MiniRoot>>,
     mut label: Query<&mut Text, With<MiniLabel>>,
 ) {
@@ -186,24 +205,47 @@ pub(crate) fn update(
     let half = SIZE / 2.0 - 2.0;
     // Gather what to draw: (offset x, offset y, colour, size).
     let mut draw: Vec<(f32, f32, [f32; 3], f32)> = Vec::with_capacity(DOTS);
-    let (ix, iy) = mini_pin(-mx, -my, RANGE, half - 5.0);
+    let hall = crate::dungeon::here();
+    let range = if hall.is_some() { HALL_RANGE } else { RANGE };
+    // The one pin that always shows: the inn, or the way out of a dungeon.
+    let home = hall.map_or(glam::Vec2::ZERO, |(d, _)| d.threshold());
+    let (ix, iy) = mini_pin(home.x - mx, home.y - my, range, half - 5.0);
     draw.push((ix, iy, [0.98, 0.90, 0.55], 9.0));
-    for (x, y, c, s) in landmarks(session.act, mx, my, RANGE) {
-        if let Some((ox, oy)) = mini_project(x - mx, y - my, RANGE, half) {
-            draw.push((ox, oy, c, s));
+    if hall.is_none() {
+        for (x, y, c, s) in landmarks(session.act, mx, my, range) {
+            if let Some((ox, oy)) = mini_project(x - mx, y - my, range, half) {
+                draw.push((ox, oy, c, s));
+            }
         }
+    }
+    for (i, mut node, mut bg, mut fvis) in &mut floors {
+        let Some((f, down)) = hall.and_then(|(d, down)| d.floors.get(i.0).map(|f| (f, down))) else {
+            fvis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let k = half / range;
+        node.left = Val::Px(half + (f.at.x - f.half.x - mx) * k);
+        node.top = Val::Px(half + (f.at.y - f.half.y - my) * k);
+        node.width = Val::Px(f.half.x * 2.0 * k);
+        node.height = Val::Px(f.half.y * 2.0 * k);
+        let shut = f.gate & !down != 0;
+        bg.set_if_neq(BackgroundColor(if shut { Color::srgb(0.42, 0.15, 0.11) } else { Color::srgb(0.33, 0.30, 0.26) }));
+        fvis.set_if_neq(Visibility::Inherited);
     }
     // Nearest blips first, so a crowd never hides what is next to you.
     // Out-of-range blips are dropped before the sort: a solo snapshot carries
     // the whole zone (thousands of entities), and this runs every frame.
-    let mut blips: Vec<_> = nearest_in_range(&st.blips, mx, my, RANGE);
+    let mut blips: Vec<_> = nearest_in_range(&st.blips, mx, my, range);
     blips.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, b) in blips {
         if draw.len() >= DOTS {
             break;
         }
-        if let Some((ox, oy)) = mini_project(b.x - mx, b.y - my, RANGE, half) {
-            let (c, s) = blip_style(b.kind, b.name.as_deref().is_some_and(super::markers::is_giver));
+        if let Some((ox, oy)) = mini_project(b.x - mx, b.y - my, range, half) {
+            let (c, s) = match b.dot {
+                Some(c) => (c, 5.0),
+                None => blip_style(b.kind, b.name.as_deref().is_some_and(super::markers::is_giver)),
+            };
             draw.push((ox, oy, c, s));
         }
     }
@@ -244,7 +286,10 @@ pub(crate) fn update(
     if let Ok(mut t) = label.get_single_mut() {
         let faction = session.sheet.as_ref().and_then(|s| s.faction.as_deref());
         let region = travel::region_at(session.act, glam::Vec2::new(mx, my), faction);
-        let line = format!("{}\n{:.0}, {:.0}", region.name, mx, my);
+        let line = match hall {
+            Some((d, down)) => format!("{}\n{} of {} bosses down", d.name, down.count_ones(), d.bosses.len()),
+            None => format!("{}\n{:.0}, {:.0}", region.name, mx, my),
+        };
         if **t != line {
             **t = line;
         }
@@ -259,7 +304,7 @@ mod tests {
     /// (a solo snapshot carries the whole zone).
     #[test]
     fn only_living_blips_in_range_reach_the_sort() {
-        let blip = |x: f32, alive: bool| crate::win::Blip { kind: EntityKind::Enemy, x, y: 0.0, name: None, alive };
+        let blip = |x: f32, alive: bool| crate::win::Blip { id: 0, kind: EntityKind::Enemy, x, y: 0.0, name: None, alive, dot: None };
         let mut all: Vec<_> = (0..3000).map(|i| blip(2000.0 + i as f32, true)).collect();
         all.push(blip(100.0, true));
         all.push(blip(50.0, false));
@@ -290,6 +335,11 @@ mod tests {
     fn hostile_and_friendly_blips_differ() {
         assert_ne!(blip_style(EntityKind::Enemy, false).0, blip_style(EntityKind::Player, false).0);
         assert_ne!(blip_style(EntityKind::Npc, true).0, blip_style(EntityKind::Npc, false).0);
+    }
+
+    #[test]
+    fn the_floor_pool_holds_the_largest_dungeon() {
+        assert!(dungeons::DUNGEONS.iter().all(|d| d.floors.len() <= PLAN));
     }
 
     #[test]

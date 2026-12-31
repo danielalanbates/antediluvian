@@ -3,20 +3,27 @@
 pub mod abilities;
 pub mod aoi;
 pub mod caves;
+pub mod crafts;
+pub mod deeds;
+pub mod dungeons;
 pub mod economy;
 pub mod gear;
 pub mod mobs;
+pub mod lootroll;
 pub mod names;
+pub mod omens;
 pub mod pois;
 pub mod progression;
 pub mod questbits;
 pub mod battleground;
+pub mod buildings;
 pub mod quests;
 pub mod world;
 // ── beta-server-track (B05-B08) ──
 pub mod durability;
 pub mod questgen;
 pub mod social;
+pub mod together;
 pub mod travel;
 #[cfg(test)]
 mod pvp_tests;

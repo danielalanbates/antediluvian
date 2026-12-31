@@ -47,15 +47,24 @@ pub struct FaceShape {
     pub nose: f32,
     /// How far the brow ridge stands out.
     pub brow: f32,
+    /// Cheekbones: extra width high on the face (0 = as modelled).
+    pub cheek: f32,
 }
 
-/// 24 faces: 4 jaws x 3 noses x 2 brows.
+/// 32 faces: 4 jaws x 3 noses x 2 brows, then (v0.12) 4 jaws x 2 noses with
+/// high cheekbones.
 pub fn face_shape(i: u8) -> FaceShape {
-    let i = i as usize % 24;
-    let (jaw, chin) = [(0.86, 0.045), (1.0, 0.0), (1.13, 0.0), (1.08, -0.05)][i % 4];
+    let i = i as usize % 32;
+    let jaws = [(0.86, 0.045), (1.0, 0.0), (1.13, 0.0), (1.08, -0.05)];
+    if i >= 24 {
+        let k = i - 24;
+        let (jaw, chin) = jaws[k % 4];
+        return FaceShape { jaw, chin, nose: [0.85, 1.2][k / 4], brow: 0.03, cheek: 0.10 };
+    }
+    let (jaw, chin) = jaws[i % 4];
     let nose = [0.70, 1.0, 1.38][(i / 4) % 3];
     let brow = [0.0, 0.06][i / 12];
-    FaceShape { jaw, chin, nose, brow }
+    FaceShape { jaw, chin, nose, brow, cheek: 0.0 }
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -74,6 +83,11 @@ pub fn morph_face(f: FaceShape, p: Vec3) -> Vec3 {
         // Jaw and cheeks: widest effect at the jawline, none above the eyes.
         let w = smooth(1.56, 1.30, p.y) * front;
         q.x = p.x * (1.0 + (f.jaw - 1.0) * w);
+        // Cheekbones: a band under the eyes, widest at the sides.
+        if f.cheek != 0.0 {
+            let band = smooth(1.40, 1.50, p.y) * smooth(1.66, 1.56, p.y) * front;
+            q.x *= 1.0 + f.cheek * band * smooth(0.10, 0.30, p.x.abs());
+        }
         // Chin.
         q.y = p.y - f.chin * smooth(1.44, 1.24, p.y) * front;
     }
@@ -122,7 +136,7 @@ pub fn face_fingerprint(i: u8) -> u64 {
 
 /// Scars take the skin's own colour, lightened; paint takes the marking colour.
 pub fn is_scar(mark: u8) -> bool {
-    (14..=18).contains(&mark)
+    (14..=18).contains(&mark) || mark == 30
 }
 
 /// How strongly marking `mark` covers a point on the face (model space).
@@ -151,6 +165,27 @@ pub fn marking_weight(mark: u8, p: Vec3) -> f32 {
         17 => (x - 0.22).abs() < 0.07 && y > 1.66,
         18 => x < -0.08 && y < 1.62,
         19 => true,
+        20 => y < 1.36 && x.abs() > 0.18,
+        21 => x.abs() > 0.30 && y > 1.62,
+        22 => (y - (1.70 - x.abs() * 0.6)).abs() < 0.05 && x.abs() < 0.30,
+        23 => {
+            let t = (y - 1.38) / 0.42;
+            x > 0.05 && x < 0.30 && (x - (0.22 - 0.10 * t + if t > 0.5 { 0.10 } else { 0.0 })).abs() < 0.045 && t > 0.0 && t < 1.0
+        }
+        24 => {
+            let (cx, cy) = ((x * 23.0).round(), (y * 23.0).round());
+            x.abs() > 0.10 && x.abs() < 0.36 && y > 1.42 && y < 1.58 && (cx + cy) as i32 % 3 == 0
+        }
+        25 => (x * x + (y - 1.80).powi(2)) < 0.0036,
+        26 => x.abs() > 0.10 && x.abs() < 0.32 && y > 1.52 && y < 1.57,
+        27 => y < 1.38 && ((x * 12.0).floor() as i32).rem_euclid(2) == 0,
+        28 => (y - 1.30 - (x + 0.4) * 0.6).abs() < 0.06,
+        29 => {
+            let (dx, dy) = ((x * 10.0).rem_euclid(1.0) - 0.5, (y * 10.0).rem_euclid(1.0) - 0.5);
+            y > 1.50 && y < 1.75 && dx * dx + dy * dy < 0.06
+        }
+        30 => (y - 1.30).abs() < 0.04 && x > -0.20 && x < 0.15,
+        31 => x.abs() > 0.15 && x.abs() < 0.40 && y > 1.38 && y < 1.62 && ((y * 25.0).floor() as i32).rem_euclid(2) == 0,
         _ => false,
     };
     if hit {
@@ -371,7 +406,7 @@ fn add_beard(b: &mut Builder, beard: u8, c: [f32; 4]) {
             b.blob(v(side * 0.13, 0.16, 0.50), v(0.13, 0.05, 0.06), 3, 6, 0.06, s + 4 + (side > 0.0) as u64, c);
         }
     };
-    match beard % 14 {
+    match beard % 16 {
         1 => goatee(b),
         2 => short(b),
         3 => full(b),
@@ -420,21 +455,63 @@ fn add_beard(b: &mut Builder, beard: u8, c: [f32; 4]) {
             full(b);
             b.prism(v(0.0, -0.95, 0.34), 7, 0.04, 0.36, 0.88, 0.0, v(0.0, 0.0, -0.04), 0.07, s + 60, c);
         }
+        14 => {
+            stache(b);
+            goatee(b);
+            strand(b, v(0.0, -0.12, 0.43), v(0.0, -0.28, 0.46), v(0.0, -0.44, 0.43), 0.06, 0.04, 5, s + 70, c);
+        }
+        15 => {
+            for side in [-1.0f32, 1.0] {
+                b.blob(v(side * 0.40, 0.05, 0.30), v(0.12, 0.26, 0.16), 4, 7, 0.08, s + 80 + (side > 0.0) as u64, c);
+            }
+            stache(b);
+        }
         _ => {}
     }
 }
 
-/// Hair and beard, merged into one mesh in head-bone space. `None` when the
-/// look has neither (style "Natural", no beard): the rig's own hair shows.
+/// Circlet, earrings or nose ring, in head-bone space.
+fn add_adornment(b: &mut Builder, adorn: u8) {
+    let gold = lin([0.86, 0.66, 0.20]);
+    let silver = lin([0.80, 0.82, 0.86]);
+    let v = Vec3::new;
+    match adorn % 4 {
+        1 => {
+            for i in 0..20u64 {
+                let a = std::f32::consts::TAU * i as f32 / 20.0;
+                b.blob(v(a.sin() * 0.50, 0.72, a.cos() * 0.47), v(0.05, 0.035, 0.05), 3, 6, 0.0, 7000 + i, gold);
+            }
+            b.blob(v(0.0, 0.74, 0.50), v(0.06, 0.06, 0.04), 3, 6, 0.0, 7030, lin([0.70, 0.12, 0.14]));
+        }
+        2 => {
+            for side in [-1.0f32, 1.0] {
+                b.blob(v(side * 0.50, 0.30, 0.02), v(0.025, 0.025, 0.025), 3, 6, 0.0, 7040 + (side > 0.0) as u64, gold);
+                b.blob(v(side * 0.51, 0.20, 0.02), v(0.04, 0.05, 0.02), 3, 6, 0.0, 7042 + (side > 0.0) as u64, gold);
+            }
+        }
+        3 => {
+            for i in 0..8u64 {
+                let a = std::f32::consts::TAU * i as f32 / 8.0;
+                b.blob(v(0.07 + a.cos() * 0.035, 0.24 + a.sin() * 0.035, 0.54), v(0.012, 0.012, 0.012), 2, 5, 0.0, 7050 + i, silver);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Hair, beard and adornment, merged into one mesh in head-bone space.
+/// `None` when the look has none of them (style "Natural", no beard, no
+/// adornment): the rig's own hair shows.
 pub fn head_graft(look: Look) -> Option<Mesh> {
     let look = look.clamped();
-    if HAIR_PIECES[look.hair as usize] == 0 && look.beard == 0 {
+    if HAIR_PIECES[look.hair as usize] == 0 && look.beard == 0 && look.adornment == 0 {
         return None;
     }
     let c = lin(HAIR_COLOR[look.hair_color as usize].1);
     let mut b = Builder::default();
     add_hair(&mut b, look.hair, c);
     add_beard(&mut b, look.beard, c);
+    add_adornment(&mut b, look.adornment);
     Some(b.finish())
 }
 
@@ -476,6 +553,19 @@ pub fn mantle_graft(look: Look) -> Option<Mesh> {
         5 => {
             b.prism(v(0.0, -0.04, 0.0), 9, 0.58, 0.30, 0.32, 0.0, Vec3::ZERO, 0.07, 560, c);
             b.prism(v(0.0, 0.26, 0.0), 9, 0.33, 0.30, 0.05, 0.0, Vec3::ZERO, 0.03, 561, trim);
+        }
+        6 => {
+            // Cowl: a hood folded down on the shoulders, gathered at the throat.
+            b.prism(v(0.0, 0.20, -0.04), 10, 0.44, 0.30, 0.22, 0.0, Vec3::ZERO, 0.05, 570, c);
+            b.blob(v(0.0, 0.26, -0.34), v(0.30, 0.16, 0.10), 4, 8, 0.10, 571, c);
+            b.blob(v(0.0, 0.18, 0.36), v(0.10, 0.08, 0.06), 3, 6, 0.06, 572, trim);
+        }
+        7 => {
+            // Fur collar: a thick ring of tufts round the neck.
+            for i in 0..14u64 {
+                let a = std::f32::consts::TAU * i as f32 / 14.0;
+                b.blob(v(a.cos() * 0.36, 0.28, a.sin() * 0.33), v(0.13, 0.10, 0.13), 3, 6, 0.18, 580 + i, if i % 2 == 0 { c } else { trim });
+            }
         }
         _ => return None,
     }
@@ -519,39 +609,51 @@ mod tests {
     }
 
     #[test]
-    fn fourteen_beards_are_distinct_and_sit_on_the_chin() {
+    fn sixteen_beards_are_distinct_and_sit_on_the_chin() {
         let mut geoms = HashSet::new();
-        for bd in 1..14u8 {
+        for bd in 1..16u8 {
             let m = head_graft(Look { beard: bd, ..Look::default() }).expect("beard has a mesh");
             let (lo, hi) = bounds(&m);
             assert!(hi.z > 0.3 && hi.z < 0.7, "beard {bd} is not on the face: {hi:?}");
             assert!(hi.y < 0.5 && lo.y > -1.0, "beard {bd}: {lo:?} {hi:?}");
             geoms.insert(geom_hash(&m));
         }
-        assert_eq!(geoms.len(), 13);
+        assert_eq!(geoms.len(), 15);
+    }
+
+    #[test]
+    fn adornments_are_distinct_and_sit_on_the_head() {
+        let mut geoms = HashSet::new();
+        for a in 1..4u8 {
+            let m = head_graft(Look { adornment: a, ..Look::default() }).expect("adornment mesh");
+            let (lo, hi) = bounds(&m);
+            assert!(lo.y > 0.1 && hi.y < 0.85 && hi.x < 0.6 && lo.x > -0.6 && hi.z < 0.62, "adornment {a}: {lo:?} {hi:?}");
+            geoms.insert(geom_hash(&m));
+        }
+        assert_eq!(geoms.len(), 3);
     }
 
     #[test]
     fn mantles_are_distinct_and_dyed() {
         let mut geoms = HashSet::new();
-        for mt in 2..6u8 {
+        for mt in 2..8u8 {
             let m = mantle_graft(Look { mantle: mt, ..Look::default() }).expect("mantle mesh");
             let (lo, hi) = bounds(&m);
             assert!(lo.y > -0.4 && hi.y < 0.5 && hi.x < 0.75, "mantle {mt}: {lo:?} {hi:?}");
             geoms.insert(geom_hash(&m));
         }
-        assert_eq!(geoms.len(), 4);
+        assert_eq!(geoms.len(), 6);
         assert!(mantle_graft(Look::default()).is_none());
         assert!(mantle_graft(Look { mantle: 1, ..Look::default() }).is_none(), "the cape is the rig's own");
         assert_ne!(mantle_color(Look { dye: 3, ..Look::default() }), mantle_color(Look { dye: 4, ..Look::default() }));
     }
 
     #[test]
-    fn twenty_four_faces_are_twenty_four_shapes() {
-        let prints: HashSet<u64> = (0..24).map(face_fingerprint).collect();
-        assert_eq!(prints.len(), 24);
+    fn thirty_two_faces_are_thirty_two_shapes() {
+        let prints: HashSet<u64> = (0..32).map(face_fingerprint).collect();
+        assert_eq!(prints.len(), 32);
         // The back of the head never moves, whatever the face.
-        for i in 0..24 {
+        for i in 0..32 {
             let p = Vec3::new(0.3, 1.6, -0.3);
             assert_eq!(morph_face(face_shape(i), p), p);
         }
@@ -562,11 +664,11 @@ mod tests {
     }
 
     #[test]
-    fn twenty_markings_are_twenty_masks() {
-        let prints: HashSet<u64> = (0..20).map(marking_fingerprint).collect();
-        assert_eq!(prints.len(), 20);
+    fn thirty_two_markings_are_thirty_two_masks() {
+        let prints: HashSet<u64> = (0..32).map(marking_fingerprint).collect();
+        assert_eq!(prints.len(), 32);
         // Nothing paints the back of the head.
-        for m in 0..20 {
+        for m in 0..32 {
             assert_eq!(marking_weight(m, Vec3::new(0.0, 1.6, -0.3)), 0.0);
         }
         assert_eq!(marking_weight(0, Vec3::new(0.0, 1.6, 0.4)), 0.0);

@@ -151,7 +151,11 @@ impl Builder {
             let b = base + (s + 1) % n;
             let cc = a + n;
             let d = b + n;
-            self.idx.extend_from_slice(&[a, b, cc, b, d, cc]);
+            // Wound counter-clockwise seen from OUTSIDE (Bevy's front face).
+            // Before v0.12 these were reversed, so every prism, boxy wall and
+            // limb was inside-out: back-face culling hid the near side and
+            // showed the far side's interior.
+            self.idx.extend_from_slice(&[a, cc, b, b, cc, d]);
         }
         // Caps (fan from vertex 0 of each ring) — keeps props watertight so
         // they never show hollow interiors when the camera clips them.
@@ -159,9 +163,9 @@ impl Builder {
             let o = base + ring * n;
             for s in 1..n - 1 {
                 if ring == 0 {
-                    self.idx.extend_from_slice(&[o, o + s + 1, o + s]);
-                } else {
                     self.idx.extend_from_slice(&[o, o + s, o + s + 1]);
+                } else {
+                    self.idx.extend_from_slice(&[o, o + s + 1, o + s]);
                 }
             }
         }
@@ -731,6 +735,30 @@ pub fn spawn_contact_sheet(
 
 #[cfg(test)]
 mod tests {
+    /// Every prism triangle must face OUT of the solid (Bevy culls clockwise
+    /// faces); inside-out prisms made walls vanish from the outside.
+    #[test]
+    fn prisms_and_blobs_face_outward() {
+        for (name, build) in [
+            ("prism", Box::new(|b: &mut Builder| b.prism(Vec3::ZERO, 6, 2.0, 1.5, 3.0, 0.3, Vec3::ZERO, 0.0, 1, [1.0; 4])) as Box<dyn Fn(&mut Builder)>),
+            ("boxy", Box::new(|b: &mut Builder| b.boxy(Vec3::ZERO, 4.0, 3.0, 2.0, 0.7, 2, [1.0; 4]))),
+            ("blob", Box::new(|b: &mut Builder| b.blob(Vec3::new(0.0, 1.5, 0.0), Vec3::new(2.0, 1.5, 1.0), 4, 8, 0.0, 3, [1.0; 4]))),
+        ] {
+            let mut b = Builder::default();
+            build(&mut b);
+            let centre = Vec3::new(0.0, 1.5, 0.0);
+            for t in b.idx.chunks(3) {
+                let [p0, p1, p2] = [t[0], t[1], t[2]].map(|i| Vec3::from(b.pos[i as usize]));
+                let n = (p1 - p0).cross(p2 - p0);
+                if n.length() < 1e-6 {
+                    continue; // degenerate pole triangle
+                }
+                let mid = (p0 + p1 + p2) / 3.0;
+                assert!(n.dot(mid - centre) > 0.0, "{name}: a triangle faces inward");
+            }
+        }
+    }
+
     use super::*;
     use bevy::render::mesh::VertexAttributeValues;
 

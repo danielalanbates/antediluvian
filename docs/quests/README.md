@@ -18,7 +18,7 @@ The game features two tiers of quests in each zone:
 
 ## In the game (beta 0.8)
 
-* Authored quests: the `QUESTS` table in `crates/sim/src/quests.rs` (the six doc quests per act, five side quests per act, the Gate of Eden prologue, the mount questline, the Forbidden Arts pillar and two lineage variants: 72) plus 30 story quests in `assets/data/quests.json` - 102 authored quests in all.
+* Authored quests: the `QUESTS` table in `crates/sim/src/quests.rs` (the six doc quests per act, five side quests per act, the Gate of Eden prologue, the mount questline, the Forbidden Arts pillar and two lineage variants: 72) plus 30 story quests and 10 dungeon quests in `assets/data/quests.json` - 112 authored quests in all.
 * Generated notice-board quests: 950 (`crates/sim/src/questgen.rs`; 4 per POI, 5 per cave).
 * Each act's main story is one 9-quest chain whose finale opens the next act: see [story_main_chains.md](story_main_chains.md).
 * Quest givers are the Elder, Wanderer and Seer at every inn (doc givers such as Elder Adamah or Enoch the Prophet are played by them), the Sentinel at the Gate of Eden and Jabal in Enoch.

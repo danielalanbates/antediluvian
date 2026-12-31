@@ -32,15 +32,18 @@ pub fn parse_size(v: &str) -> Option<(u32, u32)> {
 
 /// Logical size of the screen the UI is laid out on: the window's, or in
 /// the windowless shot mode (no window at all) the capture's.
+/// In interface pixels: a larger interface has less room.
 pub fn screen_size(window: Option<&Window>) -> (f32, f32) {
-    match window {
+    let ui = crate::options::ui();
+    let (w, h) = match window {
         Some(w) => (w.width(), w.height()),
         None if enabled() => {
             let (w, h) = shot_size();
             (w as f32, h as f32)
         }
         None => (1600.0, 900.0),
-    }
+    };
+    (w / ui, h / ui)
 }
 
 #[derive(Resource)]
@@ -65,9 +68,17 @@ impl Plugin for ShotsPlugin {
         let _ = std::fs::create_dir_all(&dir);
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::from_millis(16)))
             .insert_resource(ShotsInit { dir, times })
-            .add_systems(PreStartup, init_target)
+            .add_systems(PreStartup, (init_target, long_steps))
             .add_systems(Last, (retarget_cameras, take_shots));
     }
+}
+
+/// A software GPU draws about one frame a second. Bevy caps a frame at a
+/// quarter second of game time, which would make a one-minute scene take four:
+/// let slow frames count in full (up to `ANTEDILUVIA_SHOT_DT`, default 1 s).
+fn long_steps(mut time: ResMut<Time<Virtual>>) {
+    let dt = std::env::var("ANTEDILUVIA_SHOT_DT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32);
+    time.set_max_delta(std::time::Duration::from_secs_f32(dt.clamp(0.05, 5.0)));
 }
 
 #[derive(Resource)]

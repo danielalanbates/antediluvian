@@ -53,7 +53,7 @@ fn then_refresh(msg: ClientMsg) -> Action {
 
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let Some((place, quests)) = ctx.st.board.as_ref() else {
-        text(p, "No board read yet. Stand at a point of interest or a cave mouth and press F.", 12.0, TEXT);
+        text(p, format!("No board read yet. Stand at a point of interest or a cave mouth and press {}.", crate::options::key_label(KeyCode::KeyF)), 12.0, TEXT);
         return;
     };
     text(p, format!("{place} - {} notices", quests.len()), 12.0, TEXT_DIM);

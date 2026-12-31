@@ -84,6 +84,7 @@ pub fn classify(line: &str) -> ChatTab {
         ("[raid] ", ChatTab::Group),
         ("[party] ", ChatTab::Group),
         ("[guild] ", ChatTab::Group),
+        ("[G] ", ChatTab::Group),
     ] {
         if line.starts_with(prefix) {
             return tab;
@@ -272,7 +273,10 @@ pub(crate) fn spawn(mut commands: Commands) {
                 bottom: Val::Px(214.0),
                 left: Val::Px(14.0),
                 flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(2.0),
+                row_gap: Val::Px(2.0),
+                max_width: Val::Px(340.0),
                 ..default()
             },
             Visibility::Hidden,
@@ -283,7 +287,7 @@ pub(crate) fn spawn(mut commands: Commands) {
                 strip
                     .spawn((
                         Button,
-                        Node { padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+                        Node { padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
                         BackgroundColor(BTN),
                         BorderColor(BORDER),
                         WinAction(Action::ChatTab(tab)),
@@ -346,6 +350,7 @@ mod tests {
         assert_eq!(classify("[lfg] Seth: healer lf group"), ChatTab::Lfg);
         assert_eq!(classify("[zone] Enosh: where is the cave"), ChatTab::Zone);
         assert_eq!(classify("[raid] Seth: pull in 5"), ChatTab::Group);
+        assert_eq!(classify("[G] Seth: guild meeting"), ChatTab::Group);
         assert_eq!(classify("Party: Abel, Seth"), ChatTab::Group);
         assert_eq!(classify("Raid (3), leader Seth: Abel, Seth, Enosh"), ChatTab::Group);
         assert_eq!(classify("Abel whispers: psst"), ChatTab::Whisper);

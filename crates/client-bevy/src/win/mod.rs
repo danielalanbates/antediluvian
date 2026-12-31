@@ -16,25 +16,33 @@
 //! `ANTEDILUVIA_AUTOCMD="ui bags;ui map;ui close"` opens windows in the
 //! windowless screenshot mode (see [`WinState::autocmd`]).
 
+pub mod announce;
 pub mod auction;
 pub mod bags;
+pub mod bank;
 pub mod board;
 pub mod buffs;
 pub mod charsheet;
 pub mod chattabs;
+pub mod crafting;
 pub mod death;
+pub mod deeds;
 pub mod devpanel;
 pub mod flight;
 pub mod guild;
 pub mod keybinds;
 pub mod layout;
 pub mod loot;
+pub mod player;
+pub mod mail;
 pub mod markers;
 pub mod minimap;
 pub mod questlog;
 pub mod rested;
+pub mod rolls;
 pub mod social;
 pub mod spellbook;
+pub mod swap;
 pub mod vendor;
 pub mod worldmap;
 pub mod zonebanner;
@@ -85,10 +93,19 @@ pub enum Win {
     Guild,
     Auction,
     Keybinds,
+    Crafting,
+    Deeds,
+    Bank,
+    Mail,
+    Rolls,
+    Options,
+    Player,
+    Swap,
+    Ready,
 }
 
 impl Win {
-    pub const ALL: [Win; 13] = [
+    pub const ALL: [Win; 22] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -102,6 +119,15 @@ impl Win {
         Win::Guild,
         Win::Auction,
         Win::Keybinds,
+        Win::Crafting,
+        Win::Deeds,
+        Win::Bank,
+        Win::Mail,
+        Win::Rolls,
+        Win::Options,
+        Win::Player,
+        Win::Swap,
+        Win::Ready,
     ];
 
     pub fn title(self) -> &'static str {
@@ -119,6 +145,15 @@ impl Win {
             Win::Guild => "Guild",
             Win::Auction => "Auction House",
             Win::Keybinds => "Keys and Commands",
+            Win::Crafting => "Crafting",
+            Win::Deeds => "Deeds",
+            Win::Bank => "Bank",
+            Win::Mail => "Mail and Parcels",
+            Win::Rolls => "Party Loot",
+            Win::Options => "Options",
+            Win::Player => "Player",
+            Win::Swap => "Trade",
+            Win::Ready => "Ready?",
         }
     }
 
@@ -138,6 +173,15 @@ impl Win {
             Win::Guild => "guild",
             Win::Auction => "auction",
             Win::Keybinds => "keys",
+            Win::Crafting => "crafting",
+            Win::Deeds => "deeds",
+            Win::Bank => "bank",
+            Win::Mail => "mail",
+            Win::Rolls => "rolls",
+            Win::Options => "options",
+            Win::Player => "player",
+            Win::Swap => "swap",
+            Win::Ready => "ready",
         }
     }
 
@@ -154,6 +198,12 @@ impl Win {
             "guildroster" | "roster" => Some(Win::Guild),
             "ah" | "auctions" | "auctionhouse" => Some(Win::Auction),
             "keybinds" | "bindings" | "help" | "commands" => Some(Win::Keybinds),
+            "craft" | "professions" => Some(Win::Crafting),
+            "achievements" | "titles" => Some(Win::Deeds),
+            "settings" => Some(Win::Options),
+            "vault" => Some(Win::Bank),
+            "parcel" | "parcels" => Some(Win::Mail),
+            "trade" => Some(Win::Swap),
             _ => None,
         })
     }
@@ -169,6 +219,8 @@ impl Win {
             Win::Social => Some(KeyCode::KeyO),
             Win::Guild => Some(KeyCode::KeyG),
             Win::Keybinds => Some(KeyCode::KeyK),
+            Win::Crafting => Some(KeyCode::KeyN),
+            Win::Deeds => Some(KeyCode::KeyJ),
             _ => None,
         }
     }
@@ -179,6 +231,7 @@ impl Win {
             Win::Social => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }, ClientMsg::ChannelList],
             Win::Guild => vec![ClientMsg::GuildRoster],
             Win::Auction => vec![ClientMsg::AuctionBrowse],
+            Win::Mail => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }],
             _ => Vec::new(),
         }
     }
@@ -189,11 +242,14 @@ impl Win {
 /// One entity of the latest snapshot, reduced to what the radar needs.
 #[derive(Clone, Debug)]
 pub struct Blip {
+    pub id: u64,
     pub kind: EntityKind,
     pub x: f32,
     pub y: f32,
     pub name: Option<String>,
     pub alive: bool,
+    /// Gathering spots: their own dot colour.
+    pub dot: Option<[f32; 3]>,
 }
 
 /// One aura the server reported (`ServerMsg::Auras`), with its end time on
@@ -280,6 +336,39 @@ pub struct WinState {
     pub offsets: HashMap<Win, (f32, f32)>,
     /// A title-row drag in progress.
     pub drag: Option<WinDrag>,
+    /// Bags: the item clicked on, and whether the view is sorted.
+    pub bag_pick: Option<String>,
+    pub bag_sort: bool,
+    /// Crafting: the open tab, and whether to hide what cannot be made.
+    pub craft_tab: &'static str,
+    pub craft_ready: bool,
+    pub deed_page: &'static str,
+    pub parcel: mail::Parcel,
+    pub rolls: Vec<rolls::Roll>,
+    /// News lines waiting for the banner, with the seconds each has left.
+    pub news: VecDeque<(String, f32)>,
+    /// Options the player just pressed; `options.rs` applies them.
+    pub settings: Vec<crate::options::Set>,
+    /// The action waiting for its new key.
+    pub rebind: Option<KeyCode>,
+    /// The trade on the table, or somebody's ask for one.
+    pub swap: Option<antediluvia_protocol::Swap>,
+    /// Changes to our side the player just clicked (`swap::tick`).
+    pub lays: Vec<swap::Lay>,
+    /// Somebody asks whether the group is ready.
+    pub ready: Option<swap::Check>,
+    /// Marks our group put over its targets: (who, 1 to 8).
+    pub marks: Vec<(u64, u8)>,
+    /// The player being looked at (`Win::Player`).
+    pub card: player::Card,
+    /// Whom the character walks after.
+    pub follow: Option<String>,
+    /// Emotes to act out: (who, which).
+    pub acts: Vec<(String, String)>,
+    /// Players in view with no health left, yourself included.
+    pub fallen: std::collections::HashSet<u64>,
+    /// Text to start the chat line with.
+    pub prefill: Option<String>,
 }
 
 /// A window being dragged by its title row.
@@ -330,6 +419,25 @@ impl Default for WinState {
             ah_draft: None,
             offsets: HashMap::new(),
             drag: None,
+            bag_pick: None,
+            bag_sort: false,
+            settings: Vec::new(),
+            rebind: None,
+            swap: None,
+            lays: Vec::new(),
+            ready: None,
+            marks: Vec::new(),
+            card: player::Card::default(),
+            follow: None,
+            acts: Vec::new(),
+            fallen: Default::default(),
+            prefill: None,
+            craft_tab: crafting::BASICS,
+            craft_ready: false,
+            deed_page: antediluvia_sim::deeds::PAGES[0],
+            parcel: mail::Parcel::default(),
+            rolls: Vec::new(),
+            news: VecDeque::new(),
         }
     }
 }
@@ -362,6 +470,10 @@ impl WinState {
     /// Draw order of an open window: later-opened (or raised) on top, all
     /// above the HUD and below the game menu (50) and tooltips (100).
     pub fn z_of(&self, w: Win) -> i32 {
+        // Questions with a clock running stay in sight.
+        if matches!(w, Win::Ready | Win::Rolls) {
+            return 40 + (w == Win::Ready) as i32;
+        }
         10 + self.open.iter().position(|o| *o == w).unwrap_or(0) as i32
     }
 
@@ -398,6 +510,11 @@ impl WinState {
     /// `ui <what>` from `ANTEDILUVIA_AUTOCMD`: `ui bags`, `ui only map`,
     /// `ui close`, `ui menu`, `ui social:who`, `ui chat:trade`, `ui talk`,
     /// `ui interact`, `ui accept`. Returns the messages to send.
+    /// Announce a place across the top of the screen.
+    pub fn arrive(&mut self, name: &str, subtitle: &str) {
+        self.zone = Some(ZoneCard { name: name.into(), subtitle: subtitle.into(), pvp: false, left: zonebanner::SHOW_SECS });
+    }
+
     pub fn autocmd(&mut self, arg: &str, act: Act) -> Vec<ClientMsg> {
         let arg = arg.trim();
         if let Some(rest) = arg.strip_prefix("only ") {
@@ -467,6 +584,16 @@ impl WinState {
             self.chat_scroll = n;
             return Vec::new();
         }
+        if let Some(item) = arg.strip_prefix("offer ") {
+            self.lays.push(match item.parse() {
+                Ok(gold) => swap::Lay::Gold(gold),
+                Err(_) => swap::Lay::Add(item.to_string()),
+            });
+            return Vec::new();
+        }
+        if arg == "agree" {
+            return self.swap.iter().map(|d| ClientMsg::SwapAgree { rev: d.rev }).collect();
+        }
         if let Some(tab) = arg.strip_prefix("chat:") {
             if let Some(t) = chattabs::ChatTab::from_name(tab) {
                 self.chat_tab = t;
@@ -483,6 +610,16 @@ impl WinState {
                 "channels" => SocialTab::Channels,
                 _ => self.social_tab,
             };
+        }
+        if w == Win::Crafting {
+            if let Some(t) = antediluvia_sim::crafts::CRAFTS.into_iter().find(|c| *c == sub) {
+                self.craft_tab = t;
+            }
+        }
+        if w == Win::Deeds {
+            if let Some(t) = antediluvia_sim::deeds::PAGES.into_iter().find(|c| c.eq_ignore_ascii_case(sub)) {
+                self.deed_page = t;
+            }
         }
         self.open(w);
         // The data-driven windows ask the server; it replies only when the
@@ -502,13 +639,17 @@ impl WinState {
             self.auras.retain(|id, _| here.contains(id) || Some(*id) == my_id);
         }
         self.blips.clear();
+        self.fallen.clear();
         for e in entities {
+            if e.kind == EntityKind::Player && e.health <= 0 {
+                self.fallen.insert(e.id);
+            }
             if Some(e.id) == my_id {
                 self.me = Some((e.x, e.y, e.rot));
                 self.me_health = e.health;
                 continue;
             }
-            self.blips.push(Blip { kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0 });
+            self.blips.push(Blip { id: e.id, kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0, dot: e.tag.as_deref().filter(|_| e.kind == EntityKind::Resource).and_then(crate::nodes::dot) });
         }
     }
 
@@ -618,6 +759,33 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
         ServerMsg::BgState { info } => {
             st.bg = (info.phase != "idle").then_some(info);
         }
+        ServerMsg::Inspect { who } => player::on_answer(st, *who),
+        ServerMsg::Assist { id } => {
+            if session.enemies.iter().any(|e| e.id == id) {
+                crate::targeting::set_target(session, Some(id));
+            } else {
+                crate::push_chat(session, "Their foe is out of your sight.".to_string());
+            }
+        }
+        ServerMsg::Emote { ref from, ref emote, .. } => {
+            if st.acts.len() < 64 {
+                st.acts.push((from.clone(), emote.clone()));
+            }
+            crate::track_ui::on_server_msg(msg, session);
+        }
+        ServerMsg::Swap { deal } => swap::on_swap(st, deal),
+        ServerMsg::Marks { marks } => {
+            st.marks = marks;
+            st.dirty = true;
+        }
+        ServerMsg::ReadyCheck { by, secs } => swap::on_check(st, by, secs),
+        ServerMsg::LootRoll { id, item, secs } => rolls::on_roll(st, id, item, secs),
+        ServerMsg::Announce { text } => {
+            crate::push_chat(session, text.clone());
+            if st.news.len() < 6 {
+                st.news.push_back((text, announce::SHOW_SECS));
+            }
+        }
         other => crate::track_ui::on_server_msg(other, session),
     }
 }
@@ -626,6 +794,8 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    Nothing,
+    Setting(crate::options::Set),
     Close(Win),
     /// Send these messages in order.
     Send(Vec<ClientMsg>),
@@ -638,6 +808,31 @@ pub enum Action {
     /// List the drafted item, then re-read the lots.
     AhList,
     AhCancel,
+    /// Pick a bag item (again: put it back).
+    BagPick(String),
+    BagSort,
+    CraftTab(&'static str),
+    CraftReady,
+    DeedPage(&'static str),
+    /// Put an item in the parcel (and open the parcel window).
+    Wrap(String),
+    Unwrap,
+    ParcelTo(String),
+    ParcelGold(i64),
+    ParcelGive(bool),
+    ParcelSend,
+    /// Answer a loot roll: 0 pass, 1 greed, 2 need.
+    Roll(u32, u8),
+    /// Open another window from a button.
+    Open(Win),
+    /// Start a chat line with this text.
+    Say(String),
+    /// Walk after someone, or stop.
+    Follow(Option<String>),
+    /// Change our side of the trade.
+    Lay(swap::Lay),
+    /// Answer a ready check.
+    Ready(bool),
 }
 
 /// Left-click action of a button.
@@ -671,6 +866,8 @@ struct TipText;
 
 fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
     match action {
+        Action::Nothing => {}
+        Action::Setting(s) => st.settings.push(*s),
         Action::Close(w) => st.close(*w),
         Action::Send(msgs) => {
             for m in msgs {
@@ -701,6 +898,65 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
         }
         Action::AhCancel => {
             st.ah_draft = None;
+            st.dirty = true;
+        }
+        Action::Roll(id, choice) => tx.send(rolls::answer(st, *id, *choice)),
+        Action::ParcelSend => {
+            if let Ok(msgs) = mail::messages(&st.parcel) {
+                for m in msgs {
+                    tx.send(m);
+                }
+                st.parcel = mail::Parcel { to: st.parcel.to.take(), give: st.parcel.give, ..default() };
+                st.dirty = true;
+            }
+        }
+        Action::Say(line) => st.prefill = Some(line.clone()),
+        Action::Follow(who) => {
+            st.follow = who.clone();
+            st.dirty = true;
+        }
+        Action::Lay(l) => st.lays.push(l.clone()),
+        Action::Ready(yes) => {
+            tx.send(ClientMsg::Ready { yes: *yes });
+            st.ready = None;
+            st.close(Win::Ready);
+        }
+        Action::Open(w) => {
+            st.open(*w);
+            for m in w.on_open() {
+                tx.send(m);
+            }
+        }
+        Action::Wrap(item) => {
+            st.parcel.item = Some(item.clone());
+            st.bag_pick = None;
+            if !st.is_open(Win::Mail) {
+                perform(&Action::Open(Win::Mail), st, tx);
+            }
+            st.dirty = true;
+        }
+        other => {
+            match other {
+                Action::BagPick(i) => st.bag_pick = (st.bag_pick.as_ref() != Some(i)).then(|| i.clone()),
+                Action::BagSort => st.bag_sort = !st.bag_sort,
+                Action::CraftTab(t) => {
+                    st.craft_tab = t;
+                    st.scroll.remove(&Win::Crafting);
+                }
+                Action::CraftReady => st.craft_ready = !st.craft_ready,
+                Action::DeedPage(t) => {
+                    st.deed_page = t;
+                    st.scroll.remove(&Win::Deeds);
+                }
+                Action::Unwrap => st.parcel.item = None,
+                Action::ParcelTo(n) => st.parcel.to = Some(n.clone()),
+                Action::ParcelGold(d) => st.parcel.gold = (st.parcel.gold as i64 + d).max(0) as u32,
+                Action::ParcelGive(g) => {
+                    st.parcel.give = *g;
+                    st.parcel.to = None;
+                }
+                _ => {}
+            }
             st.dirty = true;
         }
     }
@@ -739,6 +995,47 @@ pub(crate) fn button(p: &mut ChildBuilder, label: impl Into<String>, action: Act
     });
 }
 
+/// A button of a tab strip: lit when it is the chosen one.
+pub(crate) fn tab(p: &mut ChildBuilder, label: impl Into<String>, on: bool, action: Action) {
+    p.spawn((
+        Button,
+        Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+        BackgroundColor(if on { Color::srgb(0.30, 0.26, 0.14) } else { BTN }),
+        BorderColor(if on { GOLD.with_alpha(0.6) } else { BORDER }),
+        WinAction(action),
+        Blocks,
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Text::new(label),
+            TextFont { font_size: 12.0, ..default() },
+            TextColor(if on { GOLD } else { TEXT_DIM }),
+            TextLayout::new_with_no_wrap(),
+        ));
+    });
+}
+
+/// A thin progress bar, `part` of the way from 0 to 1.
+pub(crate) fn bar(p: &mut ChildBuilder, part: f32, color: Color) {
+    p.spawn((
+        Node { width: Val::Percent(100.0), height: Val::Px(6.0), flex_shrink: 0.0, ..default() },
+        BackgroundColor(Color::srgb(0.05, 0.05, 0.07)),
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Node { width: Val::Percent(part.clamp(0.0, 1.0) * 100.0), height: Val::Percent(100.0), ..default() },
+            BackgroundColor(color.with_alpha(0.85)),
+        ));
+    });
+}
+
+/// One button per class, for a character that has none yet.
+pub(crate) fn class_buttons(p: &mut ChildBuilder) {
+    for class in antediluvia_protocol::Class::ALL {
+        button(p, pretty(class.as_str()), Action::Send(vec![ClientMsg::SelectClass { class }]), TEXT);
+    }
+}
+
 /// A horizontal row with a gap; children are laid out left to right.
 pub(crate) fn row(p: &mut ChildBuilder, f: impl FnOnce(&mut ChildBuilder)) {
     p.spawn(Node {
@@ -765,17 +1062,45 @@ pub(crate) fn card(p: &mut ChildBuilder, f: impl FnOnce(&mut ChildBuilder)) {
     .with_children(f);
 }
 
-/// "bronze_sword" -> "Bronze Sword"; "mount:dire_wolf" -> "Mount: Dire Wolf".
+/// First halves of names that belong to someone ("gardeners_helm").
+const OWNERS: &[&str] = &[
+    "abels", "arkwrights", "artificers", "cains", "camps", "champions", "drinkers", "eaters", "enochs", "gardeners",
+    "gaths", "giants", "gluttons", "gnawers", "healers", "hunters", "jareds", "lahmus", "lamechs", "mahaways", "mothers",
+    "ohyahs", "penemues", "queens", "rahabs", "ravens", "rootmothers", "runners", "sailors", "semjazas", "shepherds",
+    "ships", "smelters", "tenders", "titans", "tollkeepers", "widows",
+];
+
+/// "bronze_sword" -> "Bronze Sword"; "mount:dire_wolf" -> "Mount: Dire
+/// Wolf"; "gardeners_helm" -> "Gardener's Helm"; small words stay small.
 pub fn pretty(id: &str) -> String {
-    id.replace(':', ": ")
-        .split(['_', ' '])
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
+    let id = id.replace("giant_s_", "giants_").replace(':', ": ");
+    let words: Vec<&str> = id.split(['_', ' ']).filter(|w| !w.is_empty()).collect();
+    let last = words.len().saturating_sub(1);
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 && matches!(*w, "of" | "the" | "and" | "in") {
+                return w.to_string();
             }
+            let mut s: String = w.chars().next().map(|f| f.to_uppercase().collect::<String>()).unwrap_or_default() + &w[w.chars().next().map_or(0, char::len_utf8)..];
+            if i < last && OWNERS.contains(w) {
+                s.insert(s.len() - 1, '\'');
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A server line with item ids written as names: "You equip the
+/// gardeners_helm." reads "You equip the Gardener's Helm."
+pub fn plain_words(line: &str) -> String {
+    let id = |w: &str| w.contains('_') && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b':');
+    line.split(' ')
+        .map(|w| {
+            let core = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            if id(core) { w.replacen(core, &pretty(core), 1) } else { w.to_string() }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -852,6 +1177,11 @@ pub struct Ctx<'a> {
     pub act: Act,
     pub st: &'a WinState,
     pub map_bg: Option<Handle<Image>>,
+    /// Names in the player's party.
+    pub party: &'a [String],
+    /// A keeper of this world: other players' cards offer more.
+    pub keeper: bool,
+    pub opts: &'a crate::options::Options,
 }
 
 // ─── Systems ─────────────────────────────────────────────────────────────────
@@ -862,7 +1192,7 @@ fn keys_free(session: &Session, menu_open: &crate::menu::MenuOpen) -> bool {
 
 /// Window hotkeys. Escape closes the top window (and tells the game menu to
 /// stay shut this frame); F uses the board or flight master you stand at.
-fn hotkeys(
+pub(crate) fn hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
     session: Res<Session>,
     menu_open: Res<crate::menu::MenuOpen>,
@@ -891,6 +1221,11 @@ fn hotkeys(
             tx.send(msg.1);
         }
     }
+    if keys.just_pressed(KeyCode::KeyZ) {
+        if let Some(id) = session.target_id {
+            tx.send(ClientMsg::Mark { id, mark: crate::marks::next_mark(&st.marks, id) });
+        }
+    }
 }
 
 /// Cheap digest of everything the windows read from the sheet.
@@ -910,6 +1245,12 @@ fn fingerprint(s: &CharacterSheet) -> u64 {
     s.class.map(|c| c.as_str()).hash(&mut h);
     s.faction.hash(&mut h);
     s.guild.hash(&mut h);
+    s.bank.hash(&mut h);
+    s.sold.hash(&mut h);
+    s.stable.hash(&mut h);
+    (s.bank_gold, s.deeds.len()).hash(&mut h);
+    s.title.hash(&mut h);
+    s.tally.hash(&mut h);
     h.finish()
 }
 
@@ -920,6 +1261,7 @@ fn rebuild(
     session: Res<Session>,
     roots: Query<Entity, With<WinRoot>>,
     windows: Query<&Window>,
+    opts: Res<crate::options::Options>,
     mut images: ResMut<Assets<Image>>,
     mut last: Local<(u64, f32, f32, bool)>,
     mut map_bg: Local<Option<(Act, Handle<Image>)>>,
@@ -941,10 +1283,11 @@ fn rebuild(
     for e in &roots {
         commands.entity(e).despawn_recursive();
     }
-    if st.is_open(Win::Map) && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
+    if st.is_open(Win::Map) && !crate::dungeon::inside() && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
         *map_bg = Some((session.act, images.add(worldmap::terrain_image(session.act))));
     }
-    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()) };
+    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party, keeper: session.is_dev, opts: &opts };
+    worldmap::fit(screen.1);
     for w in st.open.clone() {
         spawn_window(&mut commands, &st, w, screen, |p| match w {
             Win::Bags => bags::build(p, &ctx),
@@ -960,6 +1303,15 @@ fn rebuild(
             Win::Guild => guild::build(p, &ctx),
             Win::Auction => auction::build(p, &ctx),
             Win::Keybinds => keybinds::build(p, &ctx),
+            Win::Crafting => crafting::build(p, &ctx),
+            Win::Deeds => deeds::build(p, &ctx),
+            Win::Bank => bank::build(p, &ctx),
+            Win::Mail => mail::build(p, &ctx),
+            Win::Rolls => rolls::build(p, &ctx),
+            Win::Options => crate::options::build(p, &ctx),
+            Win::Player => player::build(p, &ctx),
+            Win::Swap => swap::build(p, &ctx),
+            Win::Ready => swap::build_ready(p, &ctx),
         });
     }
 }
@@ -1015,7 +1367,7 @@ fn drag_windows(
     mut roots: Query<(&WinRoot, &mut Node, &mut GlobalZIndex)>,
 ) {
     let screen = crate::shots::screen_size(windows.iter().next());
-    let cursor = windows.iter().next().and_then(|w| w.cursor_position());
+    let cursor = windows.iter().next().and_then(|w| w.cursor_position()).map(|c| c / crate::options::ui());
     if buttons.just_pressed(MouseButton::Left) {
         let hit: Vec<Win> = under.iter().filter(|(_, rc)| rc.mouse_over()).map(|(r, _)| r.0).collect();
         if let Some(top) = scroll_target(&st.open, &hit) {
@@ -1137,7 +1489,7 @@ fn tooltip(
     mut shown: Local<String>,
 ) {
     let Ok((mut node, mut vis)) = root.get_single_mut() else { return };
-    let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c, w.width(), w.height())));
+    let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c / crate::options::ui(), w.width() / crate::options::ui(), w.height() / crate::options::ui())));
     let hovered = tips.iter().find(|(i, _)| **i != Interaction::None);
     match (hovered, cursor) {
         (Some((_, tip)), Some((c, w, h))) => {
@@ -1177,6 +1529,7 @@ pub struct WinPlugin;
 impl Plugin for WinPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WinState>()
+            .init_resource::<crate::itemicon::ItemPictures>()
             .add_systems(
                 Startup,
                 (
@@ -1184,13 +1537,14 @@ impl Plugin for WinPlugin {
                     minimap::spawn,
                     buffs::spawn,
                     zonebanner::spawn,
+                    announce::spawn,
                     bgboard::spawn,
                     markers::spawn,
                     chattabs::spawn,
                 ),
             )
             .add_systems(Update, hotkeys.before(crate::menu::menu_toggle))
-            .add_systems(Update, (clicks, rebuild, hover, tooltip).chain().after(hotkeys))
+            .add_systems(Update, (clicks, rebuild, crate::itemicon::attach, hover, tooltip).chain().after(hotkeys))
             // (buffs::update also fills the target frame's aura row.)
             .add_systems(Update, (scroll_windows, chattabs::scroll_chat, drag_windows.after(clicks)))
             .add_systems(
@@ -1206,8 +1560,13 @@ impl Plugin for WinPlugin {
                     markers::update,
                     chattabs::update,
                     loot::auto_close,
+                    rolls::tick,
+                    swap::tick,
+                    announce::update,
                 ),
-            );
+            )
+            .init_resource::<crate::marks::MarkArt>()
+            .add_systems(Update, (crate::marks::attach.after(rebuild), crate::marks::float));
     }
 }
 
@@ -1337,6 +1696,12 @@ mod tests {
         check(chattabs::scroll_chat);
         check(clicks);
         check(rebuild);
+        check(crate::itemicon::attach);
+        check(announce::update);
+        check(rolls::tick);
+        check(swap::tick);
+        check(crate::marks::attach);
+        check(crate::marks::float);
         check(crate::ui::bar_clicks);
         check(crate::ui::update_bar_state);
         check(crate::ui::fit_hud);
@@ -1379,5 +1744,10 @@ mod tests {
     fn pretty_names() {
         assert_eq!(pretty("bronze_sword"), "Bronze Sword");
         assert_eq!(pretty("mount:dire_wolf"), "Mount: Dire Wolf");
+        assert_eq!(pretty("gardeners_helm"), "Gardener's Helm");
+        assert_eq!(pretty("amulet_of_abels_flock"), "Amulet of Abel's Flock");
+        assert_eq!(pretty("the_ark"), "The Ark");
+        assert_eq!(plain_words("You equip the gardeners_helm."), "You equip the Gardener's Helm.");
+        assert_eq!(plain_words("5 gold left"), "5 gold left");
     }
 }
