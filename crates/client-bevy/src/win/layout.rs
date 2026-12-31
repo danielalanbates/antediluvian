@@ -40,7 +40,7 @@ fn pref(win: Win) -> (f32, f32, u8) {
         Win::Keybinds => (560.0, 620.0, 2),
         Win::Crafting => (520.0, 560.0, 1),
         Win::Deeds => (460.0, 560.0, 1),
-        Win::Bank => (336.0, 560.0, 1),
+        Win::Bank => (336.0, 584.0, 1),
         Win::Mail => (440.0, 500.0, 1),
         Win::Rolls => (300.0, 300.0, 2),
         Win::Options => (420.0, 520.0, 2),

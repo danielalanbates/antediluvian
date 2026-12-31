@@ -29,6 +29,7 @@ mod nameplates;
 mod targeting;
 mod crowd;
 mod farfolk;
+mod foliage;
 mod track_ui;
 mod touch;
 mod audio;
@@ -524,7 +525,7 @@ fn main() {
         )
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
-        .add_systems(Update, (crowd::log_crowd, farfolk::walk_far))
+        .add_systems(Update, (crowd::log_crowd, farfolk::walk_far, foliage::settle))
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient, touch::touch_startup))
         .add_systems(
             Update,
@@ -1803,6 +1804,9 @@ fn spawn_act_scenery(
             _ => (trees[(s % 3) as usize], TREE_SCALE * (0.55 + hash01(s * 4) * 0.35)),
         };
         let pos = Vec3::new(x, terrain_height(act, x, z), z);
+        if terrain::water_level(act).is_some_and(|w| pos.y < w - 2.0) {
+            continue; // nothing grows on the lake bed
+        }
         let e = spawn_prop(commands, asset_server, path, pos, scale, hash01(s * 4 + 5) * 6.283);
         // CHUNK_10: decor fades out into the fog instead of drawing world-wide.
         commands.entity(e).try_insert((Terrain, DECOR_RANGE));
