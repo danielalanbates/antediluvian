@@ -20,7 +20,18 @@ Build a **world-class `.app` (and matching live web/server experience)** in Rust
 
 ---
 
-## 1a. v0.12.0-beta (2026-12-17)
+## 1a. v0.13.0-beta (2026-12-31)
+
+On top of v0.12 and still protocol 18: seven crafts and five gathering skills,
+40 named rares, 136 deeds, world bosses, loot rolls, five private dungeons,
+two-sided trades, marks, ready checks, reports and keeper tools, device codes,
+Sign in with Apple (off until a Services ID is set), movement that answers in the
+same frame, a walking far crowd, weather, footsteps and an original score. The
+"next 1,000 improvements" are listed with their state in
+`docs/beta/IMPROVEMENTS.md`. Details, limits and next steps:
+`docs/beta/V0_13_NOTES.md`.
+
+## 1b. v0.12.0-beta (2026-12-17)
 
 Server and web release on protocol 18: villages and walled capitals in every
 act, buildings solid on the server for players, mobs and wildlife, a camera that

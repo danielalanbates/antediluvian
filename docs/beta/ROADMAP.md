@@ -18,14 +18,14 @@ from having a good first hour.
 |---|---|---|
 | Classes / abilities | 8 classes x 8 abilities on a 10-slot bar, stamina/mana, cast bar, cooldowns + talents | 8–9 classes, 15–25 abilities, spellbook, rotations |
 | Quests | 112 authored (72 in `quests.rs` + 30 story quests and 10 dungeon quests in `assets/data/quests.json`) + 950 generated board quests = 1,062; one 9-quest main story per act whose finale opens the next act (beta 0.8 content batch) | thousands; "!"/"?" markers, quest log, map objectives |
-| UI windows | unit frame, 10-slot bar, cast bar, chat tabs, tracker, builder, escape menu + dev panel, bags, character, quest log, spellbook, map, minimap, vendor, loot record, board, flight, social (not draggable; mouse paths untested) | bags, character sheet, spellbook, quest log, world map, minimap, vendor, loot, AH, guild roster, friends, keybinds |
-| Social | guild, party, mail, trade, duel, raids (40), channels, friends/ignore, emotes, who (chat commands) | raid groups, channels, friends/ignore, emotes, who |
-| World | 5 acts, 200 POIs, caves, day/night, water, flight masters, offline rest XP, graveyards, zone banners | flight paths, rest XP, graveyards/spirit, weather, zone-in banners |
-| Items | equip, bank, vendors, craft, rarity tiers, durability + repair (no windows) | bags, rarity colours, durability/repair, loot rolls, set items |
+| UI windows | 22 windows (draggable by the title row), options with interface size and key changes; keys driven by script, many buttons never pressed with a real mouse | group finder, controller, colour-blind palette |
+| Social | parties, 40-raids, guilds, channels, friends/ignore, emotes, who, two-sided trade, marks, ready checks, player cards, reports, keeper tools | guild bank, calendar, group finder window |
+| World | 5 acts, 200 POIs, caves, five private dungeons, 40 rares, Omens, weather by land, day/night with moonlight, water, flight masters, rest XP, graveyards | swimming, boats, seasons, houses you can enter |
+| Items | 304 items, 175 recipes, seven crafts, five gathering skills, suits, buyback, need/greed rolls, pictures for every item | enchanting, work orders |
 | PvP | opt-in flag, capital auto-flag, honor ticks, duels, Relic of Seth battleground (queue, lineage teams, relic, waves, honor ranks + battlemaster wares) | battleground instances, honor ranks/rewards |
-| Scale | 1,000 players drawn on one screen at 46-56 fps windowless; binary delta snapshots, 22.5 KB/s per client, tick avg 6-15 ms at 1,000 (B11, loopback only) | delta + binary snapshots for hosted 1000-in-zone |
+| Scale | 1,000 bots plus one real client: all drawn (40 full bodies, 960 walking far figures); server tick 14.7 ms average here, 21-23 KB/s each on the binary wire | the walking crowd measured on a real Mac; 1,000 real links |
 | Art | low-poly CC0 + procedural props/creatures; test-counted variety: 1473 mob silhouettes over mobs.json, 6956 distinct terrain/prop meshes over 5 acts | authored hero art (asset production, not code) |
-| Login | per-machine id from the launcher (`local-<uuid>`), per-browser 128-bit id (`web_<hex>`); builder with 207 look options, live preview, name rules. Sign in with Apple dropped 2026-11-24 (no Apple Developer Program; `archive/apple-sign-in/`) | an account that survives a cleared browser (e-mail link or passkey); server-side check of the id |
+| Login | per-machine and per-browser ids, one-time device codes between them, Sign in with Apple in the browser (server checks the token; off until a Services ID is set), 268 look options | e-mail link or passkey |
 | Web | playable single + live shard, gate-checked deploys | same, auto-updated each safe release |
 
 ## Integration status (2026-11-23, branch `beta-b01-b09`, not pushed)

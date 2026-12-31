@@ -5,6 +5,8 @@ VM, the **web client** the website serves at /play, and the **macOS app** on
 GitHub Releases. A client and a server with different `PROTOCOL_VERSION`s
 cannot talk (the client shows "A new version of Antediluvia is out").
 
+`scripts/release_beta.sh` runs each step below by name from the Mac.
+
 Order matters: **server first, then web, then app.** Between the server and the
 web step, cached old browser clients are told to refresh; that is fine.
 
