@@ -3,13 +3,13 @@
 //!
 //! With binary delta snapshots the server tells one client about up to 1,200
 //! players. The frame budget is kept by drawing almost all of them as the
-//! shared block figure: one mesh, one of 16 shared skin materials, so Bevy
+//! shared far figure: one mesh, one of 16 shared skin materials, so Bevy
 //! draws the whole far crowd in a handful of instanced batches. Anything
 //! that is one entity or one UI node *per player* is reserved for the few
 //! drawn as full rigs (`MAX_PLAYER_RIGS`, nearest first, inside
 //! `RIG_LOD_RADIUS`):
 //!
-//! | per player            | full rig (near, at most 40) | block figure |
+//! | per player            | full rig (near, at most 40) | far figure |
 //! |-----------------------|-----------------------------|--------------|
 //! | skinned mesh + clips  | yes                         | no           |
 //! | health bar (3 quads)  | yes                         | no           |
@@ -41,7 +41,7 @@ pub fn name_plate(kind: EntityKind, is_me: bool, cheap: bool) -> Option<Color> {
 }
 
 /// Easing rate (1/s) toward the last position the server sent. Far players
-/// are block figures updated at 2.5 Hz: easing as briskly as a 10 Hz rig
+/// are far figure updated at 2.5 Hz: easing as briskly as a 10 Hz rig
 /// would make them dart and stop, so they glide over the whole gap instead.
 pub fn ease_rate(cheap: bool) -> f32 {
     if cheap {
@@ -70,7 +70,7 @@ pub fn log_crowd(time: Res<Time>, map: Res<crate::EntityMap>, mut acc: Local<f32
     }
     if rigs + blocks > 0 {
         info!(
-            "crowd: {} other players drawn ({rigs} rigs, {blocks} block figures), {} entities in all",
+            "crowd: {} other players drawn ({rigs} rigs, {blocks} far figures), {} entities in all",
             rigs + blocks,
             map.0.len()
         );
@@ -116,7 +116,7 @@ mod tests {
     fn block_figures_carry_no_bar_and_no_name() {
         assert!(!wants_health_bar(EntityKind::Player, true));
         assert!(name_plate(EntityKind::Player, false, true).is_none());
-        // 1,000 block figures therefore add no bar quads and no UI nodes.
+        // 1,000 far figure therefore add no bar quads and no UI nodes.
     }
 
     #[test]
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn far_figures_ease_slower_than_rigs() {
         assert!(ease_rate(true) < ease_rate(false));
-        // After one 0.4 s far-tier gap a block figure has covered most of
+        // After one 0.4 s far-tier gap a far figure has covered most of
         // the distance, so it never visibly lags a whole update behind.
         let covered = 1.0 - (-ease_rate(true) * 0.4f32).exp();
         assert!(covered > 0.8, "{covered}");

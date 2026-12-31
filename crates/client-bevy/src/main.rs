@@ -28,6 +28,7 @@ mod fct;
 mod nameplates;
 mod targeting;
 mod crowd;
+mod farfolk;
 mod track_ui;
 mod touch;
 mod audio;
@@ -523,7 +524,7 @@ fn main() {
         )
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
-        .add_systems(Update, crowd::log_crowd)
+        .add_systems(Update, (crowd::log_crowd, farfolk::walk_far))
         .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient, touch::touch_startup))
         .add_systems(
             Update,
@@ -769,7 +770,7 @@ struct Mirrored {
     /// While `time.elapsed_secs()` is below this, the entity is playing its
     /// death animation — keep the corpse visible even if it left the snapshot.
     dying_until: f32,
-    /// Crowd LOD of another player: `Some(true)` = shared block figure,
+    /// Crowd LOD of another player: `Some(true)` = shared far figure,
     /// `Some(false)` = full rig. `None` for everything else.
     lod_cheap: Option<bool>,
 }
@@ -937,18 +938,14 @@ struct RenderAssets {
     m_bar_bg: Handle<StandardMaterial>,
     m_bar_hp: Handle<StandardMaterial>,
     m_bar_foe: Handle<StandardMaterial>,
-    /// C15 crowd LOD: shared capsule impostor for far players.
-    lod_capsule: Handle<Mesh>,
-    /// One material per skin tone; distant players index in by entity id.
-    m_lod: Vec<Handle<StandardMaterial>>,
 }
 
-/// Players farther than this from the local player are block figures with no
+/// Players farther than this from the local player are far figure with no
 /// rig, animation, or nameplate (C15).
 const RIG_LOD_RADIUS: f32 = 350.0;
 /// Most other players drawn as full rigs at once. Every rig is a skinned
 /// mesh with its own look meshes, so a crowd standing on one spot must not
-/// turn into hundreds of them; the rest stay block figures however near.
+/// turn into hundreds of them; the rest stay far figures however near.
 const MAX_PLAYER_RIGS: usize = 40;
 
 /// Should a player's stand-in change? `cheap` is what it is now, `dist` its
@@ -956,7 +953,7 @@ const MAX_PLAYER_RIGS: usize = 40;
 /// rigs right now. Returns the new `cheap` when it must be respawned.
 ///
 /// The choice used to be made once, when the entity first appeared: a player
-/// who arrived from afar stayed a block figure while standing next to you
+/// who arrived from afar stayed a far figure while standing next to you
 /// (seen in the 200-bot run of 2026-11-23). Promotion and demotion use
 /// different radii so someone pacing along the boundary does not flicker.
 fn lod_swap(cheap: bool, dist: f32, rigs: usize) -> Option<bool> {
@@ -1427,62 +1424,6 @@ const BUILDING_RANGE: bevy::render::view::VisibilityRange = bevy::render::view::
 };
 
 /// Spawn one static prop scene (no server entity) and return it.
-/// Crowd-LOD stand-in for a distant player: head + torso + two legs merged
-/// into ONE mesh, so it costs exactly what the old single capsule cost but
-/// actually reads as a person at range. Built from axis-aligned boxes; at
-/// 350 m+ the silhouette is all that survives anyway.
-fn lod_humanoid_mesh() -> Mesh {
-    let mut pos: Vec<[f32; 3]> = Vec::new();
-    let mut nor: Vec<[f32; 3]> = Vec::new();
-    let mut idx: Vec<u32> = Vec::new();
-
-    // Push one axis-aligned box (centre, half-extents) as 6 flat-shaded quads.
-    let mut push_box = |c: [f32; 3], h: [f32; 3]| {
-        const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
-            ([0., 0., 1.], [1., 0., 0.], [0., 1., 0.]), // +Z
-            ([0., 0., -1.], [-1., 0., 0.], [0., 1., 0.]), // -Z
-            ([1., 0., 0.], [0., 0., -1.], [0., 1., 0.]), // +X
-            ([-1., 0., 0.], [0., 0., 1.], [0., 1., 0.]), // -X
-            ([0., 1., 0.], [1., 0., 0.], [0., 0., -1.]), // +Y
-            ([0., -1., 0.], [1., 0., 0.], [0., 0., 1.]), // -Y
-        ];
-        // Scale an axis vector by the half-extent along the axis it points
-        // down. Doing this component-wise matters: using h[0]/h[1]/h[2]
-        // positionally instead distorts every non-Z face into a slab.
-        let ax = |v: [f32; 3]| [v[0] * h[0], v[1] * h[1], v[2] * h[2]];
-        for (n, u, v) in FACES {
-            let (dn, du, dv) = (ax(n), ax(u), ax(v));
-            let base = pos.len() as u32;
-            for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                pos.push([
-                    c[0] + dn[0] + du[0] * su + dv[0] * sv,
-                    c[1] + dn[1] + du[1] * su + dv[1] * sv,
-                    c[2] + dn[2] + du[2] * su + dv[2] * sv,
-                ]);
-                nor.push(n);
-            }
-            idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        }
-    };
-
-    // Proportions roughly match the real rig so the LOD swap isn't a pop.
-    // Stacked feet-up so the figure stands ON the ground plane, ~46 units
-    // tall to match the capsule it replaces (no pop at the LOD boundary).
-    push_box([0.0, 40.0, 0.0], [6.0, 6.0, 6.0]); // head
-    push_box([0.0, 24.0, 0.0], [9.0, 9.0, 5.0]); // torso (wider than deep)
-    push_box([-4.5, 8.0, 0.0], [3.0, 8.0, 3.0]); // left leg
-    push_box([4.5, 8.0, 0.0], [3.0, 8.0, 3.0]); // right leg
-
-    let mut mesh = Mesh::new(
-        bevy::render::mesh::PrimitiveTopology::TriangleList,
-        bevy::render::render_asset::RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
-    mesh.insert_indices(bevy::render::mesh::Indices::U32(idx));
-    mesh
-}
-
 /// Solid world decor the player must not walk through.
 ///
 /// Every prop (buildings, trees, rocks, fences, carts) is spawned CLIENT-side
@@ -2138,22 +2079,6 @@ fn setup(
             unlit: true,
             ..default()
         }),
-        lod_capsule: meshes.add(lod_humanoid_mesh()),
-        // One shared tan capsule for the whole distant crowd was the single
-        // ugliest thing on screen at 1000 players — a field of identical
-        // featureless pills. Same draw-call budget, but now a head/torso/legs
-        // silhouette in the SAME 16-tone skin palette the real rigs use, so a
-        // crowd reads as a crowd of people instead of cloned markers.
-        m_lod: look::SKIN
-            .iter()
-            .map(|(_, c)| {
-                materials.add(StandardMaterial {
-                    base_color: Color::srgb(c[0], c[1], c[2]),
-                    perceptual_roughness: 0.9,
-                    ..default()
-                })
-            })
-            .collect(),
     };
     commands.insert_resource(assets);
 
@@ -2186,17 +2111,16 @@ fn spawn_visual(
         // C15 crowd LOD: distant players are one shared capsule, no rig,
         // no animation graph, no nameplate.
         EntityKind::Player if cheap => {
-            let lod_look = antediluvia_protocol::Look::unpack(e.look.unwrap_or(0));
-            let lod_scale = look::body_scale(lod_look);
+            let look = antediluvia_protocol::Look::unpack(e.look.unwrap_or(0));
+            let kind = farfolk::kind_of(look, e.appearance.map_or(e.id as u32, |a| a[0]));
             let mut m = Entity::PLACEHOLDER;
             commands.entity(root).with_children(|p| {
+                // `walk_far` dresses it: one mesh of a shared few hundred.
                 m = p
                     .spawn((
-                        Mesh3d(assets.lod_capsule.clone()),
-                        MeshMaterial3d(assets.m_lod[lod_look.skin as usize % assets.m_lod.len()].clone()),
-                        // Skin tone, build and height survive at range: one
-                        // shared mesh, one of 20 shared materials, a scale.
-                        Transform::from_xyz(0.0, 30.0 * lod_scale.y, 0.0).with_rotation(rot).with_scale(lod_scale),
+                        Transform::from_rotation(rot).with_scale(look::body_scale(look) * farfolk::SCALE),
+                        Visibility::default(),
+                        farfolk::FarBody::new(kind, e.id),
                     ))
                     .id();
             });
@@ -2384,7 +2308,7 @@ fn spawn_visual(
     // Floating gold name over NPCs, WoW-style, so the Elder, Innkeeper and
     // Quartermaster can be told apart at a glance; pale blue names over the
     // other players near enough to be full rigs (B11: bounded by the rig
-    // budget, block figures have none).
+    // budget, far figure have none).
     if let Some(colour) = crowd::name_plate(e.kind, is_me, cheap) {
         if let Some(name) = e.name.as_deref() {
             let height = if e.kind == EntityKind::Npc { NAME_HEIGHT } else { PLAYER_NAME_HEIGHT };
@@ -4050,11 +3974,11 @@ mod crowd_lod_tests {
     /// between the two radii, and never exceeds the rig budget.
     #[test]
     fn lod_follows_distance_with_hysteresis_and_a_budget() {
-        // A block figure that walks up to you becomes a rig.
+        // A far figure that walks up to you becomes a rig.
         assert_eq!(lod_swap(true, 50.0, 0), Some(false));
         // Not while the budget is full.
         assert_eq!(lod_swap(true, 50.0, MAX_PLAYER_RIGS), None);
-        // A rig that walks away becomes a block figure.
+        // A rig that walks away becomes a far figure.
         assert_eq!(lod_swap(false, RIG_LOD_RADIUS * 2.0, 5), Some(true));
         // Between the radii nothing changes, whichever it is.
         for d in [RIG_LOD_RADIUS * 0.85, RIG_LOD_RADIUS, RIG_LOD_RADIUS * 1.2] {
@@ -4066,7 +3990,7 @@ mod crowd_lod_tests {
         assert_eq!(lod_swap(true, 2000.0, 0), None);
         // First sight.
         assert!(!lod_initial(100.0, 0));
-        assert!(lod_initial(100.0, MAX_PLAYER_RIGS), "budget full: block figure even when near");
+        assert!(lod_initial(100.0, MAX_PLAYER_RIGS), "budget full: far figure even when near");
         assert!(lod_initial(RIG_LOD_RADIUS + 1.0, 0));
         // 1000 players on one spot: walking the swap rule over all of them
         // settles at the budget, not at 1000 rigs.
