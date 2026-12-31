@@ -67,6 +67,7 @@ mod vfx;
 mod itemicon;
 mod nodes;
 mod figures;
+mod dungeon;
 mod win;
 
 use atmosphere::{act_mood, update_atmosphere, Sun};
@@ -548,7 +549,7 @@ fn main() {
                 update_target_frame,
                 update_banner,
                 update_ui_panels,
-                (update_atmosphere, skydome::update_sky),
+                (update_atmosphere, skydome::update_sky, dungeon::gloom.after(update_atmosphere).after(skydome::update_sky).after(lighting::apply_env_map)),
                 grass::update_grass,
                 grass::sway_grass,
                 ambient::update_ambient_critters,
@@ -574,6 +575,7 @@ fn main() {
                 touch::overlay_poll,
                 look::builder::scroll_builder_rows,
                 spawn_heal_vfx.after(receive_from_server),
+                (dungeon::swap_scenery, dungeon::draw_rings).chain().after(receive_from_server),
             ),
         )
         .run();
@@ -773,6 +775,8 @@ pub struct Session {
     pub cast: Option<(String, f32, f32)>,
     /// Server entity ids that just received a heal this frame (for `vfx.heal` bursts).
     pub heal_vfx: Vec<u64>,
+    /// Circles a boss is drawing on the floor, for `dungeon::draw_rings`.
+    pub teles: Vec<dungeon::Tele>,
 }
 
 pub use look::builder::Builder;
@@ -826,6 +830,7 @@ impl Default for Session {
             gcd: (0.0, 0.0),
             cast: None,
             heal_vfx: Vec::new(),
+            teles: Vec::new(),
         }
     }
 }
@@ -1760,14 +1765,17 @@ fn spawn_act_scenery(
     };
     for (path, pos, scale, yaw) in inn {
         let e = spawn_prop(commands, asset_server, path, *pos, *scale, *yaw);
-        commands.entity(e).insert(Terrain);
+        commands.entity(e).try_insert(Terrain);
     }
 
     // Non-gameplay decor scatter, deterministic per act.
     let act_idx = Act::ALL.iter().position(|a| *a == act).unwrap_or(0) as u64;
     let trees = tree_set(act);
     let flora = kenney_flora(act);
-    let poi_sites: Vec<(f32, f32)> = pois_for_act(act).map(|p| (p.x, p.y)).collect();
+    let poi_sites: Vec<(f32, f32)> = pois_for_act(act)
+        .map(|p| (p.x, p.y))
+        .chain(antediluvia_sim::dungeons::DUNGEONS.iter().filter(|d| d.act == act).map(|d| (d.at.x, d.at.y)))
+        .collect();
     for i in 0..340u64 { // C05 450 → v0.12 340: lighter scatter for CPU/GPU
         let s = act_idx * 100_000 + i;
         let x = (hash01(s * 4 + 1) - 0.5) * antediluvia_protocol::WORLD_BOUNDS * 2.0;
@@ -1791,7 +1799,7 @@ fn spawn_act_scenery(
         let pos = Vec3::new(x, terrain_height(act, x, z), z);
         let e = spawn_prop(commands, asset_server, path, pos, scale, hash01(s * 4 + 5) * 6.283);
         // CHUNK_10: decor fades out into the fog instead of drawing world-wide.
-        commands.entity(e).insert((Terrain, DECOR_RANGE));
+        commands.entity(e).try_insert((Terrain, DECOR_RANGE));
     }
 
     // Procedural scatter: 1,200 formation sites (deformed-dome rocks and the
@@ -1859,13 +1867,13 @@ fn spawn_act_scenery(
                 hash01(s0 + j as u64) * 6.283,
             );
             if *tilt > 0.0 {
-                commands.entity(e).insert(Terrain);
+                commands.entity(e).try_insert(Terrain);
                 // capstone leans across the gap
                 commands.entity(e).entry::<Transform>().and_modify(move |mut t| {
                     t.rotation = Quat::from_rotation_z(*tilt * 0.35) * t.rotation;
                 });
             } else {
-                commands.entity(e).insert(Terrain);
+                commands.entity(e).try_insert(Terrain);
             }
         }
     }
@@ -1879,6 +1887,8 @@ fn spawn_act_scenery(
         |x, z| terrain_height(act, x, z),
     );
 
+    dungeon::spawn_doors(commands, meshes, materials, act);
+
     // POI cairns (C04): a small stone stack marks each discoverable site.
     for (i, poi) in pois_for_act(act).enumerate() {
         let pos = Vec3::new(poi.x, terrain_height(act, poi.x, poi.y), poi.y);
@@ -1890,7 +1900,7 @@ fn spawn_act_scenery(
             14.0,
             hash01(i as u64 * 7 + 3) * 6.283,
         );
-        commands.entity(e).insert(Terrain);
+        commands.entity(e).try_insert(Terrain);
     }
 }
 
@@ -2155,7 +2165,7 @@ fn spawn_visual(
                     })
                     .id();
             });
-            commands.entity(root).insert(Mover {
+            commands.entity(root).try_insert(Mover {
                 rig: body,
                 last: pos,
                 moving: false,
@@ -2225,15 +2235,15 @@ fn spawn_visual(
                     .id();
             });
             if let Some(t) = tint {
-                commands.entity(rig).insert(t);
+                commands.entity(rig).try_insert(t);
             }
             if let Some(p) = parts {
-                commands.entity(rig).insert(p);
+                commands.entity(rig).try_insert(p);
             }
             if let Some(l) = player_look {
-                commands.entity(rig).insert(look::apply::LookRig { look: l });
+                commands.entity(rig).try_insert(look::apply::LookRig { look: l });
             }
-            commands.entity(root).insert(Mover {
+            commands.entity(root).try_insert(Mover {
                 rig,
                 last: pos,
                 moving: false,
@@ -2347,7 +2357,7 @@ fn spawn_visual(
     }
 
     if is_me {
-        commands.entity(root).insert(PlayerTag);
+        commands.entity(root).try_insert(PlayerTag);
     }
     let lod_cheap = (e.kind == EntityKind::Player && !is_me).then_some(cheap);
     Mirrored { root, model, bar_fill, bar, bar_shown: (e.health < e.max_health).into(), mount_model: None, dying_until: 0.0, lod_cheap }
@@ -2422,6 +2432,8 @@ fn receive_from_server(
     while let Ok(msg) = rx.0.try_recv() {
         match msg {
             ServerMsg::Welcome { entity_id, character, is_dev } => {
+                // A fresh session starts on the map until told otherwise.
+                dungeon::set(None, 0);
                 session.on_welcome(entity_id, &character, is_dev);
                 // The browser gate (scripts/web_gate.py) reads this line.
                 info!("[beta] in world as {}", character.name);
@@ -2533,6 +2545,19 @@ fn receive_from_server(
             }
             // Answer to the heartbeat (net.rs, B2-1).
             ServerMsg::Pong => debug!("[net] heartbeat answered"),
+            // Into, out of, or further through a dungeon.
+            ServerMsg::Instance { dungeon: id, bosses } => {
+                let before = dungeon::here().map(|(d, _)| d.id);
+                dungeon::set(id.as_deref(), bosses);
+                let now = dungeon::here();
+                if now.map(|(d, _)| d.id) != before {
+                    if let Some((d, _)) = now {
+                        wins.arrive(d.name, &format!("Levels {}-{}", d.levels.0, d.levels.1));
+                    }
+                }
+                wins.dirty = true;
+            }
+            ServerMsg::Telegraph { x, y, r, secs, kind } => session.teles.push(dungeon::Tele { x, y, r, secs, kind }),
             // beta-server-track (B05-B08): windows where there is one,
             // chat text for the rest.
             other => win::on_server_msg(other, &mut session, &mut wins),
@@ -2608,12 +2633,12 @@ fn receive_from_server(
                             faction: e.faction.clone(),
                         };
                         if loadouts.get(m.root).map_or(true, |cur| *cur != lo) {
-                            commands.entity(m.root).insert(lo);
+                            commands.entity(m.root).try_insert(lo);
                         }
                     }
                     // Movement smoothing: record the authoritative target;
                     // `smooth_motion` eases the transform toward it per frame.
-                    commands.entity(m.root).insert(NetTarget {
+                    commands.entity(m.root).try_insert(NetTarget {
                         pos: Vec3::new(e.x, terrain_height(session.act, e.x, e.y), e.y),
                         rot: e.rot,
                     });
@@ -2688,7 +2713,7 @@ fn receive_from_server(
                     if e.kind == EntityKind::Player {
                         commands
                             .entity(m.root)
-                            .insert(Loadout {
+                            .try_insert(Loadout {
                                 weapon: e.weapon.clone(),
                                 chest: e.chest.clone(),
                                 back: e.back.clone(),
@@ -2889,6 +2914,16 @@ fn dispatch_dev_line(line: &str, tx: &NetTx) -> bool {
         ["god"] => Some(DevCmd::Godmode),
         ["xp", n] => n.parse().ok().map(|amount| DevCmd::GiveXp { amount }),
         ["questdone", id] => Some(DevCmd::QuestComplete { id: id.to_string() }),
+        ["dungeon", "leave"] => {
+            tx.send(ClientMsg::DungeonLeave);
+            return true;
+        }
+        ["dungeon", id] => {
+            let Some(d) = antediluvia_sim::dungeons::dungeon(id) else { return false };
+            tx.send(ClientMsg::Dev { cmd: DevCmd::Teleport { x: d.at.x, y: d.at.y } });
+            tx.send(ClientMsg::DungeonEnter { id: d.id.to_string() });
+            return true;
+        }
         ["time", t] => t.parse().ok().map(|t| DevCmd::TimeOfDay { t }),
         ["travel", a] => {
             let act = match *a {

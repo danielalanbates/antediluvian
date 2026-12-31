@@ -192,7 +192,7 @@ pub fn tuft_placement(act: antediluvia_protocol::Act, cx: i64, cz: i64, k: u64) 
     }
     let x = cx as f32 * CELL + h01(seed ^ 1) * CELL;
     let z = cz as f32 * CELL + h01(seed ^ 2) * CELL;
-    if road_dist(x, z) <= 34.0 {
+    if road_dist(x, z) <= 34.0 || crate::dungeon::inside() {
         return None;
     }
     let y = terrain_height(act, x, z);
@@ -220,6 +220,7 @@ pub fn update_grass(
     q_player: Query<&Transform, (With<crate::PlayerTag>, Without<GrassTuft>)>,
     mut state: ResMut<GrassState>,
     mut tufts: Query<&mut Transform, (With<GrassTuft>, Without<crate::PlayerTag>)>,
+    mut was_indoors: Local<bool>,
 ) {
     let Ok(pt) = q_player.get_single() else { return };
     let act = session.act;
@@ -227,10 +228,13 @@ pub fn update_grass(
         (pt.translation.x / CELL).floor() as i64,
         (pt.translation.z / CELL).floor() as i64,
     );
-    if cell == state.cell && act == state.act {
+    // Nothing grows indoors; coming or going replants the whole ring.
+    let indoors = crate::dungeon::inside();
+    if cell == state.cell && act == state.act && indoors == *was_indoors {
         return;
     }
-    if act != state.act {
+    if act != state.act || indoors != *was_indoors {
+        *was_indoors = indoors;
         state.slot_cell.iter_mut().for_each(|s| *s = None);
     }
     state.cell = cell;
@@ -420,6 +424,13 @@ pub fn update_far_grass(
     let act = session.act;
     let pc = ((pt.translation.x / FAR_CHUNK).floor() as i64, (pt.translation.z / FAR_CHUNK).floor() as i64);
     let far = &mut *far;
+    if crate::dungeon::inside() {
+        for (_, e) in far.spawned.drain() {
+            commands.entity(e).despawn();
+        }
+        far.centre = None;
+        return;
+    }
     if far.centre != Some((pc.0, pc.1, act)) {
         let act_changed = far.centre.map_or(true, |c| c.2 != act);
         far.centre = Some((pc.0, pc.1, act));

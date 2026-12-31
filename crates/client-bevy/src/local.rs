@@ -153,7 +153,11 @@ pub fn start_local(
 
                 // Snapshot at ~10 Hz (every other tick), whole zone (solo = no AoI).
                 if ticks % 2 == 0 {
-                    let (tick, entities) = world.zone_snapshot(act);
+                    let (tick, mut entities) = world.zone_snapshot(act);
+                    // Only the map, or only the hall you are in.
+                    let slot = world.player_pos(act, me).and_then(antediluvia_sim::dungeons::slot_of);
+                    let here: std::collections::HashSet<EntityId> = world.ids_in_slot(act, slot);
+                    entities.retain(|e| here.contains(&e.id));
                     let tod = (0.42 + start.elapsed().as_secs_f32() / 2880.0).fract(); // a 48-minute day, from mid-morning
                     let time_of_day = world.time_override.unwrap_or(tod);
                     send(ServerMsg::Snapshot { act, tick, time_of_day, entities });

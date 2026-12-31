@@ -50,6 +50,22 @@ pub fn body(tag: &str) -> Option<Body> {
         "blood_smith" => Body::Folk("Goblin_Male", 1.15),
         "sorcerer" => Body::Folk("Wizard", 1.0),
         "nephilim_raider" => Body::Folk("Viking_Female", 1.55),
+        // Dungeon bosses.
+        "hall_shemvet" => Body::Folk("Worker_Female", 1.9),
+        "hall_choir" => Body::Grown(2, 2.2),
+        "hall_nachal" => Body::Grown(2, 3.2),
+        "hall_baraq" => Body::Folk("Soldier_Male", 2.2),
+        "hall_vaultstone" => Body::Grown(0, 2.6),
+        "hall_shadow" => Body::Folk("Ninja_Male", 2.5),
+        "hall_gibbor" => Body::Folk("Zombie_Male", 2.4),
+        "hall_matron" => Body::Grown(5, 2.6),
+        "hall_ognasur" => Body::Folk("Viking_Male", 3.2),
+        "hall_irad" => Body::Folk("Knight_Golden_Male", 2.1),
+        "hall_bellows" => Body::Grown(7, 2.6),
+        "hall_masterwork" => Body::Grown(8, 3.0),
+        "hall_methuel" => Body::Folk("Wizard", 2.0),
+        "hall_inktide" => Body::Grown(6, 2.8),
+        "hall_rahav" => Body::Grown(2, 3.6),
         t if is_built(t) => Body::Built,
         _ => return None,
     })
@@ -357,6 +373,9 @@ mod tests {
                 assert!(body(tag).is_some(), "{tag} has no body");
                 assert_eq!(body(&format!("{tag}_alpha")), body(tag));
             }
+        }
+        for b in antediluvia_sim::dungeons::DUNGEONS.iter().flat_map(|d| &d.bosses) {
+            assert!(body(b.tag).is_some(), "{} has no body", b.tag);
         }
         for t in BUILT {
             assert_eq!(body(t), Some(Body::Built));

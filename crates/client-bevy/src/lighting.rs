@@ -204,7 +204,7 @@ pub fn apply_env_map(
                         (images.add(d), images.add(s))
                     })
                     .clone();
-                commands.entity(e).insert(EnvironmentMapLight {
+                commands.entity(e).try_insert(EnvironmentMapLight {
                     diffuse_map: diff,
                     specular_map: spec,
                     intensity,

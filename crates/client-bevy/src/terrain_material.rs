@@ -237,7 +237,7 @@ fn skin_rocks(
         commands
             .entity(e)
             .remove::<(RockSkin, MeshMaterial3d<StandardMaterial>)>()
-            .insert(MeshMaterial3d(arrays.rocks[r.0 % arrays.rocks.len()].clone()));
+            .try_insert(MeshMaterial3d(arrays.rocks[r.0 % arrays.rocks.len()].clone()));
     }
 }
 
@@ -256,7 +256,7 @@ fn skin_rock_scenes(
         for d in children.iter_descendants(root) {
             if meshes.contains(d) {
                 found = true;
-                commands.entity(d).insert(RockSkin((root.index() as usize) % ROCK_TINTS.len()));
+                commands.entity(d).try_insert(RockSkin((root.index() as usize) % ROCK_TINTS.len()));
             }
         }
         if found {
@@ -287,7 +287,7 @@ fn upgrade_ground(
         commands
             .entity(e)
             .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert(MeshMaterial3d(mat));
+            .try_insert(MeshMaterial3d(mat));
     }
 }
 

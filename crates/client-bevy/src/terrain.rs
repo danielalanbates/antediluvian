@@ -157,6 +157,9 @@ fn landforms(act: Act, x: f32, z: f32) -> f32 {
 /// Water table per act (render height of the translucent water plane):
 /// Eden's rivers fill their channels; the Abyssal Basins sit in floodwater.
 pub fn water_level(act: Act) -> Option<f32> {
+    if crate::dungeon::inside() {
+        return None;
+    }
     match act {
         Act::Eden => Some(-16.0),
         Act::Flood => Some(-28.0),
@@ -179,6 +182,9 @@ const CAPITAL_BLEND: f32 = 340.0;
 /// the water where the land would have put them in a river or the flood
 /// (Nod in Eden and both Flood capitals sat underwater before).
 pub fn terrain_height(act: Act, x: f32, z: f32) -> f32 {
+    if crate::dungeon::inside() {
+        return 0.0; // dressed stone floors are level
+    }
     let h = raw_height(act, x, z);
     for (cx, cz) in CAPITALS {
         let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt();

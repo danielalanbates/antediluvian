@@ -7,7 +7,7 @@
 
 use antediluvia_protocol::{Act, CharacterSheet, ClientMsg, EntityKind};
 use antediluvia_sim::quests::{self, quest_faction};
-use antediluvia_sim::{questgen, travel};
+use antediluvia_sim::{dungeons, questgen, travel};
 use bevy::prelude::*;
 
 use super::{questlog, WinState, GOLD};
@@ -125,6 +125,14 @@ pub fn board_mark(sheet: &CharacterSheet, anchor: usize) -> Option<Mark> {
 /// What F does where the character stands: (hint, message).
 pub fn place_action(act: Act, x: f32, y: f32) -> Option<(String, ClientMsg)> {
     let pos = glam::Vec2::new(x, y);
+    if let Some((d, _)) = crate::dungeon::here() {
+        return (pos.distance(d.threshold()) <= dungeons::EXIT_RANGE)
+            .then(|| (format!("F - leave {}", d.name), ClientMsg::DungeonLeave));
+    }
+    if let Some(d) = dungeons::door_near(act, pos) {
+        let (lo, hi) = d.levels;
+        return Some((format!("F - enter {} (levels {lo}-{hi}, 1 to 5 players)", d.name), ClientMsg::DungeonEnter { id: d.id.to_string() }));
+    }
     if let Some(i) = questgen::anchor_at(act, pos) {
         return Some((format!("F - read the notice board at {}", questgen::anchors()[i].name), ClientMsg::QuestBoard));
     }
@@ -280,7 +288,7 @@ pub(crate) fn update(
                 }
             }
             for (i, a) in questgen::anchors().iter().enumerate() {
-                if a.act != act || (a.pos.x - mx).hypot(a.pos.y - my) > BOARD_RANGE {
+                if crate::dungeon::inside() || a.act != act || (a.pos.x - mx).hypot(a.pos.y - my) > BOARD_RANGE {
                     continue;
                 }
                 if let Some(m) = board_mark(s, i) {

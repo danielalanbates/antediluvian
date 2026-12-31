@@ -412,7 +412,7 @@ fn critter_slot(slot: usize, act: Act, pcx: f32, pcz: f32) -> CritterSlot {
     let on_road = road_dist(x, z) <= 40.0;
     let under_water = water_level(act).map(|w| y < w + 1.0).unwrap_or(false);
     // Birds don't care about roads or water; ground critters do.
-    let hidden = on_road || (under_water && kind != CritterKind::Bird);
+    let hidden = crate::dungeon::inside() || on_road || (under_water && kind != CritterKind::Bird);
     let lift = match kind {
         CritterKind::Butterfly => 6.0 + h01(seed ^ 0xB32D) * 10.0,
         CritterKind::Bird => 130.0 + h01(seed ^ 0xB32D) * 150.0,
@@ -546,6 +546,7 @@ pub fn update_ambient_critters(
         Without<crate::PlayerTag>,
     >,
     assets: Res<AmbientMeshes>,
+    mut was_indoors: Local<bool>,
 ) {
     let Ok(pt) = q_player.get_single() else {
         return;
@@ -555,9 +556,11 @@ pub fn update_ambient_critters(
         (pt.translation.x / CELL).floor() as i64,
         (pt.translation.z / CELL).floor() as i64,
     );
-    if cell == state.cell && act == state.act {
+    let indoors = crate::dungeon::inside();
+    if cell == state.cell && act == state.act && indoors == *was_indoors {
         return;
     }
+    *was_indoors = indoors;
     state.cell = cell;
     state.act = act;
     let (pcx, pcz) = (pt.translation.x, pt.translation.z);
@@ -567,7 +570,7 @@ pub fn update_ambient_critters(
         t.translation = s.anchor;
         t.scale = Vec3::splat(if s.hidden { 0.0 } else { 1.0 });
         // The animator recomputes the rest from (slot, act, time).
-        commands.entity(e).insert(SeatedCritter {
+        commands.entity(e).try_insert(SeatedCritter {
             kind: s.kind,
             anchor: s.anchor,
             phase: s.phase,
@@ -707,6 +710,7 @@ pub fn update_ambient_particles(
         Without<crate::PlayerTag>,
     >,
     assets: Res<AmbientMeshes>,
+    mut was_indoors: Local<bool>,
 ) {
     let Ok(pt) = q_player.get_single() else {
         return;
@@ -716,9 +720,11 @@ pub fn update_ambient_particles(
         (pt.translation.x / CELL).floor() as i64,
         (pt.translation.z / CELL).floor() as i64,
     );
-    if cell == state.pcell && act == state.pact {
+    let indoors = crate::dungeon::inside();
+    if cell == state.pcell && act == state.pact && indoors == *was_indoors {
         return;
     }
+    *was_indoors = indoors;
     state.pcell = cell;
     state.pact = act;
     let (pcx, pcz) = (pt.translation.x, pt.translation.z);
@@ -730,7 +736,7 @@ pub fn update_ambient_particles(
         }
         m.0 = assets.particle_mats[particle_index(s.kind)].clone();
         t.translation = s.anchor;
-        commands.entity(e).insert(SeatedParticle {
+        commands.entity(e).try_insert(SeatedParticle {
             kind: s.kind,
             anchor: s.anchor,
             phase: s.phase,

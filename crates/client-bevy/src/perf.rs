@@ -108,12 +108,12 @@ fn propagate_visibility_range(
                 stack.extend(kids.iter().copied());
             }
             if e != root && meshes.get(e).is_ok() {
-                commands.entity(e).insert(range.clone());
+                commands.entity(e).try_insert(range.clone());
                 found = true;
             }
         }
         if found {
-            commands.entity(root).insert(RangePropagated);
+            commands.entity(root).try_insert(RangePropagated);
         }
     }
 }

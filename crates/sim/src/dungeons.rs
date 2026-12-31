@@ -145,7 +145,7 @@ pub static DUNGEONS: [Dungeon; 5] = [
         name: "The Serpent's Cloister",
         act: Act::Eden,
         levels: (10, 14),
-        at: Vec2::new(-1250.0, -1650.0),
+        at: Vec2::new(-1360.0, -2040.0),
         intro: "Someone has been keeping the old garden's walks swept. The fountain in the middle runs the wrong way.",
         floors: &[
             fl(0.0, 900.0, 320.0, 260.0),
@@ -206,7 +206,7 @@ pub static DUNGEONS: [Dungeon; 5] = [
         name: "The Oath Vaults",
         act: Act::Hermon,
         levels: (22, 26),
-        at: Vec2::new(-1150.0, 1750.0),
+        at: Vec2::new(-1360.0, 2120.0),
         intro: "Two hundred swore on the summit. What they swore on is kept down here.",
         floors: &[
             fl(0.0, 1040.0, 340.0, 260.0),
@@ -397,7 +397,7 @@ pub static DUNGEONS: [Dungeon; 5] = [
         name: "The Drowned Archive",
         act: Act::Flood,
         levels: (58, 60),
-        at: Vec2::new(1080.0, -1480.0),
+        at: Vec2::new(1880.0, -40.0),
         intro: "Every name before the rain is written here. The ink has started to run.",
         floors: &[
             fl(-1050.0, 800.0, 320.0, 300.0),

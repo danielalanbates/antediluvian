@@ -3799,6 +3799,11 @@ impl World {
         (z.tick, z.entities.values().map(|e| e.to_state()).collect())
     }
 
+    /// Everything on the map (`None`) or in one dungeon hall.
+    pub fn ids_in_slot(&self, act: Act, slot: Option<usize>) -> std::collections::HashSet<EntityId> {
+        self.zones.get(&act).map(|z| z.entities.values().filter(|e| crate::dungeons::slot_of(e.pos) == slot).map(|e| e.id).collect()).unwrap_or_default()
+    }
+
     /// A player's current position (for area-of-interest culling).
     pub fn player_pos(&self, act: Act, id: EntityId) -> Option<Vec2> {
         self.zones.get(&act)?.entities.get(&id).map(|e| e.pos)

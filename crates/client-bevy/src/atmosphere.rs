@@ -146,7 +146,7 @@ pub fn update_atmosphere(
         };
 
         // Spawn rain in Flood act
-        if session.act == Act::Flood {
+        if session.act == Act::Flood && !crate::dungeon::inside() {
             let mesh = meshes.get_or_insert_with(|| global_meshes.add(Sphere::new(1.0))).clone();
             let mat = materials.get_or_insert_with(|| global_materials.add(StandardMaterial {
                 base_color: Color::srgba(0.6, 0.7, 0.8, 0.4),

@@ -51,10 +51,19 @@ pub fn tall(win: Win) -> bool {
     matches!(win, Win::Map | Win::Spellbook)
 }
 
+/// Side of the map picture on a screen this tall: the whole picture shows
+/// without scrolling, under the window's title and over its legend.
+pub fn map_side(sh: f32) -> f32 {
+    (sh - 60.0 - BOTTOM.min(sh * 0.2) - 116.0).clamp(300.0, super::worldmap::MAP_PX)
+}
+
 /// Where a window sits on a `sw` x `sh` screen. Always fully on screen for
 /// any screen at least 640x480; shrinks rather than overflowing.
 pub fn rect(win: Win, sw: f32, sh: f32) -> Rect {
-    let (pw, ph, col) = pref(win);
+    let (mut pw, ph, col) = pref(win);
+    if win == Win::Map {
+        pw = map_side(sh) + 24.0;
+    }
     let w = pw.min(sw - 2.0 * MARGIN).max(120.0);
     // The map and spellbook are tall: they sit right of the unit frame and
     // may use the band beside it as well.

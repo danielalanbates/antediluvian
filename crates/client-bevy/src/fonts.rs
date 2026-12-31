@@ -52,7 +52,7 @@ fn fit(
             f.font = faces.bold.clone();
         }
         f.font_size = (f.font_size * SCALE).round();
-        commands.entity(e).insert(Fitted(f.font_size));
+        commands.entity(e).try_insert(Fitted(f.font_size));
     }
 }
 

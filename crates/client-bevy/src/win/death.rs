@@ -14,6 +14,9 @@ use crate::Session;
 
 /// Text of the prompt for a character lying dead at (`x`, `y`).
 pub fn prompt(act: Act, x: f32, y: f32) -> (String, String) {
+    if let Some((d, _)) = crate::dungeon::here() {
+        return ("Release spirit - rise at the threshold".into(), format!("You wake just inside {}, at half health.", d.name));
+    }
     let (name, pos) = travel::nearest_graveyard(act, glam::Vec2::new(x, y));
     let dist = pos.distance(glam::Vec2::new(x, y));
     (

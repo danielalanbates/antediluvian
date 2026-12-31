@@ -452,6 +452,11 @@ impl WinState {
     /// `ui <what>` from `ANTEDILUVIA_AUTOCMD`: `ui bags`, `ui only map`,
     /// `ui close`, `ui menu`, `ui social:who`, `ui chat:trade`, `ui talk`,
     /// `ui interact`, `ui accept`. Returns the messages to send.
+    /// Announce a place across the top of the screen.
+    pub fn arrive(&mut self, name: &str, subtitle: &str) {
+        self.zone = Some(ZoneCard { name: name.into(), subtitle: subtitle.into(), pvp: false, left: zonebanner::SHOW_SECS });
+    }
+
     pub fn autocmd(&mut self, arg: &str, act: Act) -> Vec<ClientMsg> {
         let arg = arg.trim();
         if let Some(rest) = arg.strip_prefix("only ") {
@@ -1153,10 +1158,11 @@ fn rebuild(
     for e in &roots {
         commands.entity(e).despawn_recursive();
     }
-    if st.is_open(Win::Map) && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
+    if st.is_open(Win::Map) && !crate::dungeon::inside() && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
         *map_bg = Some((session.act, images.add(worldmap::terrain_image(session.act))));
     }
-    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()), party: &session.party };
+    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party };
+    worldmap::fit(screen.1);
     for w in st.open.clone() {
         spawn_window(&mut commands, &st, w, screen, |p| match w {
             Win::Bags => bags::build(p, &ctx),

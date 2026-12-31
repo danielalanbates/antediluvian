@@ -4,7 +4,10 @@
 //! flight masters, enemy capitals, quest pins and the player's arrow.
 //! North (server -y, the default camera's "forward") is up.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use antediluvia_protocol::{Act, CharacterSheet, WORLD_BOUNDS};
+use antediluvia_sim::dungeons::{self, Dungeon};
 use antediluvia_sim::quests::{self, Objective};
 use antediluvia_sim::{caves, pois, questgen, travel, world as simw};
 use bevy::prelude::*;
@@ -16,6 +19,17 @@ use crate::terrain::{terrain_height, water_level};
 
 /// Side of the square map picture, in pixels.
 pub const MAP_PX: f32 = 580.0;
+/// The side it is drawn at just now (smaller on a short screen).
+static SIDE: AtomicU32 = AtomicU32::new(MAP_PX as u32);
+
+fn side() -> f32 {
+    SIDE.load(Ordering::Relaxed) as f32
+}
+
+/// Draw the map to fit a screen this tall.
+pub(crate) fn fit(screen_h: f32) {
+    SIDE.store(super::layout::map_side(screen_h) as u32, Ordering::Relaxed);
+}
 /// Resolution of the terrain picture.
 const TEX: u32 = 96;
 
@@ -24,6 +38,31 @@ const TEX: u32 = 96;
 pub fn project(x: f32, y: f32, size: f32) -> (f32, f32) {
     let f = |v: f32| ((v + WORLD_BOUNDS) / (2.0 * WORLD_BOUNDS)).clamp(0.0, 1.0) * size;
     (f(x), f(y))
+}
+
+/// Middle and pixels per world unit of a dungeon's plan on a square map.
+pub fn plan_fit(d: &Dungeon, size: f32) -> (glam::Vec2, f32) {
+    let (mut lo, mut hi) = (glam::Vec2::MAX, glam::Vec2::MIN);
+    for f in d.floors {
+        lo = lo.min(f.at - f.half);
+        hi = hi.max(f.at + f.half);
+    }
+    ((lo + hi) * 0.5, size * 0.92 / (hi - lo).max_element())
+}
+
+/// Position on a dungeon's plan, in map pixels.
+pub fn plan_project(d: &Dungeon, x: f32, y: f32, size: f32) -> (f32, f32) {
+    let (mid, k) = plan_fit(d, size);
+    (size * 0.5 + (x - mid.x) * k, size * 0.5 + (y - mid.y) * k)
+}
+
+/// Where a position is on whichever map is showing: the dungeon's plan
+/// inside one, else the act's.
+fn place(x: f32, y: f32) -> (f32, f32) {
+    match crate::dungeon::here() {
+        Some((d, _)) => plan_project(d, x, y, side()),
+        None => project(x, y, side()),
+    }
 }
 
 /// Inverse of [`project`] (centre of the pixel grid cell).
@@ -169,7 +208,7 @@ fn act_title(act: Act) -> &'static str {
 
 /// A square marker centred on a world position, with a hover name.
 fn dot(m: &mut ChildBuilder, x: f32, y: f32, size: f32, color: Color, round: bool, tip: String) {
-    let (px, py) = project(x, y, MAP_PX);
+    let (px, py) = place(x, y);
     let mut e = m.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -193,7 +232,7 @@ fn dot(m: &mut ChildBuilder, x: f32, y: f32, size: f32, color: Color, round: boo
 
 /// A text glyph centred on a world position.
 fn glyph(m: &mut ChildBuilder, x: f32, y: f32, s: &str, size: f32, color: Color, tip: String) {
-    let (px, py) = project(x, y, MAP_PX);
+    let (px, py) = project(x, y, side());
     m.spawn((
         Text::new(s),
         TextFont { font_size: size, ..default() },
@@ -213,7 +252,7 @@ fn glyph(m: &mut ChildBuilder, x: f32, y: f32, s: &str, size: f32, color: Color,
 /// A cartoon quest badge (round gold bubble, brown ink outline and glyph),
 /// matching the "!"/"?" markers floating over givers in the world.
 fn quest_badge(m: &mut ChildBuilder, x: f32, y: f32, s: &str, ready: bool, tip: String) {
-    let (px, py) = project(x, y, MAP_PX);
+    let (px, py) = project(x, y, side());
     let size = 20.0;
     let fill = if ready { Color::srgb(1.0, 0.90, 0.25) } else { Color::srgb(1.0, 0.78, 0.10) };
     let ink = Color::srgb(0.32, 0.15, 0.03);
@@ -242,7 +281,7 @@ fn quest_badge(m: &mut ChildBuilder, x: f32, y: f32, s: &str, ready: bool, tip: 
 }
 
 fn label(m: &mut ChildBuilder, x: f32, y: f32, s: &str, color: Color) {
-    let (px, py) = project(x, y, MAP_PX);
+    let (px, py) = place(x, y);
     m.spawn((
         Text::new(s),
         TextFont { font_size: 10.0, ..default() },
@@ -250,20 +289,121 @@ fn label(m: &mut ChildBuilder, x: f32, y: f32, s: &str, color: Color) {
         TextLayout::new_with_no_wrap(),
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px((px + 7.0).min(MAP_PX - 6.0 * s.len() as f32).max(0.0)),
+            left: Val::Px((px + 7.0).min(side() - 6.0 * s.len() as f32).max(0.0)),
             top: Val::Px(py - 6.0),
             ..default()
         },
     ));
 }
 
+/// The player: a dot and a nose showing the facing.
+fn player_marks(m: &mut ChildBuilder, x: f32, y: f32, rot: f32) {
+    let (px, py) = place(x, y);
+    let (nx, ny) = nose_offset(rot, 8.0);
+    for (cx, cy, size, kind) in [(px + nx, py + ny, 6.0, MapMark::Nose), (px, py, 11.0, MapMark::Player)] {
+        m.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(cx - size / 2.0),
+                top: Val::Px(cy - size / 2.0),
+                width: Val::Px(size),
+                height: Val::Px(size),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.25, 1.0, 0.35)),
+            BorderColor(Color::BLACK),
+            BorderRadius::MAX,
+            kind,
+        ));
+    }
+}
+
+/// The plan of the dungeon you are standing in.
+fn build_plan(p: &mut ChildBuilder, ctx: &Ctx, d: &Dungeon, down: u8) {
+    let (lo, hi) = d.levels;
+    text(p, format!("{} - levels {lo}-{hi}, 1 to 5 players", d.name), 12.0, TEXT_DIM);
+    p.spawn((
+        Node { width: Val::Px(side()), height: Val::Px(side()), overflow: Overflow::clip(), ..default() },
+        BackgroundColor(Color::srgb(0.075, 0.07, 0.065)),
+    ))
+    .with_children(|m| {
+        let (_, k) = plan_fit(d, side());
+        // Outlines first, then floors, so rooms that meet read as one space.
+        for (grow, wall) in [(3.0, true), (0.0, false)] {
+            for f in d.floors {
+                let shut = f.gate & !down != 0;
+                let (px, py) = plan_project(d, f.at.x, f.at.y, side());
+                let (w, h) = (f.half.x * 2.0 * k + grow * 2.0, f.half.y * 2.0 * k + grow * 2.0);
+                let c = match (wall, shut) {
+                    (true, _) => Color::srgb(0.46, 0.38, 0.25),
+                    (false, true) => Color::srgb(0.34, 0.13, 0.10),
+                    (false, false) => Color::srgb(0.27, 0.25, 0.22),
+                };
+                let mut e = m.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(px - w * 0.5),
+                        top: Val::Px(py - h * 0.5),
+                        width: Val::Px(w),
+                        height: Val::Px(h),
+                        ..default()
+                    },
+                    BackgroundColor(c),
+                ));
+                if shut && !wall {
+                    let holders: Vec<&str> =
+                        d.bosses.iter().enumerate().filter(|(i, _)| f.gate & !down & (1 << i) != 0).map(|(_, b)| b.name).collect();
+                    e.insert((Interaction::default(), Blocks, Tip(format!("Sealed until you defeat {}", holders.join(" and ")))));
+                }
+            }
+        }
+        let t = d.threshold();
+        dot(m, t.x, t.y, 13.0, GOLD, false, "Threshold - the way out".into());
+        label(m, t.x, t.y, "Way out", GOLD);
+        for (i, b) in d.bosses.iter().enumerate() {
+            let at = d.floors[b.room].at;
+            let dead = down & (1 << i) != 0;
+            let c = if dead { Color::srgb(0.45, 0.45, 0.45) } else { Color::srgb(0.95, 0.28, 0.20) };
+            let line = if dead { format!("{} (defeated)", b.name) } else { b.name.to_string() };
+            dot(m, at.x, at.y, 15.0, c, true, line.clone());
+            // Under the marker, centred, so long names stay on the map.
+            let (px, py) = place(at.x, at.y);
+            m.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px((px - 100.0).clamp(0.0, side() - 200.0)),
+                    top: Val::Px(py + 10.0),
+                    width: Val::Px(200.0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+            ))
+            .with_children(|n| {
+                n.spawn((
+                    Text::new(line),
+                    TextFont { font_size: 11.0, ..default() },
+                    TextColor(c.mix(&Color::WHITE, 0.45)),
+                    TextLayout::new_with_justify(JustifyText::Center),
+                ));
+            });
+        }
+        let (x, y, rot) = ctx.st.me.unwrap_or((t.x, t.y, 0.0));
+        player_marks(m, x, y, rot);
+    });
+    text(p, "Green you | Gold way out | Red boss | Dark red sealed door\nF at the threshold leaves. The dungeon keeps your progress for 10 minutes.", 10.0, TEXT_DIM);
+}
+
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
+    if let Some((d, down)) = crate::dungeon::here() {
+        return build_plan(p, ctx, d, down);
+    }
     let s = ctx.sheet;
     let act = ctx.act;
     let (lo, hi) = antediluvia_sim::mobs::act_band(act);
     text(p, format!("{} - levels {lo}-{hi}", act_title(act)), 12.0, TEXT_DIM);
     let mut map = p.spawn((
-        Node { width: Val::Px(MAP_PX), height: Val::Px(MAP_PX), overflow: Overflow::clip(), ..default() },
+        Node { width: Val::Px(side()), height: Val::Px(side()), overflow: Overflow::clip(), ..default() },
         BackgroundColor(Color::srgb(0.20, 0.26, 0.18)),
     ));
     map.with_children(|m| {
@@ -274,16 +414,16 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                     position_type: PositionType::Absolute,
                     left: Val::Px(0.0),
                     top: Val::Px(0.0),
-                    width: Val::Px(MAP_PX),
-                    height: Val::Px(MAP_PX),
+                    width: Val::Px(side()),
+                    height: Val::Px(side()),
                     ..default()
                 },
             ));
         }
         // Enemy capitals: a translucent disc the size of the PvP ground.
         for z in simw::pvp_zones(act) {
-            let (px, py) = project(z.x, z.y, MAP_PX);
-            let r = z.radius / (2.0 * WORLD_BOUNDS) * MAP_PX;
+            let (px, py) = project(z.x, z.y, side());
+            let r = z.radius / (2.0 * WORLD_BOUNDS) * side();
             let own = s.faction.as_deref() == Some(z.faction.as_str());
             let c = if own { Color::srgba(0.3, 0.7, 0.3, 0.28) } else { Color::srgba(0.85, 0.2, 0.15, 0.30) };
             m.spawn((
@@ -325,6 +465,12 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 label(m, n.pos.x, n.pos.y, n.name, c);
             }
         }
+        for d in dungeons::DUNGEONS.iter().filter(|d| d.act == act) {
+            let (lo, hi) = d.levels;
+            let c = Color::srgb(0.80, 0.50, 0.95);
+            dot(m, d.at.x, d.at.y, 13.0, c, false, format!("Dungeon: {} (levels {lo}-{hi}, 1 to 5 players)", d.name));
+            label(m, d.at.x, d.at.y, d.name, c);
+        }
         dot(m, 0.0, 0.0, 13.0, GOLD, false, format!("{} - vendor, bank, flight master", travel::inn_name(act)));
         // Label below the marker so the player's arrow (usually near the
         // inn early on) does not sit on the text.
@@ -334,37 +480,16 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             let g = if pin.ready { "?" } else { "!" };
             // Lifted off the spot (like a pin) so the player's arrow or a
             // place marker underneath stays visible.
-            let lift = 14.0 / MAP_PX * 2.0 * WORLD_BOUNDS;
+            let lift = 14.0 / side() * 2.0 * WORLD_BOUNDS;
             quest_badge(m, pin.x, pin.y - lift, g, pin.ready, format!("{}{}", pin.label, if pin.ready { " - hand in here" } else { "" }));
         }
-        // The player: a dot and a nose showing the facing.
         let (x, y, rot) = ctx.st.me.unwrap_or((s.x, s.y, 0.0));
-        let (px, py) = project(x, y, MAP_PX);
-        let (nx, ny) = nose_offset(rot, 8.0);
-        let mark = |m: &mut ChildBuilder, cx: f32, cy: f32, size: f32, kind: MapMark| {
-            m.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(cx - size / 2.0),
-                    top: Val::Px(cy - size / 2.0),
-                    width: Val::Px(size),
-                    height: Val::Px(size),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.25, 1.0, 0.35)),
-                BorderColor(Color::BLACK),
-                BorderRadius::MAX,
-                kind,
-            ));
-        };
-        mark(m, px + nx, py + ny, 6.0, MapMark::Nose);
-        mark(m, px, py, 11.0, MapMark::Player);
+        player_marks(m, x, y, rot);
     });
     text(
         p,
         format!(
-            "Green you | Gold inn | Tan place ({} found) | Brown cave | Blue flight master\n+ graveyard | ! and ? quests | Red disc enemy capital | hover for names",
+            "Green you | Gold inn | Tan place ({} found) | Brown cave | Blue flight master | Violet dungeon\n+ graveyard | ! and ? quests | Red disc enemy capital | hover for names",
             s.discovered.len()
         ),
         10.0,
@@ -375,7 +500,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
 /// Keep the player's arrow current while the map is open.
 pub(crate) fn update_player(st: Res<super::WinState>, mut q: Query<(&MapMark, &mut Node)>) {
     let Some((x, y, rot)) = st.me else { return };
-    let (px, py) = project(x, y, MAP_PX);
+    let (px, py) = place(x, y);
     let (nx, ny) = nose_offset(rot, 8.0);
     for (mark, mut node) in &mut q {
         let (cx, cy, size) = match mark {
@@ -404,6 +529,18 @@ mod tests {
         assert!(project(1000.0, 0.0, 600.0).0 > 300.0);
         // Out-of-bounds positions clamp to the edge.
         assert_eq!(project(99_999.0, -99_999.0, 600.0), (600.0, 0.0));
+    }
+
+    #[test]
+    fn every_dungeon_plan_fits_its_map() {
+        for d in &dungeons::DUNGEONS {
+            for f in d.floors {
+                for c in [f.at - f.half, f.at + f.half] {
+                    let (x, y) = plan_project(d, c.x, c.y, MAP_PX);
+                    assert!((0.0..=MAP_PX).contains(&x) && (0.0..=MAP_PX).contains(&y), "{}: {x},{y}", d.id);
+                }
+            }
+        }
     }
 
     #[test]
