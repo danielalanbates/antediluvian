@@ -397,7 +397,7 @@ pub static DUNGEONS: [Dungeon; 5] = [
         name: "The Drowned Archive",
         act: Act::Flood,
         levels: (58, 60),
-        at: Vec2::new(-1350.0, -1150.0),
+        at: Vec2::new(1080.0, -1480.0),
         intro: "Every name before the rain is written here. The ink has started to run.",
         floors: &[
             fl(-1050.0, 800.0, 320.0, 300.0),

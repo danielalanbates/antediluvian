@@ -116,6 +116,9 @@ fn every_enemy_capital_force_flags_and_own_capital_does_not() {
             for (who, expect) in [(Some(enemy), true), (Some(z.faction.as_str()), false), (None, true)] {
                 owner += 1;
                 let id = spawn(&mut w, owner, &format!("P{owner}"), act, outside, who);
+                // A level 60 beast can kill this newcomer in one tick, and the
+                // fallen are not flagged; the border is what is tested here.
+                w.dev_godmode(act, id);
                 w.step();
                 assert!(!flagged(&w, act, id), "{act:?} {}: flagged outside the border as {who:?}", z.name);
                 assert!(!w.player_sheet(act, id).unwrap().pvp, "never opted in");
