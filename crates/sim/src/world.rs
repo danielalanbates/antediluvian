@@ -245,6 +245,18 @@ fn active_mount(sheet: &CharacterSheet) -> Option<&str> {
     sheet.equipment.get("mount").and_then(|m| m.strip_prefix("mount:"))
 }
 
+/// Speed multiplier of the active mount.
+fn mount_pace(sheet: &CharacterSheet) -> f32 {
+    active_mount(sheet).map_or(1.6, |sp| mount_tier(sp).0)
+}
+
+/// Units a second a character walks or rides at, snares aside. The game
+/// client predicts its own steps with this.
+pub fn travel_speed(sheet: &CharacterSheet, mounted: bool) -> f32 {
+    let tired = if sheet.wakefulness < 5.0 { 0.5 } else { 1.0 };
+    PLAYER_SPEED * tired * if mounted { mount_pace(sheet) } else { 1.0 }
+}
+
 /// Bag capacity: 40, +8 while a brute mount is the active mount.
 pub fn inv_cap(sheet: &CharacterSheet) -> usize {
     40 + active_mount(sheet).map_or(0, |sp| mount_tier(sp).1)
@@ -1429,15 +1441,7 @@ impl World {
                     }
                     if e.intent.length_squared() > 0.0001 && !st.stunned && !st.rooted {
                         let dir = e.intent.normalize_or_zero();
-                        let mount_mult = if e.mounted {
-                            e.sheet
-                                .as_ref()
-                                .and_then(|s| active_mount(s))
-                                .map(|sp| mount_tier(sp).0)
-                                .unwrap_or(1.6)
-                        } else {
-                            1.0
-                        };
+                        let mount_mult = if e.mounted { e.sheet.as_ref().map_or(1.6, mount_pace) } else { 1.0 };
                         e.pos += dir * (e.speed * fatigue_penalty * mount_mult * st.speed) * DT;
                         if crate::dungeons::slot_of(e.pos).is_none() {
                             e.pos = e.pos.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));

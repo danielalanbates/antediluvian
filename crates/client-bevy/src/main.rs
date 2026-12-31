@@ -57,6 +57,7 @@ mod local;
 struct PlayerJump { start: Option<f32> }
 mod net;
 mod perf;
+mod predict;
 mod propgen;
 mod lighting;
 mod menu;
@@ -447,6 +448,7 @@ fn main() {
         .add_plugins(terrain_material::TerrainMaterialPlugin)
         .init_resource::<lighting::EnvMaps>()
         .init_resource::<music::Conductor>()
+        .init_resource::<predict::Predictor>()
         .add_systems(Update, (lighting::apply_env_map, lighting::drift_ripples))
         // Sky.
         .insert_resource(ClearColor(Color::srgb(0.45, 0.62, 0.82)))
@@ -454,7 +456,10 @@ fn main() {
         // Higher-resolution shadow atlas for crisp, modern-looking shadows.
         .insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 2048 })
         .insert_resource(tx)
+        // Before everything else, so a scripted key press is news to all.
+        .add_systems(PreUpdate, dev_autocmd.after(bevy::input::InputSystem))
         .insert_resource(AutoCmd {
+            held: Vec::new(),
             cmds: std::env::var("ANTEDILUVIA_AUTOCMD")
                 .map(|v| v.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
                 .unwrap_or_default(),
@@ -536,7 +541,6 @@ fn main() {
                 look::builder::builder_screen.after(orbit_camera),
                 link::panel.before(look::builder::builder_screen).before(menu::menu_toggle),
                 dev_console,
-                dev_autocmd,
                 menu::menu_toggle,
                 menu::menu_buttons,
                 menu::menu_hover,
@@ -609,9 +613,41 @@ struct Billboard;
 /// Where the server last put this entity (10 Hz); the render transform eases
 /// toward it every frame so movement stays smooth between snapshots.
 #[derive(Component)]
+#[require(Glide)]
 struct NetTarget {
     pos: Vec3,
     rot: f32,
+}
+
+/// The straight, even stride between two snapshots. Easing toward the newest
+/// spot instead made everybody surge and brake ten times a second.
+#[derive(Component, Default)]
+struct Glide {
+    from: Vec3,
+    to: Vec3,
+    start: f32,
+    secs: f32,
+}
+
+impl Glide {
+    /// A new spot at `now`; `here` is where the body is drawn.
+    fn aim(&mut self, now: f32, here: Vec3, to: Vec3) {
+        if to.distance_squared(self.to) < 1e-4 && self.secs > 0.0 {
+            return;
+        }
+        // The next stride most likely takes as long as the last one did. After
+        // a rest there is no telling, so assume the common ten a second.
+        let gap = now - self.start;
+        self.secs = if self.secs > 0.0 && gap < 0.55 { gap.max(0.08) * 1.08 } else { 0.11 };
+        // Carry on from where the old stride is by now, not from last frame's
+        // spot, or every snapshot would cost a frame's walk.
+        let from = if self.start > 0.0 && here.distance_squared(self.to) < 200.0 * 200.0 { self.at(now) } else { here };
+        *self = Self { from, to, start: now, secs: self.secs };
+    }
+
+    fn at(&self, now: f32) -> Vec3 {
+        self.from.lerp(self.to, ((now - self.start) / self.secs.max(1e-3)).clamp(0.0, 1.0))
+    }
 }
 
 /// On the SceneRoot entity of a character: the animation clips this rig uses.
@@ -2771,26 +2807,26 @@ fn send_input(
     orbit: Res<Orbit>,
     session: Res<Session>,
     time: Res<Time>,
-    mut last_dir: Local<(i8, i8)>,
-    mut last_yaw: Local<f32>,
+    mut sent: Local<(Vec2, f32)>,
+    mut autorun: Local<bool>,
     colliders: Res<PropColliders>,
+    mut steps: ResMut<predict::Predictor>,
     q_me: Query<&Transform, With<PlayerTag>>,
     menu_open: Res<menu::MenuOpen>,
     touch_move: Res<touch::TouchMove>,
 ) {
     // Ground-plane position of the local player, for prop collision tests.
-    let me_pos = q_me
-        .get_single()
-        .map(|t| Vec2::new(t.translation.x, t.translation.z))
-        .unwrap_or(Vec2::ZERO);
+    let me_pos = steps.at().map(|p| Vec2::new(p.x, p.y)).or_else(|| q_me.get_single().ok().map(|t| Vec2::new(t.translation.x, t.translation.z))).unwrap_or(Vec2::ZERO);
     // While chat, the dev console or the builder owns the keyboard, game keys
     // are disabled (typing "heal" in the console used to press H and E).
     if session.typing() {
         // Still send zero movement if we were moving.
-        if *last_dir != (0, 0) {
-            *last_dir = (0, 0);
+        if sent.0 != Vec2::ZERO {
+            *sent = (Vec2::ZERO, time.elapsed_secs());
+            steps.steer = Vec2::ZERO;
             tx.send(ClientMsg::Move { dx: 0.0, dy: 0.0 });
         }
+        *autorun = false;
         return;
     }
 
@@ -2816,16 +2852,26 @@ fn send_input(
     f = (f + tf).clamp(-1, 1);
     s = (s + ts).clamp(-1, 1);
 
-    // Re-send when the keys OR the camera yaw changed meaningfully while moving.
-    let yaw_moved = (f, s) != (0, 0) && (orbit.yaw - *last_yaw).abs() > 0.03;
-    if (f, s) != *last_dir || yaw_moved {
-        *last_dir = (f, s);
-        *last_yaw = orbit.yaw;
-        // Camera forward projected onto the ground, in server coords (x, y=z).
-        let fwd = Vec2::new(-orbit.yaw.sin(), -orbit.yaw.cos());
-        let right = Vec2::new(-fwd.y, fwd.x);
-        let dir = fwd * f as f32 + right * s as f32;
-        let dir = deflect_around_props(dir, &me_pos, &colliders);
+    // R keeps walking until a step forward or back (or R again) ends it.
+    if keys.just_pressed(KeyCode::KeyR) {
+        *autorun = !*autorun;
+    } else if f != 0 {
+        *autorun = false;
+    } else if *autorun {
+        f = 1;
+    }
+
+    // Camera forward projected onto the ground, in server coords (x, y=z).
+    let fwd = Vec2::new(-orbit.yaw.sin(), -orbit.yaw.cos());
+    let right = Vec2::new(-fwd.y, fwd.x);
+    let dir = (fwd * f as f32 + right * s as f32).normalize_or_zero();
+    let dir = deflect_around_props(dir, &me_pos, &colliders).normalize_or_zero();
+    // Starting and stopping go out at once; a turn of the camera or a scrape
+    // along a wall at most fifteen times a second.
+    let halted = (dir == Vec2::ZERO) != (sent.0 == Vec2::ZERO);
+    if halted || (dir.dot(sent.0) < 0.9995 && dir != Vec2::ZERO && now - sent.1 > 0.066) {
+        *sent = (dir, now);
+        steps.steer = dir;
         tx.send(ClientMsg::Move { dx: dir.x, dy: dir.y });
     }
     // Space is JUMP only. It used to also fire Attack and burn the ability
@@ -2975,6 +3021,29 @@ fn dispatch_dev_line(line: &str, tx: &NetTx) -> bool {
 struct AutoCmd {
     cmds: std::collections::VecDeque<String>,
     next_at: f32,
+    /// Keys held down for a while ("hold WD 2.5"), and until when.
+    held: Vec<(KeyCode, f32)>,
+}
+
+/// "W", "7", "Space": the keys a scripted run can press.
+fn key_named(k: &str) -> Option<KeyCode> {
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV,
+        KeyW, KeyX, KeyY, KeyZ,
+    ];
+    const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    match k {
+        "Space" => Some(Space),
+        "Escape" => Some(Escape),
+        "Tab" => Some(Tab),
+        "Enter" => Some(Enter),
+        _ => match k.as_bytes() {
+            [c @ b'A'..=b'Z'] => Some(LETTERS[(c - b'A') as usize]),
+            [c @ b'0'..=b'9'] => Some(DIGITS[(c - b'0') as usize]),
+            _ => None,
+        },
+    }
 }
 
 fn dev_autocmd(
@@ -2984,9 +3053,16 @@ fn dev_autocmd(
     mut wins: ResMut<win::WinState>,
     mut session: ResMut<Session>,
     mut orbit: ResMut<Orbit>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
     let Some(mut ac) = ac else { return };
     let now = time.elapsed_secs();
+    ac.held.retain(|(k, until)| {
+        if now >= *until {
+            keys.release(*k);
+        }
+        now < *until
+    });
     if now < ac.next_at {
         return;
     }
@@ -3022,6 +3098,20 @@ fn dev_autocmd(
                 ("type", t) => session.link.typed = link::clean(t),
                 ("use", t) => tx.send(ClientMsg::LinkRedeem { code: t.into() }),
                 _ => session.link.open = false,
+            }
+        } else if let Some(arg) = line.strip_prefix("press ") {
+            // "press B": one tap of a real key, through the same input the
+            // keyboard feeds.
+            if let Some(k) = key_named(arg.trim()) {
+                keys.press(k);
+                ac.held.push((k, now + 0.1));
+            }
+        } else if let Some((names, secs)) = line.strip_prefix("hold ").and_then(|a| a.split_once(' ')) {
+            // "hold WD 2.5": hold keys down for some seconds.
+            let secs: f32 = secs.trim().parse().unwrap_or(1.0);
+            for k in names.chars().filter_map(|c| key_named(&c.to_string())) {
+                keys.press(k);
+                ac.held.push((k, now + secs));
             }
         } else if line == "tab" {
             // The Tab key (UI-16), for windowless runs.
@@ -3679,36 +3769,82 @@ fn update_hit_flinch(
     }
 }
 
-/// Ease every networked transform toward its latest server target (C15's
-/// 10 Hz snapshots would otherwise stutter at snapshot rate). Exponential
-/// smoothing ~14/s ≈ dead-on within a frame or two without rubber-banding;
-/// rotation slerps on the model child.
+/// Move everyone between snapshots: the player's own character by its
+/// predicted steps (`predict.rs`), all others in even strides.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn smooth_motion(
     time: Res<Time>,
-    mut roots: Query<(&NetTarget, &mut Transform, &ServerEnt)>,
+    session: Res<Session>,
+    wins: Res<win::WinState>,
+    mut steps: ResMut<predict::Predictor>,
+    mut who: Local<Option<u64>>,
+    mut trace: Local<Option<bool>>,
+    mut roots: Query<(Ref<NetTarget>, &mut Glide, &mut Transform, &ServerEnt)>,
     map: Res<EntityMap>,
     mut models: Query<&mut Transform, Without<NetTarget>>,
 ) {
-    let dt = time.delta_secs();
+    let (now, dt) = (time.elapsed_secs(), time.delta_secs());
+    if *who != session.my_id {
+        *who = session.my_id;
+        steps.stop();
+    }
     let k_rig = 1.0 - (-crowd::ease_rate(false) * dt).exp();
     let k_far = 1.0 - (-crowd::ease_rate(true) * dt).exp();
-    for (target, mut t, ent) in &mut roots {
+    for (target, mut glide, mut t, ent) in &mut roots {
         let mirrored = map.0.get(&ent.0);
-        // Block figures are updated at 2.5 Hz: glide, do not dart (B11).
-        let k = if mirrored.is_some_and(|m| m.lod_cheap == Some(true)) { k_far } else { k_rig };
-        let d = target.pos - t.translation;
-        if d.length_squared() > 200.0 * 200.0 {
-            t.translation = target.pos; // teleport/travel: snap, don't glide
+        let mut rot = target.rot;
+        if Some(ent.0) == session.my_id {
+            if target.is_changed() {
+                steps.snapshot(now, glam::Vec2::new(target.pos.x, target.pos.z));
+            }
+            let speed = own_speed(&session, &wins, ent.0, now, mirrored.is_some_and(|m| m.mount_model.is_some()));
+            let steer = steps.steer;
+            let p = steps.step(now, dt, glam::Vec2::new(steer.x, steer.y), speed, |from, to| own_step(session.act, from, to));
+            t.translation = Vec3::new(p.x, terrain_height(session.act, p.x, p.y), p.y);
+            if *trace.get_or_insert_with(|| std::env::var_os("ANTEDILUVIA_TRACE").is_some()) {
+                println!("step {now:.3} {:.1} {:.1} {:.1} {:.1} {:.2} {:.2} {speed:.0}", p.x, p.y, target.pos.x, target.pos.z, steer.x, steer.y);
+            }
+            if steer != Vec2::ZERO && speed > 0.0 {
+                rot = steer.y.atan2(steer.x);
+            }
         } else {
-            t.translation += d * k;
+            if target.is_changed() {
+                glide.aim(now, t.translation, target.pos);
+            }
+            t.translation = if (target.pos - t.translation).length_squared() > 200.0 * 200.0 {
+                target.pos // teleport/travel: snap, don't glide
+            } else {
+                glide.at(now)
+            };
         }
+        // Block figures are updated at 2.5 Hz: turn, do not dart (B11).
+        let k = if mirrored.is_some_and(|m| m.lod_cheap == Some(true)) { k_far } else { k_rig };
         if let Some(m) = mirrored.and_then(|m| m.model) {
             if let Ok(mut mt) = models.get_mut(m) {
-                let want = Quat::from_rotation_y(-target.rot);
+                let want = Quat::from_rotation_y(-rot);
                 mt.rotation = mt.rotation.slerp(want, k);
             }
         }
     }
+}
+
+/// How fast the server will let us walk, as far as we can tell from here.
+/// What we cannot see (how strong a snare is), `predict.rs` learns.
+fn own_speed(session: &Session, wins: &win::WinState, me: u64, now: f32, mounted: bool) -> f32 {
+    let Some(sheet) = session.sheet.as_ref().filter(|s| s.health > 0) else { return 0.0 };
+    if wins.auras_of(Some(me)).iter().any(|a| a.until > now && matches!(a.kind.as_str(), "stun" | "root")) {
+        return 0.0;
+    }
+    antediluvia_sim::world::travel_speed(sheet, mounted)
+}
+
+/// The server's own rules for where a step ends (`World::step`).
+fn own_step(act: Act, from: glam::Vec2, to: glam::Vec2) -> glam::Vec2 {
+    if let Some((d, down)) = dungeon::here() {
+        return d.walk(down, from, to);
+    }
+    let edge = glam::Vec2::splat(antediluvia_sim::world::WORLD_BOUNDS);
+    antediluvia_sim::buildings::push_out(act, to, 9.0).clamp(-edge, edge)
 }
 
 /// Keep health bars facing the camera. Bars are children of translation-only
@@ -3993,5 +4129,36 @@ mod quaternius_rig_tests {
         assert!(peak_pitch < -0.15, "expected backward tilt at peak: {peak_pitch}");
         assert!(peak_scale.y < 1.0 && peak_scale.x > 1.0, "expected squash at peak: {peak_scale:?}");
         assert_eq!(super::flinch_curve(super::FLINCH_SECS), (0.0, super::Vec3::ONE));
+    }
+
+    #[test]
+    fn others_walk_in_even_strides_and_stop_where_they_stop() {
+        use super::{Glide, Vec3};
+        // Snapshots a tenth of a second apart, 18 units each; drawn at 60 Hz.
+        let (mut g, mut here, mut last) = (Glide::default(), Vec3::ZERO, 0.0f32);
+        let mut strides = Vec::new();
+        for f in 0..120 {
+            let now = f as f32 / 60.0;
+            if f % 6 == 0 && f <= 90 {
+                g.aim(now, here, Vec3::X * 18.0 * (f / 6 + 1) as f32);
+            }
+            here = g.at(now);
+            if (12..90).contains(&f) {
+                strides.push(here.x - last);
+            }
+            last = here.x;
+        }
+        let (lo, hi) = strides.iter().fold((f32::MAX, 0.0f32), |(a, b), s| (a.min(*s), b.max(*s)));
+        assert!(lo > 2.0 && hi < 4.0, "strides from {lo} to {hi}, wanted about 3");
+        assert!((here.x - 18.0 * 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn scripted_keys_are_real_keys() {
+        use bevy::prelude::KeyCode;
+        assert_eq!(super::key_named("W"), Some(KeyCode::KeyW));
+        assert_eq!(super::key_named("7"), Some(KeyCode::Digit7));
+        assert_eq!(super::key_named("Space"), Some(KeyCode::Space));
+        assert_eq!(super::key_named("w"), None);
     }
 }
