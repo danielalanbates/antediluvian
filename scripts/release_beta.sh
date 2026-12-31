@@ -6,7 +6,7 @@
 # only when named, so nothing goes live by accident.
 #
 #   scripts/release_beta.sh server  <git-ref>     # deploy the game server (needs the SSH key)
-#   scripts/release_beta.sh publish <tag>         # make the drafted GitHub release public
+#   scripts/release_beta.sh publish <tag> <web-bundle.tar.gz> <notes.md>   # public GitHub release
 #   scripts/release_beta.sh check                 # is the live web client the one the website pins?
 #   scripts/release_beta.sh app     <tag>         # build, sign, zip and attach the macOS app
 #
@@ -20,10 +20,12 @@ case "${1:-}" in
     deploy/deploy_prod.sh "${2:?which git ref?}"
     ;;
   publish)
-    TAG="${2:?which tag?}"
-    gh release view "$TAG" -R "$R" --json assets --jq '.assets[].name' | grep -q '^antediluvia-web-' \
-      || { echo "No web bundle on $TAG yet; attach it first." >&2; exit 1; }
-    gh release edit "$TAG" -R "$R" --draft=false --prerelease
+    TAG="${2:?which tag?}"; BUNDLE="${3:?which web bundle?}"; NOTES="${4:?which notes file?}"
+    WANT="$(basename "$BUNDLE")"
+    case "$WANT" in antediluvia-web-*.tar.gz) ;; *) echo "$WANT is not a web bundle" >&2; exit 1;; esac
+    echo "sha256 $(shasum -a 256 "$BUNDLE" | cut -d' ' -f1)  (must equal the website's play.lock.json)"
+    gh release create "$TAG" "$BUNDLE" -R "$R" --target "$(git rev-parse HEAD)" --prerelease \
+      --title "Antediluvia Open Beta $TAG" --notes-file "$NOTES"
     echo "Public. Now retry the website pull request's preview, check /play/build.txt, then merge it."
     ;;
   check)

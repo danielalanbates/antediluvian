@@ -101,8 +101,10 @@ between this and a mass audience, in order:
 
 ## Pathways for the next session
 
-1. Put it live: `scripts/release_beta.sh server cba1b0d25f7a`, publish the drafted
-   release, merge the website pull request, then the app. Run the web gate; fix what real hardware shows.
+1. Put it live: `scripts/release_beta.sh server cba1b0d25f7a`, then
+   `publish v0.13.0-beta <bundle> <notes>`, merge the website pull request, then
+   `app v0.13.0-beta`. The bundle and notes are in the project files folder
+   `antediluvia/` and the Drive Code folder. Run the web gate; fix what real hardware shows.
 2. Measure the walking crowd on an M1 and set `crowd.rs` budgets from it.
 3. A true arena zone for the Relic of Seth (now a slot of the Nephilim zone).
 4. Split the wasm (`-Oz`, or data out of the binary) before adding much code.
