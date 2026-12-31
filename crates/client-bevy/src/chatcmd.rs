@@ -225,6 +225,10 @@ pub fn parse(text: &str) -> Outcome {
         "/buyback" if has => M::BuyBack { item: item_arg(rest) },
         "/buyback" => return Outcome::usage("/buyback ITEM"),
         "/respec" | "/unlearn" => M::Respec,
+        "/keeper" => match crate::keeper::parse(rest) {
+            Some(cmd) => M::Dev { cmd },
+            None => return Outcome::usage(crate::keeper::USAGE),
+        },
         "/swap" if has => M::SwapAsk { player: s(rest) },
         "/swap" => return Outcome::usage("/swap NAME"),
         "/gear" => M::GearInfo,

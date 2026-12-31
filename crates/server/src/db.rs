@@ -127,6 +127,14 @@ impl Db {
                 at      TEXT NOT NULL,
                 sent_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS penalties (
+                name_key TEXT NOT NULL,
+                kind     TEXT NOT NULL,
+                until    INTEGER NOT NULL,
+                why      TEXT NOT NULL,
+                by_name  TEXT NOT NULL,
+                PRIMARY KEY (name_key, kind)
+            );
             CREATE TABLE IF NOT EXISTS guilds (
                 name_key TEXT PRIMARY KEY,
                 name     TEXT NOT NULL,
@@ -370,9 +378,6 @@ impl Db {
         Ok(rows.collect::<std::result::Result<Vec<String>, _>>()?)
     }
 
-    // ── Mail (P3) ────────────────────────────────────────────────────────────
-
-    /// Character name exists (has a saved sheet)?
     /// Keep a player's report about another.
     pub fn report_add(&self, by: &str, about: &str, why: &str, at: &str) -> Result<()> {
         self.conn.execute(
@@ -392,6 +397,29 @@ impl Db {
         Ok(it.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Mute or bar a character until `until` (unix seconds); 0 lifts it.
+    pub fn penalty_set(&self, name: &str, kind: &str, until: u64, why: &str, by: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO penalties (name_key, kind, until, why, by_name) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(name_key, kind) DO UPDATE SET until = excluded.until, why = excluded.why, by_name = excluded.by_name",
+            params![name.trim().to_lowercase(), kind, until as i64, why, by],
+        )?;
+        Ok(())
+    }
+
+    /// Seconds left on a penalty and what it was for, if it still holds.
+    pub fn penalty(&self, name: &str, kind: &str, now: u64) -> Result<Option<(u64, String)>> {
+        let mut st = self.conn.prepare_cached("SELECT until, why FROM penalties WHERE name_key = ?1 AND kind = ?2 AND until > ?3")?;
+        let mut rows = st.query(params![name.trim().to_lowercase(), kind, now as i64])?;
+        Ok(match rows.next()? {
+            Some(r) => Some((r.get::<_, i64>(0)? as u64 - now, r.get(1)?)),
+            None => None,
+        })
+    }
+
+    // ── Mail (P3) ────────────────────────────────────────────────────────────
+
+    /// Character name exists (has a saved sheet)?
     pub fn character_exists(&self, name: &str) -> Result<bool> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM accounts WHERE name_key = ?1",

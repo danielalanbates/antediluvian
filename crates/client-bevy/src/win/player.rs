@@ -2,11 +2,11 @@
 //! Another player's card: who they are, what they wear, and everything you
 //! can do with them. Opens on a click on the player, or `/inspect NAME`.
 
-use antediluvia_protocol::{ClientMsg, Inspected};
+use antediluvia_protocol::{ClientMsg, DevCmd, Inspected};
 use antediluvia_sim::durability;
 use bevy::prelude::*;
 
-use super::{bags, button, card, charsheet, layout, pretty, row, text, Action, Ctx, Win, WinState, GOLD, GOOD, TEXT, TEXT_DIM};
+use super::{bags, button, card, charsheet, layout, pretty, row, text, Action, Ctx, Win, WinState, BAD, GOLD, GOOD, TEXT, TEXT_DIM};
 
 /// The player being looked at. `who` arrives a moment after the click.
 #[derive(Clone, Debug, Default)]
@@ -95,6 +95,14 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         }
         button(b, "Ignore", to(|player| ClientMsg::IgnoreAdd { player }), TEXT_DIM);
         button(b, "Report", Action::Say(format!("/report {name} ")), TEXT_DIM);
+        if ctx.keeper {
+            let to = |m: fn(String) -> DevCmd| Action::Send(vec![ClientMsg::Dev { cmd: m(name.clone()) }]);
+            button(b, "Go to", to(|player| DevCmd::Goto { player }), BAD);
+            button(b, "Bring here", to(|player| DevCmd::Bring { player }), BAD);
+            button(b, "Mute", Action::Say(format!("/keeper mute {name} 10")), BAD);
+            button(b, "Kick", Action::Say(format!("/keeper kick {name} ")), BAD);
+            button(b, "Shut out", Action::Say(format!("/keeper bar {name} 7 ")), BAD);
+        }
     });
 }
 

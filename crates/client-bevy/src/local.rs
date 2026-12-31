@@ -265,6 +265,13 @@ fn apply(
                     world.time_override = Some(t.rem_euclid(1.0));
                     format!("[dev] time set to {:.2}", t.rem_euclid(1.0))
                 }
+                DevCmd::Tell { text } => {
+                    send(ServerMsg::Announce { text });
+                    return true;
+                }
+                DevCmd::Online | DevCmd::Goto { .. } | DevCmd::Bring { .. } | DevCmd::Reports | DevCmd::Mute { .. } | DevCmd::Bar { .. } => {
+                    "You are the only one here.".into()
+                }
             };
             notice(text); true
         }

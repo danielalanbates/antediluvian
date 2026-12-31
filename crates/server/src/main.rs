@@ -8,6 +8,7 @@
 mod accounts;
 mod bg;
 mod db;
+mod keeper;
 mod net;
 mod snap;
 // beta-server-track (B05-B08): new message handling lives in these modules.
@@ -475,7 +476,7 @@ fn handle_client_msg(
     // B10 chunk: the older social messages share the flood gate and honour
     // ignore lists; battleground messages are handled in bg.rs.
     if !matches!(msg, ClientMsg::Login { .. }) {
-        if !track::legacy_gate(id, &msg, conns) {
+        if !track::legacy_gate(id, &msg, conns) || !keeper::may_speak(id, &msg, conns, db) {
             return;
         }
         let target = match &msg {
@@ -639,6 +640,9 @@ fn handle_client_msg(
             let key = name.to_lowercase();
             if active_names.contains(&key) {
                 return reject(conns, "that character is already online");
+            }
+            if let Ok(Some((left, why))) = db.penalty(&name, "bar", accounts::unix_now()) {
+                return reject(conns, &keeper::barred(left, &why));
             }
 
             let act = sheet.act;
@@ -905,6 +909,15 @@ fn handle_client_msg(
                 return notice(conns, id, "You are not a developer.".into());
             }
             tracing::info!(conn = id, %who, ?cmd, "DEV AUDIT");
+            if let Some(text) = keeper::handle(id, &who, &cmd, world, conns, db) {
+                for (cid, why) in keeper::shut_out(&cmd, conns) {
+                    if let Some(c) = conns.get(&cid) {
+                        c.send(ServerMsg::Notice { text: why });
+                    }
+                    handle_cmd(GameCmd::Disconnect { id: cid }, world, conns, active_names, db);
+                }
+                return notice(conns, id, text);
+            }
             let text = match cmd {
                 DevCmd::Teleport { x, y } => world.dev_teleport(act, ent, x, y),
                 DevCmd::GiveItem { item, n } => world.dev_give(act, ent, &item, n.min(100)),
@@ -919,6 +932,8 @@ fn handle_client_msg(
                     world.time_override = Some(t.rem_euclid(1.0));
                     format!("[dev] time set to {:.2}", t.rem_euclid(1.0))
                 }
+                // Answered above.
+                _ => return,
             };
             notice(conns, id, text);
             send_stats(world, conns, id);

@@ -61,6 +61,7 @@ struct PlayerJump { start: Option<f32> }
 mod net;
 mod perf;
 mod gesture;
+mod keeper;
 mod options;
 mod predict;
 mod propgen;
@@ -2459,7 +2460,9 @@ fn receive_from_server(
                     session.banner = Some((text.clone(), 5.0));
                 }
                 wins.on_notice(&text); // loot and vendor windows
-                push_chat(&mut session, win::plain_words(&text));
+                for line in text.lines() {
+                    push_chat(&mut session, win::plain_words(line));
+                }
             }
             ServerMsg::Chat { from, text } => push_chat(&mut session, format!("{from}: {text}")),
             ServerMsg::Snapshot { time_of_day, entities, .. } => {
@@ -2879,7 +2882,7 @@ fn dev_console(
         };
         kb_events.clear();
         let msg = if session.dev_input.is_some() {
-            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT | dungeon ID (cloister, vaults, barrow, underforge, archive)"
+            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT | dungeon ID (cloister, vaults, barrow, underforge, archive) | who | goto NAME | bring NAME | announce TEXT | reports | mute NAME MINUTES | kick NAME | bar NAME DAYS WHY"
         } else {
             "[dev] console closed"
         };
@@ -2954,7 +2957,7 @@ fn dispatch_dev_line(line: &str, tx: &NetTx) -> bool {
                 None => return false,
             }
         }
-        _ => None,
+        _ => keeper::parse(line),
     };
     match cmd {
         Some(c) => {

@@ -346,6 +346,22 @@ pub enum DevCmd {
     /// Mark a quest done and pay its xp/gold/item rewards (beta testing:
     /// skip quest chains to test later acts). Prereqs are not checked.
     QuestComplete { id: String },
+    // Keepers of a live world (v0.13). Older servers ignore these.
+    /// Who is online, where, and at what level.
+    Online,
+    /// Stand beside a player, in whatever act they are.
+    Goto { player: String },
+    /// Bring a player to where you stand.
+    Bring { player: String },
+    /// Tell every act something across the top of the screen.
+    Tell { text: String },
+    /// The latest player reports.
+    Reports,
+    /// Stop a player's chat for this many minutes (0 lets them speak again).
+    Mute { player: String, minutes: u32 },
+    /// Close a player's session and keep them out for this many minutes
+    /// (0 lets them back in).
+    Bar { player: String, minutes: u32, why: String },
 }
 
 // ─── Client → Server ─────────────────────────────────────────────────────────

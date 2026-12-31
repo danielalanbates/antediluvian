@@ -1179,6 +1179,8 @@ pub struct Ctx<'a> {
     pub map_bg: Option<Handle<Image>>,
     /// Names in the player's party.
     pub party: &'a [String],
+    /// A keeper of this world: other players' cards offer more.
+    pub keeper: bool,
     pub opts: &'a crate::options::Options,
 }
 
@@ -1284,7 +1286,7 @@ fn rebuild(
     if st.is_open(Win::Map) && !crate::dungeon::inside() && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
         *map_bg = Some((session.act, images.add(worldmap::terrain_image(session.act))));
     }
-    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party, opts: &opts };
+    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party, keeper: session.is_dev, opts: &opts };
     worldmap::fit(screen.1);
     for w in st.open.clone() {
         spawn_window(&mut commands, &st, w, screen, |p| match w {
