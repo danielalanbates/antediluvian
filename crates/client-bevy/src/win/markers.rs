@@ -237,7 +237,14 @@ pub(crate) fn spawn(mut commands: Commands) {
             HintRow,
         ))
         .with_children(|p| {
-            p.spawn((Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(GOLD), HintText));
+            p.spawn((
+                Text::new(""),
+                TextFont { font_size: 15.0, ..default() },
+                TextColor(GOLD),
+                BackgroundColor(Color::srgba(0.03, 0.03, 0.05, 0.5)),
+                BorderRadius::all(Val::Px(4.0)),
+                HintText,
+            ));
         });
 }
 

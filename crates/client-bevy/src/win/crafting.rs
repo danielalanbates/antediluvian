@@ -122,8 +122,14 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                     });
                 });
                 match rec.skill {
-                    Some((k, n, false)) => text(r, format!("{} {n}", pretty(k)), 11.0, BAD),
-                    _ if rec.makes == 0 => text(r, "need makings", 11.0, TEXT_DIM),
+                    Some((k, n, false)) => {
+                        r.spawn(Node { flex_shrink: 0.0, ..default() })
+                            .with_children(|b| text(b, format!("{} {n}", pretty(k)), 11.0, BAD));
+                    }
+                    _ if rec.makes == 0 => {
+                        r.spawn(Node { flex_shrink: 0.0, ..default() })
+                            .with_children(|b| text(b, "Need makings", 11.0, TEXT_DIM));
+                    }
                     _ => {
                         r.spawn(Node { column_gap: Val::Px(4.0), flex_shrink: 0.0, ..default() }).with_children(|b| {
                             let make = |n: usize| Action::Send(vec![ClientMsg::Craft { recipe: rec.id.to_string() }; n]);

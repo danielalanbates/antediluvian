@@ -227,6 +227,8 @@ pub struct Blip {
     pub y: f32,
     pub name: Option<String>,
     pub alive: bool,
+    /// Gathering spots: their own dot colour.
+    pub dot: Option<[f32; 3]>,
 }
 
 /// One aura the server reported (`ServerMsg::Auras`), with its end time on
@@ -570,7 +572,7 @@ impl WinState {
                 self.me_health = e.health;
                 continue;
             }
-            self.blips.push(Blip { kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0 });
+            self.blips.push(Blip { kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0, dot: e.tag.as_deref().filter(|_| e.kind == EntityKind::Resource).and_then(crate::nodes::dot) });
         }
     }
 
@@ -940,17 +942,45 @@ pub(crate) fn card(p: &mut ChildBuilder, f: impl FnOnce(&mut ChildBuilder)) {
     .with_children(f);
 }
 
-/// "bronze_sword" -> "Bronze Sword"; "mount:dire_wolf" -> "Mount: Dire Wolf".
+/// First halves of names that belong to someone ("gardeners_helm").
+const OWNERS: &[&str] = &[
+    "abels", "arkwrights", "artificers", "cains", "camps", "champions", "drinkers", "eaters", "enochs", "gardeners",
+    "gaths", "giants", "gluttons", "gnawers", "healers", "hunters", "jareds", "lahmus", "lamechs", "mahaways", "mothers",
+    "ohyahs", "penemues", "queens", "rahabs", "ravens", "rootmothers", "runners", "sailors", "semjazas", "shepherds",
+    "ships", "smelters", "tenders", "titans", "tollkeepers", "widows",
+];
+
+/// "bronze_sword" -> "Bronze Sword"; "mount:dire_wolf" -> "Mount: Dire
+/// Wolf"; "gardeners_helm" -> "Gardener's Helm"; small words stay small.
 pub fn pretty(id: &str) -> String {
-    id.replace(':', ": ")
-        .split(['_', ' '])
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
+    let id = id.replace("giant_s_", "giants_").replace(':', ": ");
+    let words: Vec<&str> = id.split(['_', ' ']).filter(|w| !w.is_empty()).collect();
+    let last = words.len().saturating_sub(1);
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i > 0 && matches!(*w, "of" | "the" | "and" | "in") {
+                return w.to_string();
             }
+            let mut s: String = w.chars().next().map(|f| f.to_uppercase().collect::<String>()).unwrap_or_default() + &w[w.chars().next().map_or(0, char::len_utf8)..];
+            if i < last && OWNERS.contains(w) {
+                s.insert(s.len() - 1, '\'');
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A server line with item ids written as names: "You equip the
+/// gardeners_helm." reads "You equip the Gardener's Helm."
+pub fn plain_words(line: &str) -> String {
+    let id = |w: &str| w.contains('_') && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b':');
+    line.split(' ')
+        .map(|w| {
+            let core = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            if id(core) { w.replacen(core, &pretty(core), 1) } else { w.to_string() }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1573,5 +1603,10 @@ mod tests {
     fn pretty_names() {
         assert_eq!(pretty("bronze_sword"), "Bronze Sword");
         assert_eq!(pretty("mount:dire_wolf"), "Mount: Dire Wolf");
+        assert_eq!(pretty("gardeners_helm"), "Gardener's Helm");
+        assert_eq!(pretty("amulet_of_abels_flock"), "Amulet of Abel's Flock");
+        assert_eq!(pretty("the_ark"), "The Ark");
+        assert_eq!(plain_words("You equip the gardeners_helm."), "You equip the Gardener's Helm.");
+        assert_eq!(plain_words("5 gold left"), "5 gold left");
     }
 }

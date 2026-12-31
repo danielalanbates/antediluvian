@@ -895,14 +895,16 @@ pub fn fit_hud(
         Query<&mut Node, With<QuestTrackerRoot>>,
         Query<&mut Node, With<crate::win::chattabs::ChatTabStrip>>,
     )>,
-    mut last: Local<Option<HudFit>>,
+    mut last: Local<Option<(HudFit, bool)>>,
 ) {
     let (sw, sh) = crate::shots::screen_size(windows.iter().next());
     let fit = hud_fit(sw, sh, bar_tiles(session.class));
-    if *last == Some(fit) {
+    // Until a calling is picked, the picker lifts the bar and the hint.
+    let picking = session.class.is_none();
+    if *last == Some((fit, picking)) {
         return;
     }
-    *last = Some(fit);
+    *last = Some((fit, picking));
     for mut n in nodes.p0().iter_mut() {
         n.width = Val::Px(fit.chat_w);
     }
@@ -915,7 +917,7 @@ pub fn fit_hud(
         n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 24.0);
     }
     for mut n in nodes.p3().iter_mut() {
-        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + 52.0);
+        n.bottom = Val::Px(fit.bar_bottom + BAR_OUTER_H + if picking { 122.0 } else { 52.0 });
     }
     for mut n in nodes.p4().iter_mut() {
         n.max_height = Val::Px(fit.tracker_max_h);

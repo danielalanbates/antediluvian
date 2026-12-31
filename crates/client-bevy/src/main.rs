@@ -65,6 +65,8 @@ mod variety;
 mod village;
 mod vfx;
 mod itemicon;
+mod nodes;
+mod figures;
 mod win;
 
 use atmosphere::{act_mood, update_atmosphere, Sun};
@@ -251,6 +253,7 @@ fn main() {
         ("ANTEDILUVIA_PROPSHEET_OUT", 2),
         ("ANTEDILUVIA_LANDSHEET_OUT", 3),
         ("ANTEDILUVIA_SPECIESSHEET_OUT", 4),
+        ("ANTEDILUVIA_STORYSHEET_OUT", 5),
     ]
     .iter()
     .find_map(|(k, kind)| std::env::var(k).ok().map(|o| (o, *kind)));
@@ -289,6 +292,7 @@ fn main() {
                         2 => propgen::spawn_contact_sheet(&mut c, &mut m, &mut mat),
                         3 => formations::spawn_land_sheet(&mut c, &mut m, &mut mat),
                         4 => mobmodels::spawn_species_sheet(&mut c, &mut m, &mut mat),
+                        5 => figures::spawn_sheet(&mut c, &mut m, &mut mat, &server),
                         _ => creaturegen::spawn_beast_sheet(&mut c, &mut m, &mut mat),
                     }
                     let size = Extent3d { width: 1600, height: 900, ..default() };
@@ -458,6 +462,8 @@ fn main() {
         .insert_resource(Cooldowns::default())
         .insert_resource(TintCache::default())
         .insert_resource(creaturegen::ProcBodyCache::default())
+        .init_resource::<nodes::NodeCache>()
+        .init_resource::<figures::FigureCache>()
         .insert_resource(face::RestyledFaces::default())
         .insert_resource(look::apply::LookAssets::default())
         .add_systems(Update, (face::restyle_faces, nameplates::update_name_labels, grass::update_far_grass))
@@ -469,7 +475,7 @@ fn main() {
         // before Update runs, so they only ever touch live entities.
         .add_systems(
             PreUpdate,
-            (apply_loadouts, apply_tints, attach_species_parts, creaturegen::build_proc_bodies, look::apply::apply_looks),
+            (apply_loadouts, apply_tints, attach_species_parts, nodes::build, figures::build, creaturegen::build_proc_bodies, look::apply::apply_looks),
         )
         .insert_resource(PlayerJump::default())
         .insert_resource(LeftDrag::default())
@@ -697,6 +703,9 @@ struct Mirrored {
     root: Entity,
     model: Option<Entity>,
     bar_fill: Option<Entity>,
+    /// Holder of the overhead health bar, hidden while unhurt.
+    bar: Option<Entity>,
+    bar_shown: std::sync::atomic::AtomicBool,
     /// Spawned wolf scene while the player is mounted (C06).
     mount_model: Option<Entity>,
     /// While `time.elapsed_secs()` is below this, the entity is playing its
@@ -857,6 +866,7 @@ struct RenderAssets {
     bar: Handle<Mesh>,
     m_bar_bg: Handle<StandardMaterial>,
     m_bar_hp: Handle<StandardMaterial>,
+    m_bar_foe: Handle<StandardMaterial>,
     /// C15 crowd LOD: shared capsule impostor for far players.
     lod_capsule: Handle<Mesh>,
     /// One material per skin tone; distant players index in by entity id.
@@ -957,6 +967,10 @@ const PROC_BODY_SCALE: f32 = 34.0;
 /// Height of a character's health bar above the ground.
 const BAR_HEIGHT: f32 = 64.0;
 const BAR_WIDTH: f32 = 34.0;
+/// Bar height over a body `k` times its kind's size.
+fn bar_height(k: f32) -> f32 {
+    BAR_HEIGHT * k.max(1.0)
+}
 
 /// World-units scale for the ~1.8-unit-tall KayKit rigs.
 const CHAR_SCALE: f32 = 30.0;
@@ -1041,6 +1055,22 @@ fn rig_for(e: &EntityState) -> (&'static str, [usize; 4], f32) {
                     return r;
                 }
             }
+            match figures::body(tag) {
+                Some(figures::Body::Folk(f, _)) => return (humanoid_file(f), [2, 8, 13, 0], HUMANOID_SCALE),
+                Some(figures::Body::Beast(k, _)) => {
+                    if let Some(r) = beast_rig(k) {
+                        return r;
+                    }
+                }
+                _ => {}
+            }
+            // The Omens that walk like men; the beasts are generated bodies.
+            match tag {
+                "giant_omen" => return ("models/humanoids/Viking_Male.glb", [2, 8, 13, 0], HUMANOID_SCALE),
+                "watcher_omen" => return ("models/humanoids/Wizard.glb", [2, 8, 13, 0], HUMANOID_SCALE),
+                "shade_omen" => return ("models/humanoids/Ninja_Male.glb", [2, 8, 13, 0], HUMANOID_SCALE),
+                _ => {}
+            }
             if tag.ends_with("_alpha") {
                 return (
                     "models/enemies/Skeleton_Warrior.glb",
@@ -1075,6 +1105,23 @@ fn rig_for(e: &EntityState) -> (&'static str, [usize; 4], f32) {
                 n => (HUMANOIDS[(n - 3) as usize], UAC, HUMANOID_SCALE),
             }
         }
+    }
+}
+
+fn humanoid_file(stem: &str) -> &'static str {
+    match stem {
+        "Soldier_Male" => "models/humanoids/Soldier_Male.glb",
+        "Goblin_Male" => "models/humanoids/Goblin_Male.glb",
+        "Knight_Golden_Male" => "models/humanoids/Knight_Golden_Male.glb",
+        "Ninja_Male" => "models/humanoids/Ninja_Male.glb",
+        "Pirate_Male" => "models/humanoids/Pirate_Male.glb",
+        "Viking_Female" => "models/humanoids/Viking_Female.glb",
+        "Viking_Male" => "models/humanoids/Viking_Male.glb",
+        "Witch" => "models/humanoids/Witch.glb",
+        "Worker_Female" => "models/humanoids/Worker_Female.glb",
+        "Worker_Male" => "models/humanoids/Worker_Male.glb",
+        "Zombie_Male" => "models/humanoids/Zombie_Male.glb",
+        _ => "models/humanoids/Wizard.glb",
     }
 }
 
@@ -1122,12 +1169,43 @@ fn is_bestiary(tag: &str) -> bool {
         .contains(tag)
 }
 
+/// How much larger than its kind an Omen or a named rare stands (1 for all
+/// others).
+fn grandeur(e: &EntityState) -> f32 {
+    static RARES: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    if e.kind != EntityKind::Enemy {
+        return 1.0;
+    }
+    let tag = e.tag.as_deref().unwrap_or("");
+    if tag.ends_with("_omen") {
+        return 4.2;
+    }
+    if let Some(b) = figures::body(tag) {
+        let own = match b {
+            figures::Body::Folk(_, k) | figures::Body::Beast(_, k) | figures::Body::Grown(_, k) => k,
+            figures::Body::Built => 1.0,
+        };
+        return own * if tag.ends_with("_alpha") { 1.6 } else { 1.0 };
+    }
+    let rares = RARES.get_or_init(|| antediluvia_sim::crafts::rares().iter().map(|r| r.name.as_str()).collect());
+    if e.name.as_deref().is_some_and(|n| rares.contains(n)) { 1.6 } else { 1.0 }
+}
+
 /// Generated-body plan for a bestiary beast that has no fitting animal rig.
 fn proc_body_plan(e: &EntityState) -> Option<u32> {
     if !matches!(e.kind, EntityKind::Enemy | EntityKind::Wildlife) {
         return None;
     }
     let tag = e.tag.as_deref()?;
+    if tag.ends_with("_omen") {
+        return creaturegen::named_plan(tag);
+    }
+    match figures::body(tag) {
+        Some(figures::Body::Grown(plan, _)) => return Some(plan),
+        Some(figures::Body::Built) => return Some(0),
+        Some(_) => return None,
+        None => {}
+    }
     if !is_bestiary(tag) {
         return None;
     }
@@ -1980,6 +2058,11 @@ fn setup(
             unlit: true,
             ..default()
         }),
+        m_bar_foe: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.86, 0.20, 0.14),
+            unlit: true,
+            ..default()
+        }),
         lod_capsule: meshes.add(lod_humanoid_mesh()),
         // One shared tan capsule for the whole distant crowd was the single
         // ugliest thing on screen at 1000 players — a field of identical
@@ -2016,6 +2099,7 @@ fn spawn_visual(
     let pos = Vec3::new(e.x, terrain_height(act, e.x, e.y), e.y);
     let rot = Quat::from_rotation_y(-e.rot);
     let mut bar_fill = None;
+    let mut bar = None;
     let mut model = None;
 
     // Root carries translation only; the model child carries facing, so the
@@ -2047,10 +2131,12 @@ fn spawn_visual(
             let tag = e.tag.as_deref().unwrap_or("");
             let plan = proc_body_plan(e).unwrap_or(0);
             let (_, _, k) = species_variation(tag);
+            let k = k * grandeur(e);
             // Generated bodies are authored ~1 unit tall facing -Z; the
             // animal rigs they stand beside are ~24x and face +X after the
             // model node's yaw, hence the opposite quarter-turn.
-            let base = Transform::from_scale(Vec3::splat(PROC_BODY_SCALE * k))
+            let built = figures::body(tag) == Some(figures::Body::Built);
+            let base = Transform::from_scale(Vec3::splat(if built { grandeur(e) } else { PROC_BODY_SCALE * k }))
                 .with_rotation(Quat::from_rotation_y(-FRAC_PI_2));
             let mut m = Entity::PLACEHOLDER;
             let mut body = Entity::PLACEHOLDER;
@@ -2058,16 +2144,14 @@ fn spawn_visual(
                 m = p
                     .spawn((Transform::default().with_rotation(rot), Visibility::default()))
                     .with_children(|yaw| {
-                        body = yaw
-                            .spawn((
-                                base,
-                                creaturegen::ProcBodyPending {
-                                    seed: creaturegen::species_seed(tag),
-                                    plan,
-                                },
-                                creaturegen::ProcGait::new(root, base, pos),
-                            ))
-                            .id();
+                        let mut gait = creaturegen::ProcGait::new(root, base, pos);
+                        body = if built {
+                            gait.bob = figures::bob(tag);
+                            yaw.spawn((base, figures::FigurePending(tag.to_string()), Visibility::default(), gait)).id()
+                        } else {
+                            let seed = creaturegen::species_seed(tag);
+                            yaw.spawn((base, creaturegen::ProcBodyPending { seed, plan }, gait)).id()
+                        };
                     })
                     .id();
             });
@@ -2090,7 +2174,7 @@ fn spawn_visual(
                 EntityKind::Enemy | EntityKind::Wildlife => {
                     let tag = e.tag.as_deref().unwrap_or("");
                     let (hue, light, k) = species_variation(tag);
-                    scale *= k;
+                    scale *= k * grandeur(e);
                     // Species-unique geometry: body-plan stretch + grafted
                     // adornment meshes (silhouette, not just tint).
                     // Skeleton rigs are thin humanoids already; the per-axis
@@ -2158,6 +2242,29 @@ fn spawn_visual(
             });
             model = Some(m);
         }
+        EntityKind::Resource if e.tag.as_deref().is_some_and(nodes::is_node) => {
+            let tag = e.tag.as_deref().unwrap_or("");
+            let yaw = hash01(e.id * 7 + 1) * 6.283;
+            // Where the ground lies under water, the spot stands on an islet
+            // at the surface, never on the river bed.
+            let sunk = terrain::water_level(act).map_or(0.0, |w| (w - pos.y).max(0.0));
+            commands.entity(root).with_children(|p| {
+                if sunk > 4.0 && tag != "pool_spring" {
+                    p.spawn((
+                        Transform::from_xyz(0.0, sunk, 0.0),
+                        nodes::NodePending { tag: "islet".into(), variant: e.id },
+                        Visibility::default(),
+                    ));
+                }
+                p.spawn((
+                    Transform::from_xyz(0.0, if sunk > 4.0 { sunk + 1.0 } else { 0.0 }, 0.0)
+                        .with_scale(Vec3::splat(0.9 + hash01(e.id) * 0.3)).with_rotation(Quat::from_rotation_y(yaw)),
+                    nodes::NodePending { tag: tag.to_string(), variant: e.id },
+                    Visibility::default(),
+                ));
+            });
+            nameplates::spawn_plate_within(commands, root, &nodes::label(tag), Color::srgb(0.80, 0.95, 0.78), 58.0, 260.0);
+        }
         EntityKind::Resource => {
             let (path, scale) = if e.tag.as_deref() == Some("rock") {
                 (ROCKS[(e.id % 3) as usize], ROCK_SCALE * (0.9 + hash01(e.id) * 0.4))
@@ -2182,13 +2289,17 @@ fn spawn_visual(
     // local player: the unit frame shows it.
     if !is_me && crowd::wants_health_bar(e.kind, cheap) {
         let mut fill = Entity::PLACEHOLDER;
+        let mut whole = Entity::PLACEHOLDER;
+        let hurt = e.health < e.max_health;
+        let m_fill = if e.kind == EntityKind::Player { &assets.m_bar_hp } else { &assets.m_bar_foe };
         commands.entity(root).with_children(|p| {
-            p.spawn((
-                Transform::from_xyz(0.0, BAR_HEIGHT, 0.0),
-                Visibility::default(),
+            let mut h = p.spawn((
+                Transform::from_xyz(0.0, bar_height(grandeur(e)), 0.0),
+                if hurt { Visibility::Inherited } else { Visibility::Hidden },
                 Billboard,
-            ))
-            .with_children(|holder| {
+            ));
+            whole = h.id();
+            h.with_children(|holder| {
                 holder.spawn((
                     Mesh3d(assets.bar.clone()),
                     MeshMaterial3d(assets.m_bar_bg.clone()),
@@ -2197,13 +2308,14 @@ fn spawn_visual(
                 fill = holder
                     .spawn((
                         Mesh3d(assets.bar.clone()),
-                        MeshMaterial3d(assets.m_bar_hp.clone()),
+                        MeshMaterial3d(m_fill.clone()),
                         Transform::from_xyz(0.0, 0.0, 0.5).with_scale(Vec3::new(BAR_WIDTH, 1.0, 1.0)),
                     ))
                     .id();
             });
         });
         bar_fill = Some(fill);
+        bar = Some(whole);
     }
 
     // Floating gold name over NPCs, WoW-style, so the Elder, Innkeeper and
@@ -2217,11 +2329,28 @@ fn spawn_visual(
         }
     }
 
+    // Named rares and Omens are worth spotting from afar; an ordinary foe's
+    // name shows once you are near enough to pick a fight.
+    let grand = grandeur(e);
+    let known = grand >= 4.0 || e.name.is_some() && grand > 1.0;
+    if !known && e.health > 0 && matches!(e.kind, EntityKind::Enemy | EntityKind::Wildlife) {
+        let name = e.name.clone().unwrap_or_else(|| win::pretty(e.tag.as_deref().unwrap_or("")));
+        let colour = if e.kind == EntityKind::Enemy { Color::srgb(1.0, 0.66, 0.56) } else { Color::srgb(0.96, 0.90, 0.62) };
+        if !name.is_empty() {
+            nameplates::spawn_plate_within(commands, root, &name, colour, bar_height(grand) + 14.0, 330.0);
+        }
+    }
+    if known {
+        if let Some(name) = e.name.as_deref() {
+            nameplates::spawn_plate(commands, root, name, Color::srgb(1.0, 0.52, 0.30), 46.0 + 40.0 * grand);
+        }
+    }
+
     if is_me {
         commands.entity(root).insert(PlayerTag);
     }
     let lod_cheap = (e.kind == EntityKind::Player && !is_me).then_some(cheap);
-    Mirrored { root, model, bar_fill, mount_model: None, dying_until: 0.0, lod_cheap }
+    Mirrored { root, model, bar_fill, bar, bar_shown: (e.health < e.max_health).into(), mount_model: None, dying_until: 0.0, lod_cheap }
 }
 
 /// Height above the root where NPC names float (above the rig's head).
@@ -2337,7 +2466,7 @@ fn receive_from_server(
                     session.banner = Some((text.clone(), 5.0));
                 }
                 wins.on_notice(&text); // loot and vendor windows
-                push_chat(&mut session, text);
+                push_chat(&mut session, win::plain_words(&text));
             }
             ServerMsg::Chat { from, text } => push_chat(&mut session, format!("{from}: {text}")),
             ServerMsg::Snapshot { time_of_day, entities, .. } => {
@@ -2531,6 +2660,12 @@ fn receive_from_server(
                             let frac = (e.health.max(0) as f32 / e.max_health as f32).clamp(0.0, 1.0);
                             t.scale.x = BAR_WIDTH * frac;
                             t.translation.x = -(BAR_WIDTH * (1.0 - frac)) * 0.5;
+                        }
+                        if let Some(mut b) = m.bar.and_then(|b| commands.get_entity(b)) {
+                            let hurt = e.health < e.max_health && e.health > 0;
+                            if m.bar_shown.swap(hurt, std::sync::atomic::Ordering::Relaxed) != hurt {
+                                b.try_insert(if hurt { Visibility::Inherited } else { Visibility::Hidden });
+                            }
                         }
                     }
                 }

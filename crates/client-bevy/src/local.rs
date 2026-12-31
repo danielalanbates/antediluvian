@@ -51,7 +51,7 @@ pub fn start_local(
                 ),
                 None => {
                     let seed = antediluvia_protocol::Look::seed_for_name(&display_name);
-                    (display_name.clone(), None, None, [(seed % 4) as u32, 0, 0], antediluvia_protocol::Look::random(seed).pack())
+                    (display_name.clone(), None, None, [(seed % 4) as u32, 0, 0], antediluvia_protocol::Look { skin: 2, build: 2, height: 4, face: 5, ..Default::default() }.pack())
                 }
             };
             let mut sheet = new_character_with(&name, class, faction, appearance);
