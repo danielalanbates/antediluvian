@@ -16,23 +16,29 @@
 //! `ANTEDILUVIA_AUTOCMD="ui bags;ui map;ui close"` opens windows in the
 //! windowless screenshot mode (see [`WinState::autocmd`]).
 
+pub mod announce;
 pub mod auction;
 pub mod bags;
+pub mod bank;
 pub mod board;
 pub mod buffs;
 pub mod charsheet;
 pub mod chattabs;
+pub mod crafting;
 pub mod death;
+pub mod deeds;
 pub mod devpanel;
 pub mod flight;
 pub mod guild;
 pub mod keybinds;
 pub mod layout;
 pub mod loot;
+pub mod mail;
 pub mod markers;
 pub mod minimap;
 pub mod questlog;
 pub mod rested;
+pub mod rolls;
 pub mod social;
 pub mod spellbook;
 pub mod vendor;
@@ -85,10 +91,15 @@ pub enum Win {
     Guild,
     Auction,
     Keybinds,
+    Crafting,
+    Deeds,
+    Bank,
+    Mail,
+    Rolls,
 }
 
 impl Win {
-    pub const ALL: [Win; 13] = [
+    pub const ALL: [Win; 18] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -102,6 +113,11 @@ impl Win {
         Win::Guild,
         Win::Auction,
         Win::Keybinds,
+        Win::Crafting,
+        Win::Deeds,
+        Win::Bank,
+        Win::Mail,
+        Win::Rolls,
     ];
 
     pub fn title(self) -> &'static str {
@@ -119,6 +135,11 @@ impl Win {
             Win::Guild => "Guild",
             Win::Auction => "Auction House",
             Win::Keybinds => "Keys and Commands",
+            Win::Crafting => "Crafting",
+            Win::Deeds => "Deeds",
+            Win::Bank => "Bank",
+            Win::Mail => "Mail and Trade",
+            Win::Rolls => "Party Loot",
         }
     }
 
@@ -138,6 +159,11 @@ impl Win {
             Win::Guild => "guild",
             Win::Auction => "auction",
             Win::Keybinds => "keys",
+            Win::Crafting => "crafting",
+            Win::Deeds => "deeds",
+            Win::Bank => "bank",
+            Win::Mail => "mail",
+            Win::Rolls => "rolls",
         }
     }
 
@@ -154,6 +180,10 @@ impl Win {
             "guildroster" | "roster" => Some(Win::Guild),
             "ah" | "auctions" | "auctionhouse" => Some(Win::Auction),
             "keybinds" | "bindings" | "help" | "commands" => Some(Win::Keybinds),
+            "craft" | "professions" => Some(Win::Crafting),
+            "achievements" | "titles" => Some(Win::Deeds),
+            "vault" => Some(Win::Bank),
+            "trade" | "parcel" => Some(Win::Mail),
             _ => None,
         })
     }
@@ -169,6 +199,8 @@ impl Win {
             Win::Social => Some(KeyCode::KeyO),
             Win::Guild => Some(KeyCode::KeyG),
             Win::Keybinds => Some(KeyCode::KeyK),
+            Win::Crafting => Some(KeyCode::KeyN),
+            Win::Deeds => Some(KeyCode::KeyJ),
             _ => None,
         }
     }
@@ -179,6 +211,7 @@ impl Win {
             Win::Social => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }, ClientMsg::ChannelList],
             Win::Guild => vec![ClientMsg::GuildRoster],
             Win::Auction => vec![ClientMsg::AuctionBrowse],
+            Win::Mail => vec![ClientMsg::FriendList, ClientMsg::Who { filter: None }],
             _ => Vec::new(),
         }
     }
@@ -280,6 +313,17 @@ pub struct WinState {
     pub offsets: HashMap<Win, (f32, f32)>,
     /// A title-row drag in progress.
     pub drag: Option<WinDrag>,
+    /// Bags: the item clicked on, and whether the view is sorted.
+    pub bag_pick: Option<String>,
+    pub bag_sort: bool,
+    /// Crafting: the open tab, and whether to hide what cannot be made.
+    pub craft_tab: &'static str,
+    pub craft_ready: bool,
+    pub deed_page: &'static str,
+    pub parcel: mail::Parcel,
+    pub rolls: Vec<rolls::Roll>,
+    /// News lines waiting for the banner, with the seconds each has left.
+    pub news: VecDeque<(String, f32)>,
 }
 
 /// A window being dragged by its title row.
@@ -330,6 +374,14 @@ impl Default for WinState {
             ah_draft: None,
             offsets: HashMap::new(),
             drag: None,
+            bag_pick: None,
+            bag_sort: false,
+            craft_tab: crafting::BASICS,
+            craft_ready: false,
+            deed_page: antediluvia_sim::deeds::PAGES[0],
+            parcel: mail::Parcel::default(),
+            rolls: Vec::new(),
+            news: VecDeque::new(),
         }
     }
 }
@@ -484,6 +536,16 @@ impl WinState {
                 _ => self.social_tab,
             };
         }
+        if w == Win::Crafting {
+            if let Some(t) = antediluvia_sim::crafts::CRAFTS.into_iter().find(|c| *c == sub) {
+                self.craft_tab = t;
+            }
+        }
+        if w == Win::Deeds {
+            if let Some(t) = antediluvia_sim::deeds::PAGES.into_iter().find(|c| c.eq_ignore_ascii_case(sub)) {
+                self.deed_page = t;
+            }
+        }
         self.open(w);
         // The data-driven windows ask the server; it replies only when the
         // character stands at a board / flight master.
@@ -618,6 +680,13 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
         ServerMsg::BgState { info } => {
             st.bg = (info.phase != "idle").then_some(info);
         }
+        ServerMsg::LootRoll { id, item, secs } => rolls::on_roll(st, id, item, secs),
+        ServerMsg::Announce { text } => {
+            crate::push_chat(session, text.clone());
+            if st.news.len() < 6 {
+                st.news.push_back((text, announce::SHOW_SECS));
+            }
+        }
         other => crate::track_ui::on_server_msg(other, session),
     }
 }
@@ -638,6 +707,23 @@ pub enum Action {
     /// List the drafted item, then re-read the lots.
     AhList,
     AhCancel,
+    /// Pick a bag item (again: put it back).
+    BagPick(String),
+    BagSort,
+    CraftTab(&'static str),
+    CraftReady,
+    DeedPage(&'static str),
+    /// Put an item in the parcel (and open the parcel window).
+    Wrap(String),
+    Unwrap,
+    ParcelTo(String),
+    ParcelGold(i64),
+    ParcelGive(bool),
+    ParcelSend,
+    /// Answer a loot roll: 0 pass, 1 greed, 2 need.
+    Roll(u32, u8),
+    /// Open another window from a button.
+    Open(Win),
 }
 
 /// Left-click action of a button.
@@ -703,6 +789,54 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
             st.ah_draft = None;
             st.dirty = true;
         }
+        Action::Roll(id, choice) => tx.send(rolls::answer(st, *id, *choice)),
+        Action::ParcelSend => {
+            if let Ok(msgs) = mail::messages(&st.parcel) {
+                for m in msgs {
+                    tx.send(m);
+                }
+                st.parcel = mail::Parcel { to: st.parcel.to.take(), give: st.parcel.give, ..default() };
+                st.dirty = true;
+            }
+        }
+        Action::Open(w) => {
+            st.open(*w);
+            for m in w.on_open() {
+                tx.send(m);
+            }
+        }
+        Action::Wrap(item) => {
+            st.parcel.item = Some(item.clone());
+            st.bag_pick = None;
+            if !st.is_open(Win::Mail) {
+                perform(&Action::Open(Win::Mail), st, tx);
+            }
+            st.dirty = true;
+        }
+        other => {
+            match other {
+                Action::BagPick(i) => st.bag_pick = (st.bag_pick.as_ref() != Some(i)).then(|| i.clone()),
+                Action::BagSort => st.bag_sort = !st.bag_sort,
+                Action::CraftTab(t) => {
+                    st.craft_tab = t;
+                    st.scroll.remove(&Win::Crafting);
+                }
+                Action::CraftReady => st.craft_ready = !st.craft_ready,
+                Action::DeedPage(t) => {
+                    st.deed_page = t;
+                    st.scroll.remove(&Win::Deeds);
+                }
+                Action::Unwrap => st.parcel.item = None,
+                Action::ParcelTo(n) => st.parcel.to = Some(n.clone()),
+                Action::ParcelGold(d) => st.parcel.gold = (st.parcel.gold as i64 + d).max(0) as u32,
+                Action::ParcelGive(g) => {
+                    st.parcel.give = *g;
+                    st.parcel.to = None;
+                }
+                _ => {}
+            }
+            st.dirty = true;
+        }
     }
 }
 
@@ -735,6 +869,40 @@ pub(crate) fn button(p: &mut ChildBuilder, label: impl Into<String>, action: Act
             TextFont { font_size: 12.0, ..default() },
             TextColor(color),
             TextLayout::new_with_no_wrap(),
+        ));
+    });
+}
+
+/// A button of a tab strip: lit when it is the chosen one.
+pub(crate) fn tab(p: &mut ChildBuilder, label: impl Into<String>, on: bool, action: Action) {
+    p.spawn((
+        Button,
+        Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+        BackgroundColor(if on { Color::srgb(0.30, 0.26, 0.14) } else { BTN }),
+        BorderColor(if on { GOLD.with_alpha(0.6) } else { BORDER }),
+        WinAction(action),
+        Blocks,
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Text::new(label),
+            TextFont { font_size: 12.0, ..default() },
+            TextColor(if on { GOLD } else { TEXT_DIM }),
+            TextLayout::new_with_no_wrap(),
+        ));
+    });
+}
+
+/// A thin progress bar, `part` of the way from 0 to 1.
+pub(crate) fn bar(p: &mut ChildBuilder, part: f32, color: Color) {
+    p.spawn((
+        Node { width: Val::Percent(100.0), height: Val::Px(6.0), flex_shrink: 0.0, ..default() },
+        BackgroundColor(Color::srgb(0.05, 0.05, 0.07)),
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Node { width: Val::Percent(part.clamp(0.0, 1.0) * 100.0), height: Val::Percent(100.0), ..default() },
+            BackgroundColor(color.with_alpha(0.85)),
         ));
     });
 }
@@ -859,6 +1027,8 @@ pub struct Ctx<'a> {
     pub act: Act,
     pub st: &'a WinState,
     pub map_bg: Option<Handle<Image>>,
+    /// Names in the player's party.
+    pub party: &'a [String],
 }
 
 // ─── Systems ─────────────────────────────────────────────────────────────────
@@ -917,6 +1087,11 @@ fn fingerprint(s: &CharacterSheet) -> u64 {
     s.class.map(|c| c.as_str()).hash(&mut h);
     s.faction.hash(&mut h);
     s.guild.hash(&mut h);
+    s.bank.hash(&mut h);
+    s.stable.hash(&mut h);
+    (s.bank_gold, s.deeds.len()).hash(&mut h);
+    s.title.hash(&mut h);
+    s.tally.hash(&mut h);
     h.finish()
 }
 
@@ -951,7 +1126,7 @@ fn rebuild(
     if st.is_open(Win::Map) && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
         *map_bg = Some((session.act, images.add(worldmap::terrain_image(session.act))));
     }
-    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()) };
+    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().map(|(_, h)| h.clone()), party: &session.party };
     for w in st.open.clone() {
         spawn_window(&mut commands, &st, w, screen, |p| match w {
             Win::Bags => bags::build(p, &ctx),
@@ -967,6 +1142,11 @@ fn rebuild(
             Win::Guild => guild::build(p, &ctx),
             Win::Auction => auction::build(p, &ctx),
             Win::Keybinds => keybinds::build(p, &ctx),
+            Win::Crafting => crafting::build(p, &ctx),
+            Win::Deeds => deeds::build(p, &ctx),
+            Win::Bank => bank::build(p, &ctx),
+            Win::Mail => mail::build(p, &ctx),
+            Win::Rolls => rolls::build(p, &ctx),
         });
     }
 }
@@ -1184,6 +1364,7 @@ pub struct WinPlugin;
 impl Plugin for WinPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WinState>()
+            .init_resource::<crate::itemicon::ItemPictures>()
             .add_systems(
                 Startup,
                 (
@@ -1191,13 +1372,14 @@ impl Plugin for WinPlugin {
                     minimap::spawn,
                     buffs::spawn,
                     zonebanner::spawn,
+                    announce::spawn,
                     bgboard::spawn,
                     markers::spawn,
                     chattabs::spawn,
                 ),
             )
             .add_systems(Update, hotkeys.before(crate::menu::menu_toggle))
-            .add_systems(Update, (clicks, rebuild, hover, tooltip).chain().after(hotkeys))
+            .add_systems(Update, (clicks, rebuild, crate::itemicon::attach, hover, tooltip).chain().after(hotkeys))
             // (buffs::update also fills the target frame's aura row.)
             .add_systems(Update, (scroll_windows, chattabs::scroll_chat, drag_windows.after(clicks)))
             .add_systems(
@@ -1213,6 +1395,8 @@ impl Plugin for WinPlugin {
                     markers::update,
                     chattabs::update,
                     loot::auto_close,
+                    rolls::tick,
+                    announce::update,
                 ),
             );
     }
@@ -1344,6 +1528,9 @@ mod tests {
         check(chattabs::scroll_chat);
         check(clicks);
         check(rebuild);
+        check(crate::itemicon::attach);
+        check(announce::update);
+        check(rolls::tick);
         check(crate::ui::bar_clicks);
         check(crate::ui::update_bar_state);
         check(crate::ui::fit_hud);

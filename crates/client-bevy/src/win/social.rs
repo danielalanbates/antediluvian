@@ -106,7 +106,8 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                     row(c, |r| {
                         let class = w.class.as_deref().map(pretty).unwrap_or_else(|| "Classless".into());
                         let guild = w.guild.as_deref().map(|g| format!(" <{g}>")).unwrap_or_default();
-                        text(r, format!("{}{guild} - {} {class}, {}", w.name, w.level, pretty(w.act.as_str())), 12.0, TEXT);
+                        let title = w.title.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
+                        text(r, format!("{}{title}{guild} - {} {class}, {}", w.name, w.level, pretty(w.act.as_str())), 12.0, TEXT);
                         if w.name != me {
                             r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(4.0), ..default() })
                                 .with_children(|b| {

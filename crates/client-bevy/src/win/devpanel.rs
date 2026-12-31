@@ -140,7 +140,7 @@ mod tests {
             for (_, cmd) in buttons {
                 if let MenuCmd::Dev(DevCmd::GiveItem { item, .. }) = cmd {
                     let known = antediluvia_sim::world::item_def(&item).is_some()
-                        || antediluvia_sim::world::CONSUMABLES.contains(&item.as_str())
+                        || antediluvia_sim::crafts::is_consumable(&item)
                         || antediluvia_sim::economy::vendor_price(&item).is_some();
                     assert!(known, "dev panel gives an unknown item: {item}");
                 }

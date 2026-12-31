@@ -27,7 +27,10 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     }
     for item in ctx.st.loot.iter().rev() {
         let r = durability::rarity_of(item);
-        text(p, format!("{}  ({})", pretty(item), r.as_str()), 13.0, layout::rarity_color(r));
+        p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(7.0), ..default() }).with_children(|l| {
+            crate::itemicon::spawn(l, item, 26.0);
+            text(l, pretty(item), 13.0, layout::rarity_color(r));
+        });
     }
     text(p, "Already in your bags.", 11.0, TEXT_DIM);
 }

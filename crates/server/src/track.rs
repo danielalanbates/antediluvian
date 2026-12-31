@@ -694,6 +694,7 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
                         class: s.class.map(|k| k.as_str().to_string()),
                         act: c.act,
                         guild: s.guild.clone(),
+                        title: s.title.clone(),
                     })
                 })
                 .collect();

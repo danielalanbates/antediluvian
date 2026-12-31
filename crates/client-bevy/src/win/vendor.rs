@@ -8,7 +8,7 @@ use antediluvia_protocol::{CharacterSheet, ClientMsg};
 use antediluvia_sim::{durability, economy, world as simw};
 use bevy::prelude::*;
 
-use super::{bags, button, card, charsheet, layout, pretty, row, text, Action, Ctx, BAD, GOLD, TEXT, TEXT_DIM};
+use super::{bags, button, card, charsheet, layout, pretty, row, text, Action, Blocks, Ctx, Tip, Win, BAD, GOLD, TEXT, TEXT_DIM};
 
 /// One line of the buy list.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,17 +50,37 @@ pub fn sellables(sheet: &CharacterSheet) -> Vec<(String, u32, u32)> {
         .collect()
 }
 
+/// An item's picture and name, with its tooltip.
+pub(crate) fn ware(r: &mut ChildBuilder, s: &CharacterSheet, item: &str, name: String) {
+    r.spawn((
+        Node { align_items: AlignItems::Center, column_gap: Val::Px(7.0), flex_shrink: 1.0, ..default() },
+        Interaction::default(),
+        Blocks,
+        Tip(bags::item_tip(s, item, Some(Win::Crafting))),
+    ))
+    .with_children(|l| {
+        crate::itemicon::spawn(l, item, 26.0);
+        text(l, name, 12.0, layout::rarity_color(durability::rarity_of(item)));
+    });
+}
+
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let s = ctx.sheet;
     row(p, |r| {
         text(r, "Innkeeper and Quartermaster", 12.0, TEXT_DIM);
         text(r, format!("{} gold", s.gold), 13.0, GOLD);
     });
+    p.spawn(Node { column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, ..default() }).with_children(|r| {
+        button(r, "Bank", Action::Open(Win::Bank), GOLD);
+        button(r, "Mail", Action::Send(vec![ClientMsg::MailCheck]), GOLD);
+        button(r, "Auctions", Action::Open(Win::Auction), GOLD);
+        button(r, "Make this my home", Action::Send(vec![ClientMsg::SetHome]), TEXT);
+    });
     text(p, "Buy", 13.0, GOLD);
     card(p, |c| {
         for w in wares(s) {
             row(c, |r| {
-                text(r, pretty(w.item), 12.0, layout::rarity_color(durability::rarity_of(w.item)));
+                ware(r, s, w.item, pretty(w.item));
                 match &w.locked {
                     None => button(r, format!("Buy  {}g", w.price), Action::Send(vec![ClientMsg::Buy { item: w.item.to_string() }]), TEXT),
                     Some(why) => text(r, format!("{}g - {why}", w.price), 11.0, TEXT_DIM),
@@ -78,7 +98,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         for (item, n, price) in list.iter() {
             row(c, |r| {
                 let name = if *n > 1 { format!("{} x{n}", pretty(item)) } else { pretty(item) };
-                text(r, name, 12.0, layout::rarity_color(durability::rarity_of(item)));
+                ware(r, s, item, name);
                 button(r, format!("Sell 1  {price}g"), Action::Send(vec![ClientMsg::Sell { item: item.clone() }]), TEXT);
             });
         }

@@ -44,7 +44,11 @@ pub fn has_ability_icon(id: &str) -> bool {
 
 /// Asset path of an ability's icon, if it is a known ability.
 pub fn ability_icon(id: &str) -> Option<String> {
-    has_ability_icon(id).then(|| format!("sprites/icons/{id}.png"))
+    if has_ability_icon(id) {
+        return Some(format!("sprites/icons/{id}.png"));
+    }
+    // Elixirs and good food show the thing that was drunk or eaten.
+    antediluvia_sim::crafts::item(id).map(|i| crate::itemicon::path_of(i.id))
 }
 
 

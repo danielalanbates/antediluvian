@@ -635,7 +635,7 @@ mod tests {
     }
 
     fn who(name: &str, level: u32, class: Option<&str>, act: Act, guild: Option<&str>) -> WhoEntry {
-        WhoEntry { name: name.into(), level, class: class.map(str::to_string), act, guild: guild.map(str::to_string) }
+        WhoEntry { name: name.into(), level, class: class.map(str::to_string), act, guild: guild.map(str::to_string), title: None }
     }
 
     #[test]
@@ -747,7 +747,7 @@ mod review_tests {
     fn hostile_strings_are_clipped_and_cleaned() {
         // A megabyte-long filter is clipped before it is matched per player.
         let all: Vec<WhoEntry> = (0..200)
-            .map(|i| WhoEntry { name: format!("P{i}"), level: 1, class: None, act: Act::Eden, guild: None })
+            .map(|i| WhoEntry { name: format!("P{i}"), level: 1, class: None, act: Act::Eden, guild: None, title: None })
             .collect();
         let huge = "p".repeat(1_000_000);
         let (rows, total) = who_list(all.clone(), &huge);

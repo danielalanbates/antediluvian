@@ -335,6 +335,7 @@ fn apply(
                     class: s.class.map(|c| c.as_str().to_string()),
                     act: a,
                     guild: s.guild,
+                    title: s.title,
                 };
                 send(ServerMsg::WhoList { players: vec![entry], total: 1 });
             }

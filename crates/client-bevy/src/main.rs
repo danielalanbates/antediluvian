@@ -64,6 +64,7 @@ mod ui;
 mod variety;
 mod village;
 mod vfx;
+mod itemicon;
 mod win;
 
 use atmosphere::{act_mood, update_atmosphere, Sun};

@@ -278,6 +278,9 @@ fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::
                         menu_button(row, MenuCmd::Open(crate::win::Win::Spellbook), "Spells (P)", GOLD, true);
                         menu_button(row, MenuCmd::Open(crate::win::Win::Guild), "Guild (G)", GOLD, true);
                         menu_button(row, MenuCmd::Open(crate::win::Win::Social), "Social (O)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Crafting), "Crafts (N)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Deeds), "Deeds (J)", GOLD, true);
+                        menu_button(row, MenuCmd::Open(crate::win::Win::Mail), "Mail", GOLD, true);
                     });
 
                 // ── Audio controls (mute + volume) ──

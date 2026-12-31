@@ -57,7 +57,7 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session) {
         ServerMsg::WhoList { players, total } => {
             log(session, format!("{total} online:"));
             for p in players.iter().take(8) {
-                log(session, format!("  {} - lv {} {} ({:?})", p.name, p.level, p.class.as_deref().unwrap_or("classless"), p.act));
+                log(session, format!("  {}{} - lv {} {} ({:?})", p.name, p.title.as_deref().map(|t| format!(" {t}")).unwrap_or_default(), p.level, p.class.as_deref().unwrap_or("classless"), p.act));
             }
         }
         ServerMsg::QuestBoard { place, quests } => {

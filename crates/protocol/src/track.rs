@@ -115,6 +115,9 @@ pub struct WhoEntry {
     pub act: Act,
     #[serde(default)]
     pub guild: Option<String>,
+    /// Title worn, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// One flight-master node as seen by a particular character.
