@@ -3,9 +3,11 @@
 //! over with talents, and a trade in which both sides change hands at once
 //! or not at all.
 
+use std::collections::HashMap;
+
 use antediluvia_protocol::{Act, CharacterSheet, EntityId, EntityKind, Offer};
 
-use crate::world::{inv_cap, sync_max_health, World};
+use crate::world::{inv_cap, sync_max_health, Entity, SimEvent, World, DT};
 
 /// How many sales the innkeeper remembers.
 pub const SOLD_KEPT: usize = 8;
@@ -17,6 +19,42 @@ pub const RESPEC_GOLD: u32 = 3;
 pub const SWAP_RANGE: f32 = 160.0;
 /// Items one side can put into a trade.
 pub const SWAP_SLOTS: usize = 6;
+
+/// Seconds two duellists get to face each other.
+pub const DUEL_WAIT: f32 = 3.0;
+/// Walking this far from the other one gives the duel up.
+pub const DUEL_RANGE: f32 = 900.0;
+
+/// Count agreed duels down, and end those one side has left.
+pub(crate) fn mind_duels(all: &mut HashMap<EntityId, Entity>, events: &mut Vec<SimEvent>) {
+    let on: Vec<(EntityId, EntityId)> = all.values().filter_map(|e| Some((e.id, e.duel_with?))).collect();
+    for (me, them) in on {
+        let there = all.get(&them).filter(|o| o.duel_with == Some(me)).map(|o| o.pos);
+        let Some(e) = all.get_mut(&me) else { continue };
+        let mut say = |text: String| {
+            if let Some(owner) = e.owner {
+                events.push(SimEvent::Info { owner, text });
+            }
+        };
+        if !there.is_some_and(|p| p.distance(e.pos) <= DUEL_RANGE) {
+            e.duel_with = None;
+            e.cx.duel_wait = 0.0;
+            e.auras.retain(|a| a.src != them);
+            say("The duel is over: one of you walked away.".into());
+            continue;
+        }
+        if e.cx.duel_wait > 0.0 {
+            let before = e.cx.duel_wait.ceil();
+            e.cx.duel_wait -= DT;
+            if e.cx.duel_wait <= 0.0 {
+                e.cx.duel_wait = 0.0;
+                say("Fight!".into());
+            } else if e.cx.duel_wait.ceil() < before {
+                say(format!("{}...", e.cx.duel_wait.ceil()));
+            }
+        }
+    }
+}
 
 pub(crate) fn remember_sale(s: &mut CharacterSheet, item: &str, price: u32) {
     s.sold.push((item.to_string(), price));
@@ -243,5 +281,38 @@ mod tests {
         assert!(w.swap_partner(Act::Eden, a, "Adah").is_err(), "not with yourself");
         w.entity_mut(Act::Eden, b).unwrap().pos.x += 500.0;
         assert!(w.swap_partner(Act::Eden, a, "jubal").is_err());
+    }
+
+    #[test]
+    fn a_duel_is_counted_in_and_ends_when_one_walks_off() {
+        let (mut w, a, b) = two();
+        assert!(!w.start_duel(Act::Eden, a, a));
+        assert!(w.start_duel(Act::Eden, a, b));
+        assert!(!w.start_duel(Act::Eden, a, b), "already at it");
+        let mut said = Vec::new();
+        for _ in 0..(DUEL_WAIT / DT) as usize + 2 {
+            for e in w.step() {
+                if let SimEvent::Info { owner: 1, text } = e {
+                    said.push(text);
+                }
+            }
+        }
+        assert_eq!(said, ["2...", "1...", "Fight!"]);
+        w.entity_mut(Act::Eden, b).unwrap().pos.x += DUEL_RANGE + 200.0;
+        let over = w.step().into_iter().filter(|e| matches!(e, SimEvent::Info { text, .. } if text.contains("walked away"))).count();
+        assert_eq!(over, 2, "both are told");
+        assert!([a, b].iter().all(|i| w.entity_mut(Act::Eden, *i).unwrap().duel_with.is_none()));
+    }
+
+    #[test]
+    fn practised_riders_are_faster() {
+        let (mut w, a, _) = two();
+        let mut s = sheet(&w, a).clone();
+        s.level = 20;
+        let slow = crate::world::travel_speed(&s, true);
+        s.level = 60;
+        assert!((crate::world::travel_speed(&s, true) / slow - 1.2).abs() < 1e-3);
+        assert_eq!(crate::world::travel_speed(&s, false), 180.0, "on foot nothing changes");
+        w.step();
     }
 }

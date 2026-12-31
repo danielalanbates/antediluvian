@@ -437,6 +437,12 @@ impl Db {
         Ok(())
     }
 
+    /// Letters waiting for a character.
+    pub fn mail_count(&self, to: &str) -> Result<u32> {
+        let mut st = self.conn.prepare_cached("SELECT COUNT(*) FROM mail WHERE to_key = ?1")?;
+        Ok(st.query_row(params![to.trim().to_lowercase()], |r| r.get(0))?)
+    }
+
     /// Pop up to `limit` pending mails for a character: (from, item, gold).
     pub fn mail_take(&self, to: &str, limit: usize) -> Result<Vec<(String, Option<String>, u32)>> {
         let key = to.trim().to_lowercase();

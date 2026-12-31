@@ -261,7 +261,16 @@ fn active_mount(sheet: &CharacterSheet) -> Option<&str> {
 
 /// Speed multiplier of the active mount.
 fn mount_pace(sheet: &CharacterSheet) -> f32 {
-    active_mount(sheet).map_or(1.6, |sp| mount_tier(sp).0)
+    active_mount(sheet).map_or(1.6, |sp| mount_tier(sp).0) * riding(sheet.level)
+}
+
+/// Riding comes with practice: a tenth faster at 40, a fifth at 60.
+pub fn riding(level: u32) -> f32 {
+    match level {
+        0..=39 => 1.0,
+        40..=59 => 1.1,
+        _ => 1.2,
+    }
 }
 
 /// Units a second a character walks or rides at, snares aside. The game
@@ -564,6 +573,8 @@ pub enum AiState {
 /// needs a single `cx: CombatExt::default()` line.
 #[derive(Default)]
 pub struct CombatExt {
+    /// Seconds until a duel just agreed to may begin.
+    pub duel_wait: f32,
     /// Battleground team while on the field (never saved).
     pub bg_team: Option<u8>,
     /// Enemies: classic threat, (player, amount). Damage adds its amount,
@@ -797,7 +808,7 @@ impl Zone {
     }
 
     /// Remove an entity, unfiling it from the AoI grid.
-    fn remove_entity(&mut self, id: &EntityId) -> Option<Entity> {
+    pub(crate) fn remove_entity(&mut self, id: &EntityId) -> Option<Entity> {
         let e = self.entities.remove(id)?;
         self.grid.remove(*id, e.cell as usize);
         Some(e)
@@ -1309,6 +1320,7 @@ impl World {
         zone.tick += 1;
         // Killed / harvested / tamed entities whose delay is up come back home.
         zone.drain_respawns();
+        crate::together::mind_duels(&mut zone.entities, events);
         let sanct = sanctuaries(act);
         let safe = |p: Vec2| sanct.iter().any(|(c, r)| p.distance(*c) < *r);
 
@@ -1636,7 +1648,7 @@ impl World {
                         .filter(|(pid, _, ppvp, pduel, pteam)| {
                             *pid != e.id
                                 && !(my_team.is_some() && *pteam == my_team)
-                                && (e.duel_with == Some(*pid) && *pduel == Some(e.id)
+                                && (e.duel_with == Some(*pid) && *pduel == Some(e.id) && e.cx.duel_wait <= 0.0
                                     || (my_pvp && *ppvp))
                         })
                         .map(|(pid, ppos, _, _, _)| (*pid, *ppos))
@@ -3840,8 +3852,15 @@ impl World {
         if !z.entities.contains_key(&a) || !z.entities.contains_key(&b) {
             return false;
         }
-        z.entities.get_mut(&a).unwrap().duel_with = Some(b);
-        z.entities.get_mut(&b).unwrap().duel_with = Some(a);
+        // One duel at a time: a third person cannot cut in.
+        if [a, b].iter().any(|i| z.entities[i].duel_with.is_some()) || a == b {
+            return false;
+        }
+        for (me, them) in [(a, b), (b, a)] {
+            let e = z.entities.get_mut(&me).unwrap();
+            e.duel_with = Some(them);
+            e.cx.duel_wait = crate::together::DUEL_WAIT;
+        }
         true
     }
 

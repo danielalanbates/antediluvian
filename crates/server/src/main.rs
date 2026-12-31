@@ -663,6 +663,10 @@ fn handle_client_msg(
                 c.login_fails = 0;
                 c.send(ServerMsg::Welcome { entity_id, character: sheet, is_dev });
                 c.send(accounts::options());
+                match db.mail_count(&name) {
+                    Ok(0) | Err(_) => {}
+                    Ok(n) => c.send(ServerMsg::Notice { text: format!("{n} parcel{} at the inn for you. Speak to an innkeeper, or type /mailcheck there.", if n == 1 { " waits" } else { "s wait" }) }),
+                }
                 if newborn {
                     // Prologue (Gen 3): every mortal's story starts at the
                     // shut gate, clothed in skins.
@@ -819,8 +823,8 @@ fn handle_client_msg(
             };
             match their {
                 Some(their_ent) if world.start_duel(my_act, my_ent, their_ent) => {
-                    notice(conns, id, "Duel started - fight!".into());
-                    notice(conns, cid, "Your duel challenge was accepted - fight!".into());
+                    notice(conns, id, "The duel begins in 3...".into());
+                    notice(conns, cid, "Your challenge was accepted. The duel begins in 3...".into());
                 }
                 _ => notice(conns, id, "The challenger is no longer available.".into()),
             }

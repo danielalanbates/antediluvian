@@ -271,10 +271,14 @@ pub fn update_sky(
         sky.painted = Some(act);
         *last = f32::NAN;
     }
+    let weather = crate::weather::now(act);
+    let cast = weather.cast();
     // Materials are re-uploaded when touched, so only on a visible change.
-    if !((*last - height).abs() < 0.004) {
-        *last = height;
+    let state = height + 10.0 * cast[2] + 100.0 * weather.sky as u8 as f32;
+    if !((*last - state).abs() < 0.004) {
+        *last = state;
         let c = sky_tint(height);
+        let c = [c[0] * cast[0], c[1] * cast[1], c[2] * cast[2]];
         if let Some(m) = materials.get_mut(&sky.dome) {
             m.base_color = Color::srgb(c[0], c[1], c[2]);
         }
@@ -295,7 +299,7 @@ pub fn update_sky(
         d.translation = at;
         d.rotation = Quat::from_rotation_y(time.elapsed_secs() * 0.0011);
     }
-    let cloudy = matches!(act, Act::Flood);
+    let cloudy = matches!(act, Act::Flood) || weather.overcast();
     if let Ok((mut s, mut v)) = stars.get_single_mut() {
         s.translation = at;
         *v = if height < 0.08 && !cloudy { Visibility::Inherited } else { Visibility::Hidden };

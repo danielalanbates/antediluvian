@@ -294,10 +294,14 @@ pub fn act_buildings(act: Act, pois: &[(f32, f32, &str)]) -> Vec<Building> {
     let road_clear = |x: f32, z: f32, r: f32| road_dist(x, z) < crate::terrain::ROAD_HALF_WIDTH + 30.0 + r;
     let npc_clear = |x: f32, z: f32, r: f32| HUB_NPCS.iter().any(|(nx, nz)| Vec2::new(x - nx, z - nz).length() < r + 70.0);
     let hub_r = hub_radius(act);
-    let hub_avoid = |x: f32, z: f32, r: f32| road_clear(x, z, r) || npc_clear(x, z, r);
-    // A well and two stalls on the green first.
-    p.try_add(Kind::Well, style, ai * 11 + 1, -40.0, 210.0, 0.4, 34.0, 34.0, 40.0);
-    p.try_add(Kind::Stall, style, ai * 11 + 2, 160.0, 230.0, 2.6, 58.0, 44.0, 40.0);
+    // Whoever comes to the inn looks north at it from about z = 505: keep
+    // that wedge open, so the first sight of a village is not a roof.
+    let in_view = |x: f32, z: f32, r: f32| z > 0.0 && z < 560.0 && x.abs() - r < 0.66 * (540.0 - z);
+    let hub_avoid = |x: f32, z: f32, r: f32| road_clear(x, z, r) || npc_clear(x, z, r) || in_view(x, z, r);
+    // A well and two stalls on the green first, none of them between the
+    // inn and the camera that somebody arriving looks through.
+    p.try_add(Kind::Well, style, ai * 11 + 1, 90.0, -215.0, 0.4, 34.0, 34.0, 40.0);
+    p.try_add(Kind::Stall, style, ai * 11 + 2, 262.0, 150.0, 2.2, 58.0, 44.0, 40.0);
     p.try_add(Kind::Stall, style, ai * 11 + 3, -210.0, -190.0, 0.9, 58.0, 44.0, 40.0);
     let (n_inner, n_outer) = if act == Act::Enoch { (12, 20) } else { (9, 11) };
     p.ring(Vec2::ZERO, 320.0, 470.0, n_inner, ai * 1_000 + 17, style, &house_pick(style), &hub_avoid);

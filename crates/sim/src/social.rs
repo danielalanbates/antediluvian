@@ -492,6 +492,11 @@ mod tests {
             (e.id, e.pos)
         };
         w.zones.get_mut(&Act::Eden).unwrap().entities.get_mut(&eid).unwrap().health = 1;
+        // A herb growing beside the serpent would take the first swing.
+        let nodes: Vec<_> = w.zones[&Act::Eden].entities.values().filter(|e| e.kind == EntityKind::Resource).map(|e| e.id).collect();
+        for n in nodes {
+            w.zones.get_mut(&Act::Eden).unwrap().remove_entity(&n);
+        }
         let mut book = RaidBook::default();
         let group = book.create(1).unwrap();
         let mut ids = Vec::new();
@@ -550,8 +555,9 @@ mod tests {
         // outside the kill gets anything.
         let coin: u32 = (0..39).map(|i| after[i].gold - before[i].gold).sum();
         assert_eq!(coin, 2, "the whole purse, no more");
-        let looted = (0..39).filter(|&i| after[i].inventory.len() > before[i].inventory.len()).count();
-        assert_eq!(looted, 1, "exactly one member loots");
+        let got: Vec<_> = (0..39).filter(|&i| after[i].inventory.len() > before[i].inventory.len())
+            .map(|i| (i, after[i].inventory.clone(), after[i].tally.clone())).collect();
+        assert_eq!(got.len(), 1, "exactly one member loots: {got:?}");
         for i in 39..42 {
             assert_eq!(after[i].gold, before[i].gold);
             assert_eq!(after[i].inventory, before[i].inventory);

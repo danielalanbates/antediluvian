@@ -27,6 +27,8 @@ pub struct AudioAssets {
     pub levelup: Handle<AudioSource>,
     pub click: Handle<AudioSource>,
     ambient: Vec<(Act, Handle<AudioSource>)>,
+    /// Falling rain, and wind.
+    weather: [Handle<AudioSource>; 2],
     pub muted: bool,
     /// User volume multiplier in `0.0..=1.5` (applied on top of `MASTER_VOLUME`).
     pub volume: f32,
@@ -150,6 +152,7 @@ pub fn init_audio_assets(mut commands: Commands, assets: Res<AssetServer>) {
             .iter()
             .map(|a| (*a, load(&format!("audio/ambient/{}.ogg", a.as_str()))))
             .collect(),
+        weather: [load("audio/ambient/rain.ogg"), load("audio/ambient/wind.ogg")],
         muted: env_muted || saved_muted,
         volume: saved_vol,
         music: saved_music,
@@ -262,6 +265,43 @@ pub fn ambient_system(
     }
 }
 
+/// The rain or wind loop, while there is any to hear.
+#[derive(Component)]
+pub struct WeatherLoop(usize);
+
+pub fn weather_sound(
+    mut commands: Commands,
+    audio: Res<AudioAssets>,
+    session: Res<crate::Session>,
+    time: Res<Time>,
+    loops: Query<(Entity, &WeatherLoop, Option<&AudioSink>)>,
+) {
+    let w = crate::weather::now(session.act).sound();
+    // The flood land's own bed is rain already.
+    let rain = if session.act == Act::Flood { 0.0 } else { w.0 };
+    let want = [rain, w.1].map(|v| v * 0.45 * audio.effective_gain());
+    let mut on = [false; 2];
+    for (e, l, sink) in &loops {
+        on[l.0] = true;
+        let Some(sink) = sink else { continue };
+        let step = time.delta_secs() * MASTER_VOLUME * 0.3;
+        let v = sink.volume() + (want[l.0] - sink.volume()).clamp(-step, step);
+        sink.set_volume(v);
+        if want[l.0] <= 0.0 && v <= 0.0005 {
+            commands.entity(e).despawn();
+        }
+    }
+    for i in 0..2 {
+        if want[i] > 0.0 && !on[i] {
+            commands.spawn((
+                AudioPlayer::new(audio.weather[i].clone()),
+                PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
+                WeatherLoop(i),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +315,7 @@ mod tests {
             levelup: Handle::default(),
             click: Handle::default(),
             ambient: vec![],
+            weather: Default::default(),
             muted: false,
             volume: 1.0,
             music: true,

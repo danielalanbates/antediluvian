@@ -33,6 +33,8 @@ mod foliage;
 mod track_ui;
 mod touch;
 mod audio;
+mod footsteps;
+mod weather;
 mod marks;
 mod music;
 mod ambient;
@@ -527,7 +529,7 @@ fn main() {
         .init_resource::<fct::FctQueue>()
         .add_systems(Update, (fct::spawn_labels, fct::update_labels).chain())
         .add_systems(Update, (crowd::log_crowd, farfolk::walk_far, foliage::settle))
-        .add_systems(Startup, (setup, init_vfx, init_equip_assets, init_audio_assets, grass::init_grass, ambient::init_ambient, touch::touch_startup))
+        .add_systems(Startup, (setup, init_vfx, init_equip_assets, (init_audio_assets, footsteps::load), grass::init_grass, ambient::init_ambient, touch::touch_startup))
         .add_systems(
             Update,
             (
@@ -573,7 +575,7 @@ fn main() {
                 ambient::animate_ambient_particles,
                 animate_water,
                 player_jump,
-                (ambient_system, music::conduct.after(receive_from_server)),
+                (ambient_system, music::conduct.after(receive_from_server), audio::weather_sound, footsteps::walk.after(smooth_motion), weather::fall_system),
                 creaturegen::animate_proc_gait,
                 smooth_motion,
             ),
@@ -1748,8 +1750,10 @@ fn spawn_act_scenery(
     // Inn set at the zone entry (flat by construction). Enoch is the city act.
     let inn: &[(&str, Vec3, f32, f32)] = if act == Act::Enoch {
         &[
-            ("models/props/city/building_A.gltf", Vec3::new(-130.0, 0.0, -110.0), 40.0, 0.6),
-            ("models/props/city/streetlight.gltf", Vec3::new(60.0, 0.0, -50.0), 30.0, 0.0),
+            ("models/props/village/building_tavern_red.gltf", Vec3::new(-130.0, 0.0, -110.0), 55.0, 0.6),
+            ("models/kenney/fantasy-town/lantern.glb", Vec3::new(60.0, 0.0, -50.0), 30.0, 0.0),
+            ("models/kenney/fantasy-town/stall-green.glb", Vec3::new(150.0, 0.0, -140.0), 34.0, 3.5),
+            ("models/kenney/fantasy-town/cart.glb", Vec3::new(190.0, 0.0, -60.0), 30.0, 1.2),
             ("models/props/city/bush.gltf", Vec3::new(-40.0, 0.0, 90.0), 70.0, 1.9),
         ]
     } else {
@@ -2882,7 +2886,7 @@ fn dev_console(
         };
         kb_events.clear();
         let msg = if session.dev_input.is_some() {
-            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT | dungeon ID (cloister, vaults, barrow, underforge, archive) | who | goto NAME | bring NAME | announce TEXT | reports | mute NAME MINUTES | kick NAME | bar NAME DAYS WHY"
+            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT | weather rain|snow|ash|dust|mist|fair|auto STRENGTH (your own sky) | dungeon ID (cloister, vaults, barrow, underforge, archive) | who | goto NAME | bring NAME | announce TEXT | reports | mute NAME MINUTES | kick NAME | bar NAME DAYS WHY"
         } else {
             "[dev] console closed"
         };
@@ -2923,6 +2927,7 @@ fn dispatch_dev_line(line: &str, tx: &NetTx) -> bool {
         ["give", item] => Some(DevCmd::GiveItem { item: item.to_string(), n: 1 }),
         ["give", item, n] => n.parse().ok().map(|n| DevCmd::GiveItem { item: item.to_string(), n }),
         ["level", n] => n.parse().ok().map(|level| DevCmd::SetLevel { level }),
+        ["weather", rest @ ..] => return weather::force(rest),
         ["heal"] => Some(DevCmd::Heal),
         ["spawn", tag] => Some(DevCmd::SpawnMob { tag: tag.to_string() }),
         ["kill"] => Some(DevCmd::KillTarget),
