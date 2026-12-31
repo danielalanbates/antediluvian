@@ -188,8 +188,8 @@ pub fn apply_env_map(
 ) {
     let act = session.act;
     let angle = (session.time_of_day - 0.25) * std::f32::consts::TAU;
-    let day = angle.sin().max(0.0);
-    let intensity = look().1 * (0.12 + 0.88 * day);
+    let day = angle.sin().max(0.0).powf(0.6);
+    let intensity = look().1 * (0.20 + 0.80 * day);
     for (e, env) in &mut cams {
         match env {
             Some(mut env) if maps.applied == Some(act) => {

@@ -2912,11 +2912,11 @@ impl World {
         }
     }
 
-    fn entity_mut(&mut self, act: Act, id: EntityId) -> Option<&mut Entity> {
+    pub(crate) fn entity_mut(&mut self, act: Act, id: EntityId) -> Option<&mut Entity> {
         self.zones.get_mut(&act)?.entities.get_mut(&id)
     }
 
-    fn sheet_mut(&mut self, act: Act, id: EntityId) -> Option<&mut CharacterSheet> {
+    pub(crate) fn sheet_mut(&mut self, act: Act, id: EntityId) -> Option<&mut CharacterSheet> {
         self.entity_mut(act, id)?.sheet.as_mut()
     }
 
@@ -3657,6 +3657,7 @@ impl World {
         };
         s.inventory.remove(idx);
         s.gold += price;
+        crate::together::remember_sale(s, item, price);
         self.gold_minted += price as u64;
         Ok(format!("Sold {item} for {price}g."))
     }
@@ -5944,6 +5945,7 @@ pub fn new_character_with(
         tally: Default::default(),
         deeds: Vec::new(),
         title: None,
+        sold: Vec::new(),
     }
 }
 

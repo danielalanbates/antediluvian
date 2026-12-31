@@ -29,6 +29,26 @@ pub fn road_dist(x: f32, z: f32) -> f32 {
     let px = t * ROAD_END_X;
     ((x - px) * (x - px) + z * z).sqrt()
 }
+/// How far (x,z) is outside the trodden ground of the nearest village square;
+/// zero or less is inside it. The edge wanders so it never reads as a circle.
+pub fn square_dist(x: f32, z: f32) -> f32 {
+    let of = |cx: f32, cz: f32, r: f32| {
+        let (dx, dz) = (x - cx, z - cz);
+        let a = dz.atan2(dx);
+        dx.hypot(dz) - r * (1.0 + 0.12 * (a * 3.0 + 0.7).sin() + 0.07 * (a * 7.0).sin())
+    };
+    let mut d = of(0.0, 0.0, 150.0);
+    for (cx, cz) in CAPITALS {
+        d = d.min(of(cx, cz, 190.0));
+    }
+    d
+}
+
+/// Whether tall grass may stand here: not on the road, not where people walk.
+pub fn grass_grows(x: f32, z: f32) -> bool {
+    road_dist(x, z) > 34.0 && square_dist(x, z) > 0.0
+}
+
 /// The inn stays perfectly flat inside this radius…
 const FLAT_RADIUS: f32 = 240.0;
 /// …and blends into the hills over this additional distance.
@@ -241,6 +261,7 @@ fn splat_for(act: Act, x: f32, z: f32, h: f32) -> [f32; 4] {
     // Worn trampled earth around the inn and along the road.
     let d_inn = (x * x + z * z).sqrt();
     dirt = dirt.max((1.0 - (d_inn - 60.0) / 160.0).clamp(0.0, 0.85));
+    dirt = dirt.max((1.0 - (square_dist(x, z) + 20.0) / 60.0).clamp(0.0, 0.8));
     let rd = road_dist(x, z);
     dirt = dirt.max((1.0 - (rd - ROAD_HALF_WIDTH * 0.7) / 30.0).clamp(0.0, 1.0));
     // Shorelines: sand band above the water table, wet dark mud below it.
@@ -340,6 +361,12 @@ mod tests {
         let w = water_level(Act::Flood).unwrap();
         assert!(terrain_height(Act::Flood, 2500.0, 1500.0) < w, "basins flooded");
         assert!(terrain_height(Act::Flood, 0.0, 0.0) > w, "Ark plateau stays dry");
+    }
+
+    #[test]
+    fn grass_keeps_off_the_squares_and_the_road() {
+        assert!(!grass_grows(20.0, 100.0) && !grass_grows(-2400.0, -2380.0) && !grass_grows(900.0, 10.0));
+        assert!(grass_grows(-300.0, 300.0) && grass_grows(900.0, 200.0));
     }
 
     #[test]

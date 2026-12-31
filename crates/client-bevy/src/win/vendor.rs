@@ -103,6 +103,21 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             });
         }
     });
+    if !s.sold.is_empty() {
+        text(p, "Buy back what you sold", 13.0, GOLD);
+        card(p, |c| {
+            for (item, price) in s.sold.iter().rev() {
+                row(c, |r| {
+                    ware(r, s, item, pretty(item));
+                    if s.gold >= *price {
+                        button(r, format!("Buy back  {price}g"), Action::Send(vec![ClientMsg::BuyBack { item: item.clone() }]), TEXT);
+                    } else {
+                        text(r, format!("{price}g - not enough gold"), 11.0, TEXT_DIM);
+                    }
+                });
+            }
+        });
+    }
     let cost = durability::repair_cost(s);
     row(p, |r| {
         if cost == 0 {

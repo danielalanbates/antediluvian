@@ -6,12 +6,13 @@
 
 use antediluvia_protocol::{CharacterSheet, Class, ClientMsg};
 use antediluvia_sim::abilities::{class_blurb, class_resource, kit, Ability};
+use antediluvia_sim::together::respec_cost;
 use antediluvia_sim::world::{
     TALENT_BRANCHES, TALENT_MAX_RANK, TALENT_POWER_PER_RANK, TALENT_SPIRIT_PER_RANK, TALENT_TOUGHNESS_HP,
 };
 use bevy::prelude::*;
 
-use super::{button, card, pretty, row, text, Action, Ctx, GOLD, GOOD, TEXT, TEXT_DIM};
+use super::{button, card, pretty, row, text, Action, Ctx, BAD, GOLD, GOOD, TEXT, TEXT_DIM};
 
 /// What one rank of a talent branch gives, from the sim's own numbers.
 pub fn talent_effect(branch: &str) -> String {
@@ -101,6 +102,14 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 } else if rank >= TALENT_MAX_RANK {
                     text(r, "max", 11.0, GOLD);
                 }
+            });
+        }
+        if !s.talents.is_empty() {
+            let cost = respec_cost(s);
+            row(c, |r| {
+                let price = if cost == 0 { "free".to_string() } else { format!("{cost} gold") };
+                text(r, format!("Unlearn everything, at an inn: {price}"), 11.0, if s.gold >= cost { TEXT_DIM } else { BAD });
+                button(r, "Unlearn", Action::Send(vec![ClientMsg::Respec]), TEXT);
             });
         }
     });

@@ -299,12 +299,18 @@ pub(crate) fn legacy_gate(id: u64, msg: &ClientMsg, conns: &HashMap<u64, Conn>) 
         | ClientMsg::Duel { .. }
         | ClientMsg::GuildInvite { .. }
         | ClientMsg::GuildCreate { .. }
+        | ClientMsg::SwapAsk { .. }
+        | ClientMsg::ReadyCheck
+        | ClientMsg::Report { .. }
         | ClientMsg::PartyInvite { .. } => social::FLOOD_COST_CHAT,
         ClientMsg::MailCheck
         | ClientMsg::AuctionList { .. }
         | ClientMsg::AuctionBuy { .. }
         | ClientMsg::AuctionBrowse
         | ClientMsg::BgQueue
+        | ClientMsg::Mark { .. }
+        | ClientMsg::Ready { .. }
+        | ClientMsg::SwapOffer { .. }
         | ClientMsg::BgLeave
         | ClientMsg::BgBuy { .. } => 2,
         _ => return true,
@@ -331,6 +337,13 @@ pub(crate) fn ignored_by(conns: &HashMap<u64, Conn>, target: &str, from: &str) -
         Some(t) => !state().hears(t, from),
         None => false,
     }
+}
+
+/// The raid `id` is in: (key, everyone in it).
+pub(crate) fn raid_group(id: u64) -> Option<(u64, Vec<u64>)> {
+    let st = state();
+    let key = st.raids.raid_of(id)?;
+    Some((key, st.raids.raid(key)?.members.clone()))
 }
 
 /// main.rs hook (zone chat): false when connection `to` ignores `from`.
@@ -805,7 +818,7 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Out;
     use antediluvia_sim::world::new_character;
@@ -813,29 +826,29 @@ mod tests {
     use tokio::sync::mpsc::{self, UnboundedReceiver};
 
     /// The tests share the process-wide state, so they run one at a time.
-    fn serial() -> MutexGuard<'static, ()> {
+    pub(crate) fn serial() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         *state() = State::default();
         g
     }
 
-    struct Rig {
-        world: World,
-        conns: HashMap<u64, Conn>,
-        db: Db,
+    pub(crate) struct Rig {
+        pub(crate) world: World,
+        pub(crate) conns: HashMap<u64, Conn>,
+        pub(crate) db: Db,
         rx: HashMap<u64, UnboundedReceiver<Out>>,
         ticks: u64,
     }
 
     impl Rig {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Rig { world: World::new(77), conns: HashMap::new(), db: Db::open(":memory:").unwrap(), rx: HashMap::new(), ticks: 0 }
         }
 
         /// Log a character in the way main.rs does (saved sheet, spawned
         /// entity, logged-in Conn).
-        fn login(&mut self, id: u64, name: &str, act: Act, pos: Vec2) {
+        pub(crate) fn login(&mut self, id: u64, name: &str, act: Act, pos: Vec2) {
             let mut s = new_character(name);
             s.act = act;
             s.x = pos.x;
@@ -867,23 +880,23 @@ mod tests {
             self.rx.insert(id, rx);
         }
 
-        fn send(&mut self, id: u64, msg: ClientMsg) {
+        pub(crate) fn send(&mut self, id: u64, msg: ClientMsg) {
             handle_client(id, msg, &mut self.world, &mut self.conns, &self.db);
         }
 
-        fn tick(&mut self) {
+        pub(crate) fn tick(&mut self) {
             tick(self.ticks, &mut self.world, &mut self.conns, &self.db);
             self.ticks += TICK_EVERY;
         }
 
         /// Let a whole flood window go by (refills every message budget).
-        fn pass_window(&mut self) {
+        pub(crate) fn pass_window(&mut self) {
             self.ticks += social::FLOOD_WINDOW_TICKS;
             self.tick();
         }
 
         /// Everything queued for a connection since the last drain.
-        fn drain(&mut self, id: u64) -> Vec<ServerMsg> {
+        pub(crate) fn drain(&mut self, id: u64) -> Vec<ServerMsg> {
             let mut out = Vec::new();
             if let Some(rx) = self.rx.get_mut(&id) {
                 while let Ok(m) = rx.try_recv() {
@@ -895,11 +908,11 @@ mod tests {
             out
         }
 
-        fn notices(&mut self, id: u64) -> Vec<String> {
+        pub(crate) fn notices(&mut self, id: u64) -> Vec<String> {
             self.drain(id).into_iter().filter_map(|m| if let ServerMsg::Notice { text } = m { Some(text) } else { None }).collect()
         }
 
-        fn logout(&mut self, id: u64) {
+        pub(crate) fn logout(&mut self, id: u64) {
             if let Some(c) = self.conns.remove(&id) {
                 if let Some(e) = c.entity {
                     self.world.remove_player(c.act, e);
@@ -908,7 +921,7 @@ mod tests {
             self.rx.remove(&id);
         }
 
-        fn sheet(&self, id: u64) -> antediluvia_protocol::CharacterSheet {
+        pub(crate) fn sheet(&self, id: u64) -> antediluvia_protocol::CharacterSheet {
             let c = &self.conns[&id];
             self.world.player_sheet(c.act, c.entity.unwrap()).unwrap()
         }

@@ -144,6 +144,9 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             });
             row(p, |r| {
                 text(r, "Invite: /rinvite NAME   Join: /raccept", 11.0, TEXT_DIM);
+                if st.raid.len().max(ctx.party.len()) > 1 {
+                    button(r, "Ready check", send(ClientMsg::ReadyCheck), GOLD);
+                }
                 if st.raid.is_empty() {
                     button(r, "Form raid", send(ClientMsg::RaidCreate), GOLD);
                 } else {

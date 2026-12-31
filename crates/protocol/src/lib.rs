@@ -305,6 +305,10 @@ pub struct CharacterSheet {
     /// The title worn after the name, earned by a deed.
     #[serde(default)]
     pub title: Option<String>,
+    /// Lately sold at the inn, newest last: (item, gold paid). Can be bought
+    /// back until the player logs out; not saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sold: Vec<(String, u32)>,
 }
 
 /// First-time character creation payload (C13). Sent inside `Login`; the
@@ -558,6 +562,27 @@ pub enum ClientMsg {
     Assist { player: String },
     /// Throw a number from 1 to `max` that everyone nearby sees.
     Dice { max: u32 },
+    /// Forget every talent and get the points back (at an inn).
+    Respec,
+    /// Buy back something lately sold at the inn.
+    BuyBack { item: String },
+    /// Ask a player standing near to trade; asking someone who has asked you
+    /// opens the trade.
+    SwapAsk { player: String },
+    /// Everything you put in, whole each time. Takes back both agreements.
+    SwapOffer { items: Vec<String>, gold: u32 },
+    /// Agree to the trade as `rev` shows it (`ServerMsg::Swap`).
+    SwapAgree { rev: u32 },
+    /// Call the trade off.
+    SwapEnd,
+    /// Put a mark (1..=8; 0 takes it off) over something for your group.
+    Mark { id: EntityId, mark: u8 },
+    /// Ask everyone in your group whether they are ready.
+    ReadyCheck,
+    /// The answer to `ServerMsg::ReadyCheck`.
+    Ready { yes: bool },
+    /// Tell the keepers of the server about a player's behaviour.
+    Report { player: String, why: String },
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -679,6 +704,33 @@ pub enum ServerMsg {
     Inspect { who: Box<Inspected> },
     /// What the mate asked about is fighting.
     Assist { id: EntityId },
+    /// The trade you are in; `with` empty: it is over.
+    Swap { deal: Swap },
+    /// Every mark your group has placed.
+    Marks { marks: Vec<(EntityId, u8)> },
+    /// `by` asks whether you are ready; answer within `secs`. `secs` 0: it is
+    /// over.
+    ReadyCheck { by: String, secs: u32 },
+}
+
+/// A two-sided trade as one side sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Swap {
+    pub with: String,
+    /// Changes with every change of either offer.
+    pub rev: u32,
+    pub mine: Offer,
+    pub theirs: Offer,
+}
+
+/// One side of a trade.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    pub items: Vec<String>,
+    pub gold: u32,
+    pub agreed: bool,
 }
 
 /// What a glance at another player tells (`ServerMsg::Inspect`).

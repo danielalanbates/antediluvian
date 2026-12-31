@@ -84,7 +84,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             button(b, "Invite to party", to(|player| ClientMsg::PartyInvite { player }), GOLD);
         }
         button(b, if following { "Stop following" } else { "Follow" }, Action::Follow((!following).then(|| name.clone())), if following { GOOD } else { TEXT });
-        button(b, "Trade", Action::TradeWith(name.clone()), TEXT);
+        button(b, "Trade", to(|player| ClientMsg::SwapAsk { player }), TEXT);
         button(b, "Wave", Action::Send(vec![ClientMsg::Emote { emote: "wave".into(), target: Some(name.clone()) }]), TEXT);
         button(b, "Duel", to(|player| ClientMsg::Duel { player }), TEXT);
         if !st.friends.iter().any(|f| f.name == name) {
@@ -94,6 +94,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             button(b, "Invite to guild", to(|player| ClientMsg::GuildInvite { player }), TEXT);
         }
         button(b, "Ignore", to(|player| ClientMsg::IgnoreAdd { player }), TEXT_DIM);
+        button(b, "Report", Action::Say(format!("/report {name} ")), TEXT_DIM);
     });
 }
 

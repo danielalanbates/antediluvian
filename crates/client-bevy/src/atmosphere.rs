@@ -72,6 +72,18 @@ fn fog_scale() -> f32 {
     0.3
 }
 
+/// The one shadow-casting light at time of day `t`: the way to it, how
+/// strong it is against the noon sun, and whether it is the moon. Both fade
+/// to nothing at the horizon, so the hand-over is never seen.
+pub fn key_light(t: f32) -> (Vec3, f32, bool) {
+    let h = ((t - 0.25) * std::f32::consts::TAU).sin();
+    if h >= 0.0 {
+        (crate::skydome::sun_dir(t), h.powf(0.75), false)
+    } else {
+        (crate::skydome::sun_dir((t + 0.5).fract()), 0.17 * (-h * 2.2).min(1.0), true)
+    }
+}
+
 /// System to update the sun, ambient light, fog, and sky position based on `time_of_day`.
 pub fn update_atmosphere(
     session: Res<crate::Session>,
@@ -104,14 +116,12 @@ pub fn update_atmosphere(
         // Realism pass: the sun used to pass straight overhead, so at noon
         // every shadow hid under its caster and the world looked overcast.
         // Real temperate sun peaks ~55° and swings across the south sky.
-        let dir = crate::skydome::sun_dir(t);
+        // At night the moon takes over the same light.
+        let (dir, strength, moon) = key_light(t);
         *sun_tf = Transform::IDENTITY.looking_to(-dir, Vec3::Y);
         
-        // Intensity peaks at noon, zero at night.
-        let is_day = t > 0.2 && t < 0.8;
-        let day_factor = if is_day { (angle.sin()).max(0.0) } else { 0.0 };
-        sun_light.illuminance = crate::lighting::look().2 * day_factor;
-        sun_light.color = mood.sun_color;
+        sun_light.illuminance = crate::lighting::look().2 * strength;
+        sun_light.color = if moon { Color::srgb(0.62, 0.74, 1.0) } else { mood.sun_color };
     }
 
     let day_factor = (angle.sin()).max(0.0);
@@ -179,3 +189,23 @@ pub fn update_atmosphere(
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_always_a_light_above_the_ground_but_at_the_hand_over() {
+        for i in 0..240 {
+            let t = i as f32 / 240.0;
+            let (dir, strength, moon) = key_light(t);
+            assert!(dir.y >= -0.01 && (0.0..=1.0).contains(&strength), "t {t}");
+            let from_horizon = ((t - 0.25).abs()).min((t - 0.75).abs());
+            if from_horizon > 0.04 {
+                assert!(strength > 0.08, "dark at t {t}");
+                assert_eq!(moon, !(0.25..=0.75).contains(&t), "t {t}");
+            }
+        }
+        assert!(key_light(0.5).1 > 4.0 * key_light(0.0).1, "night is still night");
+    }
+}

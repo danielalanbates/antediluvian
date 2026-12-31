@@ -120,6 +120,7 @@ pub const ACTIONS: &[(KeyCode, &str)] = &[
     (KeyCode::KeyE, "Talk"),
     (KeyCode::KeyF, "Use what is here"),
     (KeyCode::KeyT, "Tame"),
+    (KeyCode::KeyZ, "Mark the target"),
     (KeyCode::KeyH, "Mount"),
     (KeyCode::KeyX, "Sit and rest"),
     (KeyCode::Digit1, "Bar 1"),

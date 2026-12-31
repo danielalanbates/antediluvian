@@ -119,6 +119,14 @@ impl Db {
                 account  TEXT NOT NULL,
                 made     INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reports (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                by_name TEXT NOT NULL,
+                about   TEXT NOT NULL,
+                why     TEXT NOT NULL,
+                at      TEXT NOT NULL,
+                sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             CREATE TABLE IF NOT EXISTS guilds (
                 name_key TEXT PRIMARY KEY,
                 name     TEXT NOT NULL,
@@ -223,6 +231,7 @@ impl Db {
                         tally: ext.tally,
                         deeds: ext.deeds,
                         title: ext.title,
+                        sold: Vec::new(),
                     })
                 },
             )
@@ -364,6 +373,25 @@ impl Db {
     // ── Mail (P3) ────────────────────────────────────────────────────────────
 
     /// Character name exists (has a saved sheet)?
+    /// Keep a player's report about another.
+    pub fn report_add(&self, by: &str, about: &str, why: &str, at: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO reports (by_name, about, why, at) VALUES (?1, ?2, ?3, ?4)",
+            params![by, about, why, at],
+        )?;
+        Ok(())
+    }
+
+    /// The latest reports, newest first, one line each.
+    pub fn reports(&self, most: u32) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT sent_at, by_name, about, at, why FROM reports ORDER BY id DESC LIMIT ?1")?;
+        let it = st.query_map(params![most], |r| {
+            let s = |i| r.get::<_, String>(i);
+            Ok(format!("{}  {} about {} ({}): {}", s(0)?, s(1)?, s(2)?, s(3)?, s(4)?))
+        })?;
+        Ok(it.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn character_exists(&self, name: &str) -> Result<bool> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM accounts WHERE name_key = ?1",

@@ -331,6 +331,19 @@ fn apply(
             true
         }
         ClientMsg::ReleaseSpirit => { match world.release_spirit(a, me) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::Respec => { match world.respec(a, me) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::BuyBack { item } => { match world.buy_back(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
+        // Alone there is one mark at a time, and nobody else to see it.
+        ClientMsg::Mark { id, mark } => {
+            let marks = if (1..=8).contains(&mark) && world.is_alive(id) { vec![(id, mark)] } else { Vec::new() };
+            send(ServerMsg::Marks { marks });
+            false
+        }
+        ClientMsg::SwapAsk { .. } | ClientMsg::ReadyCheck | ClientMsg::Report { .. } => {
+            notice("Nobody else is here in solo play.".into());
+            false
+        }
+        ClientMsg::SwapOffer { .. } | ClientMsg::SwapAgree { .. } | ClientMsg::SwapEnd | ClientMsg::Ready { .. } => false,
         ClientMsg::Repair => {
             match world.repair(a, me) { Ok(t) | Err(t) => notice(t) };
             if let Some((items, repair_cost)) = world.gear_info(a, me) {

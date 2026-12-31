@@ -75,7 +75,7 @@ pub fn item_action(item: &str, vendor_open: bool) -> Option<(&'static str, Clien
 /// auction house, the bank or the mail, whichever is on top; `None` when
 /// none is open.
 pub fn trade_mode(open: &[Win]) -> Option<Win> {
-    open.iter().rev().find(|w| matches!(w, Win::Vendor | Win::Auction | Win::Bank | Win::Mail)).copied()
+    open.iter().rev().find(|w| matches!(w, Win::Vendor | Win::Auction | Win::Bank | Win::Mail | Win::Swap)).copied()
 }
 
 /// Right-click on a bag item: sell (vendor on top), list (auction house on
@@ -85,6 +85,7 @@ pub fn right_click(item: &str, mode: Option<Win>) -> Option<(&'static str, Actio
         Some(Win::Auction) => super::auction::listable(item).then(|| ("list", Action::AhDraft(item.to_string()))),
         Some(Win::Bank) => Some(("store", Action::Send(vec![ClientMsg::BankDeposit { item: item.to_string() }]))),
         Some(Win::Mail) => (item != "hearthstone").then(|| ("wrap", Action::Wrap(item.to_string()))),
+        Some(Win::Swap) => (item != "hearthstone").then(|| ("offer", Action::Lay(super::swap::Lay::Add(item.to_string())))),
         m => item_action(item, m == Some(Win::Vendor)).map(|(verb, msg)| (verb, Action::Send(vec![msg]))),
     }
 }

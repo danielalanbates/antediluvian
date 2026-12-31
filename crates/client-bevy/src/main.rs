@@ -31,6 +31,7 @@ mod crowd;
 mod track_ui;
 mod touch;
 mod audio;
+mod marks;
 mod music;
 mod ambient;
 mod creaturegen;

@@ -18,6 +18,8 @@ pub enum Aside {
     Follow(Option<String>),
     Inspect(String),
     Played,
+    /// Put a mark (0: none) over the target.
+    Mark(u8),
 }
 
 /// Clips of the player rigs, by glTF animation index, with their length.
@@ -169,6 +171,10 @@ pub(crate) fn asides(mut session: ResMut<Session>, mut wins: ResMut<WinState>, t
                 wins.dirty = true;
             }
             Aside::Inspect(name) => tx.send(player::look_at(&mut wins, &name)),
+            Aside::Mark(mark) => match session.target_id {
+                Some(id) => tx.send(antediluvia_protocol::ClientMsg::Mark { id, mark }),
+                None => crate::push_chat(&mut session, format!("{}Turn to someone first, then mark them.", chatcmd::LOCAL)),
+            },
             Aside::Played => {
                 let line = session.sheet.as_ref().map(|s| format!("Time played as {}: {}.", s.name, played(s.tally.get("minutes").copied().unwrap_or(0))));
                 if let Some(line) = line {

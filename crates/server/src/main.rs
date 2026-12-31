@@ -12,6 +12,7 @@ mod net;
 mod snap;
 // beta-server-track (B05-B08): new message handling lives in these modules.
 mod social_db;
+mod together;
 mod track;
 
 use antediluvia_protocol::{DevCmd, Act, ClientMsg, ServerMsg, EntityId, PROTOCOL_VERSION};
@@ -171,6 +172,14 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    // `--reports`: print the latest player reports and exit.
+    if std::env::args().any(|a| a == "--reports") {
+        for line in db.reports(200)? {
+            println!("{line}");
+        }
+        return Ok(());
+    }
+
     accounts::start();
     let (tx, rx) = mpsc::unbounded_channel::<GameCmd>();
 
@@ -308,6 +317,7 @@ async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::
                 dispatch_events(&mut world, &mut conns, events, &hub, &mut listeners);
                 track::tick(ticks, &mut world, &mut conns, &db); // beta-server-track hook
                 bg::tick(&mut world, &mut conns); // B10 battleground
+                together::tick(ticks, &world, &conns);
                 // Snapshots at 10 Hz (every other sim tick) — C15 budget.
                 if ticks % 2 == 0 {
                     let s0 = std::time::Instant::now();
@@ -483,7 +493,7 @@ fn handle_client_msg(
                 return notice(conns, id, format!("{t} is not accepting that from you."));
             }
         }
-        if accounts::handle(id, &msg, conns, db) || bg::handle(id, &msg, world, conns) {
+        if accounts::handle(id, &msg, conns, db) || bg::handle(id, &msg, world, conns) || together::handle(id, &msg, world, conns, db) {
             return;
         }
     }

@@ -23,6 +23,7 @@ pub mod world;
 pub mod durability;
 pub mod questgen;
 pub mod social;
+pub mod together;
 pub mod travel;
 #[cfg(test)]
 mod pvp_tests;

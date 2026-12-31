@@ -208,7 +208,7 @@ pub fn class_blurb(class: Class) -> (&'static str, &'static str) {
         Class::Priest => ("Priest", "Mana. Healer: mends, shields, rebukes."),
         Class::Mage => ("Mage", "Mana. Fire and frost: burst, roots, wards."),
         Class::Wanderer => ("Wanderer", "Stamina. Knife-fighter of Nod: bleeds, venom, ambush."),
-        Class::Herald => ("Herald", "Mana. Armored preacher of righteousness: smites, shields, blesses."),
+        Class::Herald => ("Herald", "Mana. Armored preacher: smites, shields, blesses."),
         Class::Warden => ("Warden", "Mana. Keeper of the ground: thorns, roots, healing rain."),
         Class::Occultist => ("Occultist", "Mana. Forbidden Watcher lore: curses, drains, dread."),
     }

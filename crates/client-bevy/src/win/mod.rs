@@ -42,6 +42,7 @@ pub mod rested;
 pub mod rolls;
 pub mod social;
 pub mod spellbook;
+pub mod swap;
 pub mod vendor;
 pub mod worldmap;
 pub mod zonebanner;
@@ -99,10 +100,12 @@ pub enum Win {
     Rolls,
     Options,
     Player,
+    Swap,
+    Ready,
 }
 
 impl Win {
-    pub const ALL: [Win; 20] = [
+    pub const ALL: [Win; 22] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -123,6 +126,8 @@ impl Win {
         Win::Rolls,
         Win::Options,
         Win::Player,
+        Win::Swap,
+        Win::Ready,
     ];
 
     pub fn title(self) -> &'static str {
@@ -143,10 +148,12 @@ impl Win {
             Win::Crafting => "Crafting",
             Win::Deeds => "Deeds",
             Win::Bank => "Bank",
-            Win::Mail => "Mail and Trade",
+            Win::Mail => "Mail and Parcels",
             Win::Rolls => "Party Loot",
             Win::Options => "Options",
             Win::Player => "Player",
+            Win::Swap => "Trade",
+            Win::Ready => "Ready?",
         }
     }
 
@@ -173,6 +180,8 @@ impl Win {
             Win::Rolls => "rolls",
             Win::Options => "options",
             Win::Player => "player",
+            Win::Swap => "swap",
+            Win::Ready => "ready",
         }
     }
 
@@ -193,7 +202,8 @@ impl Win {
             "achievements" | "titles" => Some(Win::Deeds),
             "settings" => Some(Win::Options),
             "vault" => Some(Win::Bank),
-            "trade" | "parcel" => Some(Win::Mail),
+            "parcel" | "parcels" => Some(Win::Mail),
+            "trade" => Some(Win::Swap),
             _ => None,
         })
     }
@@ -341,6 +351,14 @@ pub struct WinState {
     pub settings: Vec<crate::options::Set>,
     /// The action waiting for its new key.
     pub rebind: Option<KeyCode>,
+    /// The trade on the table, or somebody's ask for one.
+    pub swap: Option<antediluvia_protocol::Swap>,
+    /// Changes to our side the player just clicked (`swap::tick`).
+    pub lays: Vec<swap::Lay>,
+    /// Somebody asks whether the group is ready.
+    pub ready: Option<swap::Check>,
+    /// Marks our group put over its targets: (who, 1 to 8).
+    pub marks: Vec<(u64, u8)>,
     /// The player being looked at (`Win::Player`).
     pub card: player::Card,
     /// Whom the character walks after.
@@ -405,6 +423,10 @@ impl Default for WinState {
             bag_sort: false,
             settings: Vec::new(),
             rebind: None,
+            swap: None,
+            lays: Vec::new(),
+            ready: None,
+            marks: Vec::new(),
             card: player::Card::default(),
             follow: None,
             acts: Vec::new(),
@@ -448,6 +470,10 @@ impl WinState {
     /// Draw order of an open window: later-opened (or raised) on top, all
     /// above the HUD and below the game menu (50) and tooltips (100).
     pub fn z_of(&self, w: Win) -> i32 {
+        // Questions with a clock running stay in sight.
+        if matches!(w, Win::Ready | Win::Rolls) {
+            return 40 + (w == Win::Ready) as i32;
+        }
         10 + self.open.iter().position(|o| *o == w).unwrap_or(0) as i32
     }
 
@@ -557,6 +583,16 @@ impl WinState {
         if let Some(n) = arg.strip_prefix("chatscroll ").and_then(|n| n.trim().parse::<usize>().ok()) {
             self.chat_scroll = n;
             return Vec::new();
+        }
+        if let Some(item) = arg.strip_prefix("offer ") {
+            self.lays.push(match item.parse() {
+                Ok(gold) => swap::Lay::Gold(gold),
+                Err(_) => swap::Lay::Add(item.to_string()),
+            });
+            return Vec::new();
+        }
+        if arg == "agree" {
+            return self.swap.iter().map(|d| ClientMsg::SwapAgree { rev: d.rev }).collect();
         }
         if let Some(tab) = arg.strip_prefix("chat:") {
             if let Some(t) = chattabs::ChatTab::from_name(tab) {
@@ -737,6 +773,12 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
             }
             crate::track_ui::on_server_msg(msg, session);
         }
+        ServerMsg::Swap { deal } => swap::on_swap(st, deal),
+        ServerMsg::Marks { marks } => {
+            st.marks = marks;
+            st.dirty = true;
+        }
+        ServerMsg::ReadyCheck { by, secs } => swap::on_check(st, by, secs),
         ServerMsg::LootRoll { id, item, secs } => rolls::on_roll(st, id, item, secs),
         ServerMsg::Announce { text } => {
             crate::push_chat(session, text.clone());
@@ -787,8 +829,10 @@ pub enum Action {
     Say(String),
     /// Walk after someone, or stop.
     Follow(Option<String>),
-    /// Hand something to the player standing here.
-    TradeWith(String),
+    /// Change our side of the trade.
+    Lay(swap::Lay),
+    /// Answer a ready check.
+    Ready(bool),
 }
 
 /// Left-click action of a button.
@@ -871,10 +915,11 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
             st.follow = who.clone();
             st.dirty = true;
         }
-        Action::TradeWith(name) => {
-            st.parcel.give = true;
-            st.parcel.to = Some(name.clone());
-            perform(&Action::Open(Win::Mail), st, tx);
+        Action::Lay(l) => st.lays.push(l.clone()),
+        Action::Ready(yes) => {
+            tx.send(ClientMsg::Ready { yes: *yes });
+            st.ready = None;
+            st.close(Win::Ready);
         }
         Action::Open(w) => {
             st.open(*w);
@@ -1174,6 +1219,11 @@ pub(crate) fn hotkeys(
             tx.send(msg.1);
         }
     }
+    if keys.just_pressed(KeyCode::KeyZ) {
+        if let Some(id) = session.target_id {
+            tx.send(ClientMsg::Mark { id, mark: crate::marks::next_mark(&st.marks, id) });
+        }
+    }
 }
 
 /// Cheap digest of everything the windows read from the sheet.
@@ -1194,6 +1244,7 @@ fn fingerprint(s: &CharacterSheet) -> u64 {
     s.faction.hash(&mut h);
     s.guild.hash(&mut h);
     s.bank.hash(&mut h);
+    s.sold.hash(&mut h);
     s.stable.hash(&mut h);
     (s.bank_gold, s.deeds.len()).hash(&mut h);
     s.title.hash(&mut h);
@@ -1257,6 +1308,8 @@ fn rebuild(
             Win::Rolls => rolls::build(p, &ctx),
             Win::Options => crate::options::build(p, &ctx),
             Win::Player => player::build(p, &ctx),
+            Win::Swap => swap::build(p, &ctx),
+            Win::Ready => swap::build_ready(p, &ctx),
         });
     }
 }
@@ -1506,9 +1559,12 @@ impl Plugin for WinPlugin {
                     chattabs::update,
                     loot::auto_close,
                     rolls::tick,
+                    swap::tick,
                     announce::update,
                 ),
-            );
+            )
+            .init_resource::<crate::marks::MarkArt>()
+            .add_systems(Update, (crate::marks::attach.after(rebuild), crate::marks::float));
     }
 }
 
@@ -1641,6 +1697,9 @@ mod tests {
         check(crate::itemicon::attach);
         check(announce::update);
         check(rolls::tick);
+        check(swap::tick);
+        check(crate::marks::attach);
+        check(crate::marks::float);
         check(crate::ui::bar_clicks);
         check(crate::ui::update_bar_state);
         check(crate::ui::fit_hud);

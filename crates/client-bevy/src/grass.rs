@@ -6,7 +6,7 @@
 //! ground near the camera always reads as vegetated without a world-sized
 //! entity count.
 
-use crate::terrain::{road_dist, terrain_height, water_level};
+use crate::terrain::{grass_grows, terrain_height, water_level};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
@@ -192,7 +192,7 @@ pub fn tuft_placement(act: antediluvia_protocol::Act, cx: i64, cz: i64, k: u64) 
     }
     let x = cx as f32 * CELL + h01(seed ^ 1) * CELL;
     let z = cz as f32 * CELL + h01(seed ^ 2) * CELL;
-    if road_dist(x, z) <= 34.0 || crate::dungeon::inside() {
+    if !grass_grows(x, z) || crate::dungeon::inside() {
         return None;
     }
     let y = terrain_height(act, x, z);
@@ -367,7 +367,7 @@ pub fn far_chunk_mesh(act: antediluvia_protocol::Act, cx: i64, cz: i64) -> Optio
                 continue; // the last partial cell would overlap the next chunk
             }
             let (x, z) = (origin.x + lx, origin.z + lz);
-            if road_dist(x, z) <= 34.0 {
+            if !grass_grows(x, z) {
                 continue;
             }
             let y = terrain_height(act, x, z);

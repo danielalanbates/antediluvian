@@ -128,6 +128,10 @@ pub fn parse(text: &str) -> Outcome {
         "/unignore" if has => M::IgnoreRemove { player: s(rest) },
         "/friend" | "/unfriend" | "/ignore" | "/unignore" => return Outcome::usage(&format!("{cmd} NAME")),
         "/friends" => M::FriendList,
+        "/report" => match name_and_rest(rest) {
+            Some((who, why)) => M::Report { player: s(who), why: s(why) },
+            None => return Outcome::usage("/report NAME WHAT HAPPENED"),
+        },
         // ── Party, raid, guild ───────────────────────────────────────────
         "/party" | "/invite" if has => M::PartyInvite { player: s(rest) },
         "/party" | "/invite" => return Outcome::usage("/party NAME"),
@@ -140,6 +144,11 @@ pub fn parse(text: &str) -> Outcome {
         "/rinvite" | "/rkick" => return Outcome::usage(&format!("{cmd} NAME")),
         "/ra" => return Outcome::usage("/ra TEXT"),
         "/raccept" => M::RaidAccept,
+        "/ready" => M::ReadyCheck,
+        "/mark" => match crate::marks::parse(rest) {
+            Some(mark) => return Outcome::aside(Aside::Mark(mark)),
+            None => return Outcome::usage(&format!("/mark {}, 1 to 8, or off", crate::marks::NAMES.join(" "))),
+        },
         "/rleave" => M::RaidLeave,
         "/guild" if has => M::GuildCreate { name: s(rest) },
         "/guild" => return Outcome::usage("/guild NAME (founds a guild)"),
@@ -211,6 +220,13 @@ pub fn parse(text: &str) -> Outcome {
             Err(_) => return Outcome::usage("/ahbuy LOT"),
         },
         "/repair" => M::Repair,
+        "/sell" if has => M::Sell { item: item_arg(rest) },
+        "/sell" => return Outcome::usage("/sell ITEM"),
+        "/buyback" if has => M::BuyBack { item: item_arg(rest) },
+        "/buyback" => return Outcome::usage("/buyback ITEM"),
+        "/respec" | "/unlearn" => M::Respec,
+        "/swap" if has => M::SwapAsk { player: s(rest) },
+        "/swap" => return Outcome::usage("/swap NAME"),
         "/gear" => M::GearInfo,
         // ── Quests and travel ────────────────────────────────────────────
         "/board" => M::QuestBoard,
@@ -312,6 +328,13 @@ mod tests {
         assert!(matches!(one("/class Warden"), ClientMsg::SelectClass { class: Class::Warden }));
         assert!(matches!(one("/unbankgold 25"), ClientMsg::BankGold { amount: -25 }));
         assert!(matches!(one("/mailgold Bob 7"), ClientMsg::MailSend { item: None, gold: 7, .. }));
+        assert!(matches!(one("/swap Bob"), ClientMsg::SwapAsk { player } if player == "Bob"));
+        assert!(matches!(one("/buyback Bronze Sword"), ClientMsg::BuyBack { item } if item == "bronze_sword"));
+        assert!(matches!(one("/ready"), ClientMsg::ReadyCheck));
+        assert!(matches!(one("/respec"), ClientMsg::Respec));
+        assert!(matches!(one("/report Bob keeps blocking the door"), ClientMsg::Report { player, why } if player == "Bob" && why == "keeps blocking the door"));
+        assert!(parse("/report Bob").send.is_empty());
+        assert_eq!(parse("/mark skull").aside, Some(Aside::Mark(8)));
         assert!(matches!(one("/ahbuy #12"), ClientMsg::AuctionBuy { id: 12 }));
         assert!(matches!(one("/trade wts ore"), ClientMsg::ChannelSay { channel, text } if channel == "trade" && text == "wts ore"));
         assert!(matches!(one("/e wave Bob"), ClientMsg::Emote { emote, target: Some(t) } if emote == "wave" && t == "Bob"));
