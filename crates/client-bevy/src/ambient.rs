@@ -159,45 +159,32 @@ fn finish_mesh(pos: Vec<[f32; 3]>, nor: Vec<[f32; 3]>, col: Vec<[f32; 4]>, idx: 
 /// animate system by pulsing scale.x — at 60+ m the wings are 2 px anyway.
 pub fn butterfly_mesh() -> Mesh {
     let (mut pos, mut nor, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let wing = [0.95, 0.72, 0.30, 1.0]; // warm amber
-    let wing2 = [0.98, 0.88, 0.62, 1.0]; // pale tip
-    let up = [0.0, 1.0, 0.0];
-    // Left wing: body (x=0) out to x=-4, slight dihedral.
-    push_quad(
-        &mut pos,
-        &mut nor,
-        &mut col,
-        &mut idx,
-        [0.0, 0.6, -1.6],
-        [-4.2, 1.8, -2.2],
-        [-4.2, 1.8, 2.2],
-        [0.0, 0.6, 1.6],
-        up,
-        wing,
-    );
-    // Right wing mirrored.
-    push_quad(
-        &mut pos,
-        &mut nor,
-        &mut col,
-        &mut idx,
-        [0.0, 0.6, 1.6],
-        [4.2, 1.8, 2.2],
-        [4.2, 1.8, -2.2],
-        [0.0, 0.6, -1.6],
-        up,
-        wing2,
-    );
-    // Body sliver.
-    push_box(
-        &mut pos,
-        &mut nor,
-        &mut col,
-        &mut idx,
-        [0.0, 0.0, 0.0],
-        [0.5, 0.5, 2.2],
-        [0.25, 0.18, 0.12, 1.0],
-    );
+    let (inner, edge, spot) = ([0.86, 0.42, 0.06, 1.0], [0.10, 0.05, 0.03, 1.0], [0.92, 0.66, 0.20, 1.0]);
+    // Fore and hind wing outlines (x out, z along the body), both sides.
+    let fore = [[1.0, -1.5], [2.3, -1.9], [2.7, -1.1], [2.1, -0.2], [1.0, 0.0]];
+    let hind = [[1.0, 0.1], [1.9, 0.3], [1.9, 1.2], [1.1, 1.7], [0.4, 1.0]];
+    for side in [-1.0f32, 1.0] {
+        for (outline, mid) in [(fore, [1.4, -0.9]), (hind, [1.0, 0.7])] {
+            let lift = |x: f32| 0.5 + x * 0.45;
+            let base = pos.len() as u32;
+            for (i, [x, z]) in std::iter::once([0.05, 0.0]).chain(std::iter::once(mid)).chain(outline).enumerate() {
+                pos.push([side * x, lift(x), z]);
+                nor.push([-0.3 * side, 0.95, 0.0]);
+                col.push(match i {
+                    0 => inner,
+                    1 => spot,
+                    _ => edge,
+                });
+            }
+            // Fan around the wing's centre: root, then the outline.
+            for k in 0..6u32 {
+                let a = if k == 0 { 0 } else { k + 1 };
+                let b = if k == 5 { 0 } else { k + 2 };
+                idx.extend_from_slice(&[base + 1, base + a, base + b]);
+            }
+        }
+    }
+    push_box(&mut pos, &mut nor, &mut col, &mut idx, [0.0, 0.4, 0.0], [0.16, 0.16, 1.1], [0.05, 0.04, 0.03, 1.0]);
     finish_mesh(pos, nor, col, idx)
 }
 
@@ -212,8 +199,8 @@ pub fn bird_mesh() -> Mesh {
         &mut col,
         &mut idx,
         [0.0, 0.8, -1.2],
-        [-7.5, 2.6, -2.6],
-        [-7.5, 2.6, 0.6],
+        [-7.5, 2.4, -2.3],
+        [-7.5, 2.4, -1.7],
         [0.0, 0.8, 1.0],
         up,
         dark,
@@ -224,8 +211,8 @@ pub fn bird_mesh() -> Mesh {
         &mut col,
         &mut idx,
         [0.0, 0.8, 1.0],
-        [7.5, 2.6, 0.6],
-        [7.5, 2.6, -2.6],
+        [7.5, 2.4, -1.7],
+        [7.5, 2.4, -2.3],
         [0.0, 0.8, -1.2],
         up,
         dark,
@@ -308,6 +295,15 @@ pub fn rabbit_mesh() -> Mesh {
     finish_mesh(pos, nor, col, idx)
 }
 
+/// A pointed leaf, folded a little along its rib. A character is ~55 tall,
+/// so this reads as a leaf the size of a hand.
+fn leaf_mesh() -> Mesh {
+    let pos = vec![[0.0, 0.0, -1.5], [0.62, 0.22, -0.2], [0.0, 0.0, 1.4], [-0.62, 0.22, -0.2]];
+    let nor = vec![[0.0, 1.0, 0.0], [-0.33, 0.94, 0.0], [0.0, 1.0, 0.0], [0.33, 0.94, 0.0]];
+    let col = vec![[0.75, 0.80, 0.70, 1.0], [1.0, 1.0, 1.0, 1.0], [0.9, 0.7, 0.5, 1.0], [1.0, 1.0, 1.0, 1.0]];
+    finish_mesh(pos, nor, col, vec![0, 2, 1, 0, 3, 2])
+}
+
 fn critter_mesh(kind: CritterKind) -> Mesh {
     match kind {
         CritterKind::Butterfly => butterfly_mesh(),
@@ -332,12 +328,15 @@ fn particle_material(kind: ParticleKind) -> StandardMaterial {
     let (c, blend) = match kind {
         ParticleKind::Firefly => (Color::srgba(1.0, 0.82, 0.30, 0.95), AlphaMode::Add),
         ParticleKind::Ember => (Color::srgba(1.0, 0.42, 0.12, 0.9), AlphaMode::Add),
-        ParticleKind::Dust => (Color::srgba(1.0, 1.0, 0.95, 0.28), AlphaMode::Blend),
-        ParticleKind::Leaf => (Color::srgba(0.45, 0.62, 0.25, 0.9), AlphaMode::Blend),
+        ParticleKind::Dust => (Color::srgba(1.0, 0.98, 0.90, 0.20), AlphaMode::Blend),
+        ParticleKind::Leaf => (Color::srgb(0.42, 0.50, 0.16), AlphaMode::Opaque),
     };
     StandardMaterial {
         base_color: c,
-        unlit: true,
+        // A leaf is lit like the trees it fell from; the rest glow or are
+        // too small to shade.
+        unlit: kind != ParticleKind::Leaf,
+        perceptual_roughness: 0.85,
         alpha_mode: blend,
         cull_mode: None,
         double_sided: true,
@@ -416,7 +415,7 @@ fn critter_slot(slot: usize, act: Act, pcx: f32, pcz: f32) -> CritterSlot {
     let hidden = on_road || (under_water && kind != CritterKind::Bird);
     let lift = match kind {
         CritterKind::Butterfly => 6.0 + h01(seed ^ 0xB32D) * 10.0,
-        CritterKind::Bird => 45.0 + h01(seed ^ 0xB32D) * 60.0,
+        CritterKind::Bird => 130.0 + h01(seed ^ 0xB32D) * 150.0,
         CritterKind::Rabbit => 0.0,
     };
     CritterSlot {
@@ -463,6 +462,8 @@ pub struct AmbientState {
 #[derive(Resource)]
 pub struct AmbientMeshes {
     critters: [Handle<Mesh>; 3],
+    mote: Handle<Mesh>,
+    leaf: Handle<Mesh>,
     particle_mats: [Handle<StandardMaterial>; 4],
 }
 
@@ -493,7 +494,8 @@ pub fn init_ambient(
         meshes.add(critter_mesh(CritterKind::Bird)),
         meshes.add(critter_mesh(CritterKind::Rabbit)),
     ];
-    let particle_mesh = meshes.add(Sphere::new(1.6).mesh().uv(8, 6));
+    let particle_mesh = meshes.add(Sphere::new(0.32).mesh().uv(8, 6));
+    let leaf_mesh = meshes.add(leaf_mesh());
     let critter_mat = materials.add(critter_material());
     let particle_mats = [
         materials.add(particle_material(ParticleKind::Firefly)),
@@ -521,6 +523,8 @@ pub fn init_ambient(
     }
     commands.insert_resource(AmbientMeshes {
         critters: critter_meshes,
+        mote: particle_mesh,
+        leaf: leaf_mesh,
         particle_mats,
     });
     commands.insert_resource(AmbientState {
@@ -697,6 +701,7 @@ pub fn update_ambient_particles(
             Entity,
             &AmbientParticle,
             &mut Transform,
+            &mut Mesh3d,
             &mut MeshMaterial3d<StandardMaterial>,
         ),
         Without<crate::PlayerTag>,
@@ -717,8 +722,12 @@ pub fn update_ambient_particles(
     state.pcell = cell;
     state.pact = act;
     let (pcx, pcz) = (pt.translation.x, pt.translation.z);
-    for (e, p, mut t, mut m) in &mut particles {
+    for (e, p, mut t, mut mesh, mut m) in &mut particles {
         let s = particle_slot(p.slot, act, pcx, pcz);
+        let want = if s.kind == ParticleKind::Leaf { &assets.leaf } else { &assets.mote };
+        if mesh.0 != *want {
+            mesh.0 = want.clone();
+        }
         m.0 = assets.particle_mats[particle_index(s.kind)].clone();
         t.translation = s.anchor;
         commands.entity(e).insert(SeatedParticle {
@@ -764,7 +773,7 @@ pub fn animate_ambient_particles(
                 let y = s.anchor.y + (t * 1.1 + ph).sin() * 2.5;
                 let blink = ((t * 2.2 + ph * 4.0).sin() * 0.5 + 0.5).powf(2.0);
                 tf.translation = Vec3::new(x, y, z);
-                tf.scale = Vec3::splat((0.4 + 1.6 * blink) * night);
+                tf.scale = Vec3::splat((0.8 + 2.4 * blink) * night);
             }
             ParticleKind::Dust => {
                 let r = 12.0 + h01(seed ^ 0xE1) * 16.0;
@@ -787,7 +796,7 @@ pub fn animate_ambient_particles(
                 tf.translation = Vec3::new(x, y, z);
                 tf.rotation = Quat::from_rotation_y(t * 2.0 + ph * 9.0)
                     * Quat::from_rotation_x(t * 1.4 + ph * 5.0);
-                tf.scale = Vec3::splat(1.4);
+                tf.scale = Vec3::splat(0.8 + 0.5 * h01(seed ^ 0xE2));
             }
             ParticleKind::Ember => {
                 // Rises from the anchor, flickers, wraps.
@@ -799,7 +808,7 @@ pub fn animate_ambient_particles(
                 let y = s.anchor.y + k * span;
                 let flick = 0.7 + 0.5 * (t * 11.0 + ph * 20.0).sin();
                 tf.translation = Vec3::new(x, y, z);
-                tf.scale = Vec3::splat(flick * (1.0 - k * 0.6));
+                tf.scale = Vec3::splat(1.7 * flick * (1.0 - k * 0.6));
             }
         }
     }

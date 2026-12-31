@@ -443,7 +443,7 @@ fn shade(c: Rgba, k: f32) -> Rgba {
 fn palette(style: Style, seed: u64) -> Palette {
     let j = |salt: u64| rng(seed, salt, 0.9, 1.08);
     // Lit windows: warm, slightly above the wall tone so they read at dusk.
-    let window = [0.95, 0.68, 0.34, 1.0];
+    let window = [0.72, 0.50, 0.24, 1.0];
     let door = shade([0.24, 0.16, 0.10, 1.0], j(1));
     match style {
         Style::Timber => Palette {
@@ -559,9 +559,34 @@ fn gable_roof(b: &mut Builder, y: f32, w: f32, d: f32, rise: f32, over: f32, c: 
         let pts = if flip { [pts[0], pts[3], pts[2], pts[1]] } else { pts };
         quad(b, pts, cc)
     };
-    // Two slopes (and their undersides, so the eaves never look hollow).
-    q([v(-hl, hs, eave), v(hl, hs, eave), v(hl, 0.0, ridge), v(-hl, 0.0, ridge)], c);
-    q([v(hl, -hs, eave), v(-hl, -hs, eave), v(-hl, 0.0, ridge), v(hl, 0.0, ridge)], c);
+    // Two slopes of overlapping courses, each broken into tiles or bundles a
+    // shade apart, so thatch and shingle read as laid rather than as a flat
+    // sheet (and their undersides, so the eaves never look hollow).
+    let slope = (hs * hs + (ridge - eave).powi(2)).sqrt();
+    let courses = (slope / 15.0).round().clamp(3.0, 9.0) as u32;
+    let cells = (hl * 2.0 / 26.0).round().clamp(3.0, 12.0) as u32;
+    let lift = 2.6;
+    for side in [1.0f32, -1.0] {
+        for r in 0..courses {
+            let (f0, f1) = (r as f32 / courses as f32, (r + 1) as f32 / courses as f32);
+            let (s0, y0) = (hs * (1.0 - f0), eave + (ridge - eave) * f0 + lift);
+            let (s1, y1) = (hs * (1.0 - f1), eave + (ridge - eave) * f1);
+            let stagger = if r % 2 == 0 { 0.0 } else { 0.5 };
+            for k in 0..=cells {
+                let l = |i: f32| ((i - stagger) / cells as f32 * 2.0 - 1.0).clamp(-1.0, 1.0) * hl;
+                let (l0, l1) = (l(k as f32), l(k as f32 + 1.0));
+                if l1 - l0 < 0.5 {
+                    continue;
+                }
+                let h = h01(r as u64 * 131 + k as u64 * 17 + (side > 0.0) as u64 * 977 + (w * 8.0) as u64);
+                let cc = shade(c, 0.80 + 0.34 * h);
+                let (a, z) = if side > 0.0 { (l0, l1) } else { (l1, l0) };
+                q([v(a, side * s0, y0), v(z, side * s0, y0), v(z, side * s1, y1), v(a, side * s1, y1)], cc);
+                // The butt end of the course, in its own shadow.
+                q([v(a, side * s0, y0 - lift), v(z, side * s0, y0 - lift), v(z, side * s0, y0), v(a, side * s0, y0)], shade(cc, 0.5));
+            }
+        }
+    }
     let under = shade(c, 0.55);
     q([v(-hl, hs, eave - 2.0), v(-hl, 0.0, ridge - 2.0), v(hl, 0.0, ridge - 2.0), v(hl, hs, eave - 2.0)], under);
     q([v(hl, -hs, eave - 2.0), v(hl, 0.0, ridge - 2.0), v(-hl, 0.0, ridge - 2.0), v(-hl, -hs, eave - 2.0)], under);
@@ -919,7 +944,20 @@ pub fn building_mesh(bd: &Building) -> Mesh {
             }
         }
     }
+    weather(&mut b);
     b.finish()
+}
+
+/// Turn the palette's screen colours into the light-linear values the
+/// renderer multiplies (they used to go in raw, which washed every building
+/// out to pastel), and darken the foot of the walls where damp and dirt sit.
+fn weather(b: &mut Builder) {
+    for (p, c) in b.pos.iter().zip(b.col.iter_mut()) {
+        let foot = 0.62 + 0.38 * (p[1] / 60.0).clamp(0.0, 1.0);
+        for v in c.iter_mut().take(3) {
+            *v = v.powf(1.7) * foot;
+        }
+    }
 }
 
 /// Ground discs (local x, local z, radius) that block walking.

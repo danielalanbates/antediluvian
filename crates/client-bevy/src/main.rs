@@ -35,6 +35,8 @@ mod ambient;
 mod creaturegen;
 mod dressing;
 mod shots;
+mod fonts;
+mod skydome;
 mod face;
 mod formations;
 mod beastgrafts;
@@ -64,7 +66,7 @@ mod village;
 mod vfx;
 mod win;
 
-use atmosphere::{act_mood, spawn_sky, update_atmosphere, Sun};
+use atmosphere::{act_mood, update_atmosphere, Sun};
 use audio::{ambient_system, init_audio_assets, one_shot, AudioAssets, Pool};
 use equipment::{apply_loadouts, init_equip_assets, Loadout};
 use antediluvia_protocol::{
@@ -428,6 +430,7 @@ fn main() {
 
     App::new()
         .add_plugins(plugins)
+        .add_plugins(fonts::FontsPlugin)
         .add_plugins(shots::ShotsPlugin)
         .add_plugins(perf::PerfPlugin)
         .add_plugins(win::WinPlugin)
@@ -538,7 +541,7 @@ fn main() {
                 update_target_frame,
                 update_banner,
                 update_ui_panels,
-                update_atmosphere,
+                (update_atmosphere, skydome::update_sky),
                 grass::update_grass,
                 grass::sway_grass,
                 ambient::update_ambient_critters,
@@ -843,7 +846,7 @@ struct Orbit {
 
 impl Default for Orbit {
     fn default() -> Self {
-        Self { yaw: 0.0, pitch: 0.55, dist: 420.0 }
+        Self { yaw: 0.0, pitch: 0.36, dist: 540.0 }
     }
 }
 
@@ -1934,7 +1937,7 @@ fn setup(
     // replaces them with physically based fill.
 
     // Sky.
-    spawn_sky(&mut commands, &mut meshes, &mut materials, &mut images, &initial_mood);
+    skydome::spawn_sky(&mut commands, &mut meshes, &mut materials);
 
     // Terrain + inn + decor (rebuilt on zone travel).
     let ground = GroundDetail {
@@ -2174,8 +2177,9 @@ fn spawn_visual(
     };
 
     // Health bar for anything that fights or lives; in a crowd only the
-    // players drawn as full rigs carry one (B11, see `crowd`).
-    if crowd::wants_health_bar(e.kind, cheap) {
+    // players drawn as full rigs carry one (B11, see `crowd`). Never the
+    // local player: the unit frame shows it.
+    if !is_me && crowd::wants_health_bar(e.kind, cheap) {
         let mut fill = Entity::PLACEHOLDER;
         commands.entity(root).with_children(|p| {
             p.spawn((

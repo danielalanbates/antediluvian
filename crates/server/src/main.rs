@@ -1614,6 +1614,8 @@ fn dispatch_events(
 /// Radius (world units) a client is told about. Entities beyond this are culled
 /// from that player's snapshot — the core MMO bandwidth control.
 const AOI_RADIUS: f32 = 1400.0;
+/// Length of a game day in real seconds.
+const GAME_DAY_SECS: u64 = 48 * 60;
 /// Hard ceiling on entities in one JSON snapshot frame, nearest-first. This
 /// is the interest-management backstop of the text wire: AOI alone does not
 /// bound anything when a thousand players pile into the same square. The
@@ -1626,10 +1628,11 @@ const MAX_ENTITIES_PER_FRAME: usize = 150;
 /// no entity is read or serialized unless some client can see it.
 fn broadcast_snapshots(world: &World, conns: &mut HashMap<u64, Conn>, hub: &mut snap::SnapHub) {
     let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-    // 86400 seconds in a day. time_of_day = 0.0 at midnight UTC, 0.5 at noon UTC.
+    // A game day lasts 48 minutes and is the same for everyone, so nobody
+    // only ever plays in the dark. 0.0 = midnight, 0.5 = noon.
     let time_of_day = world
         .time_override
-        .unwrap_or((now_secs % 86400) as f32 / 86400.0);
+        .unwrap_or((now_secs % GAME_DAY_SECS) as f32 / GAME_DAY_SECS as f32);
 
     // Binary delta clients.
     let mut reqs: Vec<snap::ClientReq> = Vec::new();

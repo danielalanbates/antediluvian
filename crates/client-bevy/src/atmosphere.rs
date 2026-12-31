@@ -1,14 +1,9 @@
 use antediluvia_protocol::Act;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 /// Marker for the sun directional light.
 #[derive(Component)]
 pub struct Sun;
-
-/// Marker for the sky sphere.
-#[derive(Component)]
-pub struct SkySphere;
 
 /// Atmosphere colors per act.
 pub struct Mood {
@@ -23,12 +18,14 @@ pub struct Mood {
 pub fn act_mood(act: Act) -> Mood {
     match act {
         Act::Eden => Mood {
-            fog_color: Color::srgb(0.7, 0.8, 0.6), // soft green-gold
-            fog_density: 0.00018,
-            ambient_color: Color::srgb(0.9, 0.95, 0.8),
-            sun_color: Color::srgb(1.0, 0.95, 0.8),
-            sky_horizon: Color::srgb(0.6, 0.75, 0.6),
-            sky_zenith: Color::srgb(0.3, 0.5, 0.8),
+            // A clear summer sky. The old greens tinted every shadow teal,
+            // because this sky is also what lights the world.
+            fog_color: Color::srgb(0.80, 0.85, 0.88),
+            fog_density: 0.0005,
+            ambient_color: Color::srgb(0.96, 0.96, 1.0),
+            sun_color: Color::srgb(1.0, 0.94, 0.82),
+            sky_horizon: Color::srgb(0.74, 0.84, 0.92),
+            sky_zenith: Color::srgb(0.22, 0.43, 0.76),
         },
         Act::Hermon => Mood {
             fog_color: Color::srgb(0.6, 0.7, 0.9), // cool blue
@@ -65,59 +62,6 @@ pub fn act_mood(act: Act) -> Mood {
     }
 }
 
-pub fn generate_sky_gradient(images: &mut Assets<Image>, zenith: Color, horizon: Color) -> Handle<Image> {
-    let size = Extent3d { width: 1, height: 128, depth_or_array_layers: 1 };
-    let mut data = Vec::with_capacity(128 * 4);
-    for y in 0..128 {
-        // y=0 is bottom (horizon), y=127 is top (zenith)
-        let t = y as f32 / 127.0;
-        // Simple linear interpolation
-        let cz = zenith.to_srgba();
-        let ch = horizon.to_srgba();
-        let r = ch.red * (1.0 - t) + cz.red * t;
-        let g = ch.green * (1.0 - t) + cz.green * t;
-        let b = ch.blue * (1.0 - t) + cz.blue * t;
-        data.push((r * 255.0) as u8);
-        data.push((g * 255.0) as u8);
-        data.push((b * 255.0) as u8);
-        data.push(255);
-    }
-    images.add(Image::new(
-        size,
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        bevy::render::render_asset::RenderAssetUsages::RENDER_WORLD,
-    ))
-}
-
-pub fn spawn_sky(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    images: &mut Assets<Image>,
-    mood: &Mood,
-) -> Entity {
-    // We want the sphere to be visible from the inside, but Bevy's default sphere
-    // has normals pointing out. We can cull front faces or disable culling.
-    let texture = generate_sky_gradient(images, mood.sky_zenith, mood.sky_horizon);
-    
-    let material = materials.add(StandardMaterial {
-        base_color_texture: Some(texture),
-        unlit: true,
-        cull_mode: None, // render inside
-        ..default()
-    });
-
-    // Huge sphere that bounds the camera
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(4000.0).mesh().uv(32, 18))),
-        MeshMaterial3d(material),
-        Transform::default(),
-        SkySphere,
-    )).id()
-}
-
 /// Screenshot-tuning knob: `ANTEDILUVIA_FOG=<multiplier>`.
 fn fog_scale() -> f32 {
     #[cfg(not(target_arch = "wasm32"))]
@@ -135,9 +79,8 @@ pub fn update_atmosphere(
     mut commands: Commands,
     mut meshes: Local<Option<Handle<Mesh>>>,
     mut materials: Local<Option<Handle<StandardMaterial>>>,
-    mut q_sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<crate::MainCamera>, Without<SkySphere>)>,
-    mut q_sky: Query<&mut Transform, (With<SkySphere>, Without<crate::MainCamera>, Without<Sun>)>,
-    mut q_cam: Query<(Entity, &Transform, &mut DistanceFog), (With<crate::MainCamera>, Without<Sun>, Without<SkySphere>)>,
+    mut q_sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<crate::MainCamera>)>,
+    mut q_cam: Query<(Entity, &Transform, &mut DistanceFog), (With<crate::MainCamera>, Without<Sun>)>,
     mut ambient: ResMut<AmbientLight>,
     mut global_meshes: ResMut<Assets<Mesh>>,
     mut global_materials: ResMut<Assets<StandardMaterial>>,
@@ -161,9 +104,7 @@ pub fn update_atmosphere(
         // Realism pass: the sun used to pass straight overhead, so at noon
         // every shadow hid under its caster and the world looked overcast.
         // Real temperate sun peaks ~55° and swings across the south sky.
-        let elev = angle.sin().max(-0.3) * 0.95;
-        let az = 0.6 + (t - 0.5) * 2.4;
-        let dir = Vec3::new(az.sin() * elev.cos(), elev.sin(), az.cos() * elev.cos());
+        let dir = crate::skydome::sun_dir(t);
         *sun_tf = Transform::IDENTITY.looking_to(-dir, Vec3::Y);
         
         // Intensity peaks at noon, zero at night.
@@ -188,25 +129,21 @@ pub fn update_atmosphere(
         ambient.brightness *= 0.25;
     }
 
-    if let Ok((cam_ent, cam_tf, mut fog)) = q_cam.get_single_mut() {
+    if let Ok((cam_ent, _, mut fog)) = q_cam.get_single_mut() {
         // Update fog color (darken slightly at night, but mostly retain mood)
-        let night_dim = 0.3 + 0.7 * day_factor;
+        // The same tint as the painted sky, so hills fade into it unseen.
+        let tint = crate::skydome::sky_tint(angle.sin());
         let base_fog = mood.fog_color.to_srgba();
         let cave_dim = if in_cave { 0.35 } else { 1.0 };
         fog.color = Color::srgba(
-            base_fog.red * night_dim * cave_dim,
-            base_fog.green * night_dim * cave_dim,
-            base_fog.blue * night_dim * cave_dim,
+            base_fog.red * tint[0] * cave_dim,
+            base_fog.green * tint[1] * cave_dim,
+            base_fog.blue * tint[2] * cave_dim,
             1.0
         );
         fog.falloff = FogFalloff::Exponential {
             density: mood.fog_density * if in_cave { 4.0 } else { 1.0 } * fog_scale(),
         };
-
-        // Keep sky centered on camera
-        if let Ok(mut sky_tf) = q_sky.get_single_mut() {
-            sky_tf.translation = cam_tf.translation;
-        }
 
         // Spawn rain in Flood act
         if session.act == Act::Flood {

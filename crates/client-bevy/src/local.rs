@@ -146,7 +146,7 @@ pub fn start_local(
                 // Snapshot at ~10 Hz (every other tick), whole zone (solo = no AoI).
                 if ticks % 2 == 0 {
                     let (tick, entities) = world.zone_snapshot(act);
-                    let tod = (start.elapsed().as_secs_f32() / 120.0).fract(); // 2-min day
+                    let tod = (0.42 + start.elapsed().as_secs_f32() / 2880.0).fract(); // a 48-minute day, from mid-morning
                     let time_of_day = world.time_override.unwrap_or(tod);
                     send(ServerMsg::Snapshot { act, tick, time_of_day, entities });
                 }

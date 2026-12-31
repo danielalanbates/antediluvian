@@ -422,14 +422,29 @@ fn spawn_action_bar(commands: &mut Commands) {
                     }
                 });
 
-            // Class-selection prompt (shown when no class chosen).
-            anchor.spawn((
-                Text::new(""),
-                TextFont { font_size: FONT_LABEL, ..default() },
-                TextColor(GOLD_ACCENT),
-                Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
-                ClassSelectText,
-            ));
+            // Class choice (shown only while the character has none).
+            anchor
+                .spawn((
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                        display: Display::None,
+                        width: Val::Px(400.0),
+                        flex_wrap: FlexWrap::Wrap,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(6.0),
+                        row_gap: Val::Px(5.0),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL),
+                    ClassSelectText,
+                ))
+                .with_children(|r| {
+                    r.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() })
+                        .with_children(|t| crate::win::text(t, "Choose your calling", FONT_LABEL, GOLD_ACCENT));
+                    crate::win::class_buttons(r);
+                });
         });
 }
 
@@ -947,7 +962,7 @@ pub fn update_ui_frames(
     mut icon_cache: Local<[String; BAR_TILES]>,
     mut q_icons: Query<(&ActionBarIcon, &mut ImageNode, &mut Visibility), (Without<ActionBarCooldown>, Without<QuestTrackerRoot>, Without<ClassSelectText>, Without<ChatInputBar>)>,
     mut q_cd_overlay: Query<(&ActionBarCooldown, &mut Visibility, &mut Node), (Without<QuestTrackerRoot>, Without<ActionBarIcon>, Without<HpFill>, Without<MpFill>, Without<XpFill>)>,
-    mut q_class_select: Query<(&mut Visibility, &mut Text), (With<ClassSelectText>, Without<ActionBarCooldown>, Without<ActionBarIcon>, Without<QuestTrackerRoot>, Without<ChatInputBar>)>,
+    mut q_class_select: Query<&mut Node, (With<ClassSelectText>, Without<HpFill>, Without<MpFill>, Without<XpFill>, Without<ActionBarCooldown>, Without<ActionBarIcon>, Without<QuestTrackerRoot>, Without<ChatInputBar>)>,
 ) {
     let now = time.elapsed_secs();
     let sheet = session.sheet.as_ref();
@@ -1078,17 +1093,12 @@ pub fn update_ui_frames(
         set_vis(&mut vis, frac > 0.0);
     }
 
-    // Hint line under the bar: the classless prompt.
-    if let Ok((mut vis, mut text)) = q_class_select.get_single_mut() {
-        // (The cast itself is drawn by castbar.rs.)
-        let line = if session.class.is_none() && session.sheet.is_some() {
-            "No class chosen - type /class warrior | hunter | priest | mage | wanderer | herald | warden | occultist".to_string()
-        } else {
-            String::new()
-        };
-        set_vis(&mut vis, !line.is_empty());
-        if **text != line {
-            **text = line;
+    // The class choice under the bar, until a class is chosen.
+    // `Display` rather than `Visibility`, so the bar sits lower without it.
+    if let Ok(mut node) = q_class_select.get_single_mut() {
+        let want = if session.class.is_none() && session.sheet.is_some() { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
         }
     }
 }

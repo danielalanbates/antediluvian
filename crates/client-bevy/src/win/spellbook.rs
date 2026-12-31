@@ -4,7 +4,7 @@
 //! unlock level, cost, cooldown, cast time and description. Locked
 //! abilities are listed dimmed with the level that unlocks them.
 
-use antediluvia_protocol::{CharacterSheet, ClientMsg};
+use antediluvia_protocol::{CharacterSheet, Class, ClientMsg};
 use antediluvia_sim::abilities::{class_blurb, class_resource, kit, Ability};
 use antediluvia_sim::world::{
     TALENT_BRANCHES, TALENT_MAX_RANK, TALENT_POWER_PER_RANK, TALENT_SPIRIT_PER_RANK, TALENT_TOUGHNESS_HP,
@@ -66,7 +66,19 @@ pub fn cost_line(a: &Ability) -> String {
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let s = ctx.sheet;
     let Some(class) = s.class else {
-        text(p, "No class chosen. Type /class warrior | hunter | priest | mage | wanderer | herald | warden | occultist.", 12.0, TEXT);
+        text(p, "You have not chosen a calling yet. Each fights in its own way; read them, then pick one.", 12.0, TEXT);
+        for class in Class::ALL {
+            let (name, pitch) = class_blurb(class);
+            card(p, |c| {
+                row(c, |r| {
+                    r.spawn(Node { flex_direction: FlexDirection::Column, max_width: Val::Px(300.0), ..default() }).with_children(|t| {
+                        text(t, name, 14.0, GOLD);
+                        text(t, pitch, 11.0, TEXT_DIM);
+                    });
+                    button(r, "Choose", Action::Send(vec![ClientMsg::SelectClass { class }]), GOOD);
+                });
+            });
+        }
         return;
     };
     let (name, pitch) = class_blurb(class);

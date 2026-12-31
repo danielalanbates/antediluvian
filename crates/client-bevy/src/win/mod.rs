@@ -739,6 +739,13 @@ pub(crate) fn button(p: &mut ChildBuilder, label: impl Into<String>, action: Act
     });
 }
 
+/// One button per class, for a character that has none yet.
+pub(crate) fn class_buttons(p: &mut ChildBuilder) {
+    for class in antediluvia_protocol::Class::ALL {
+        button(p, pretty(class.as_str()), Action::Send(vec![ClientMsg::SelectClass { class }]), TEXT);
+    }
+}
+
 /// A horizontal row with a gap; children are laid out left to right.
 pub(crate) fn row(p: &mut ChildBuilder, f: impl FnOnce(&mut ChildBuilder)) {
     p.spawn(Node {
