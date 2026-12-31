@@ -57,6 +57,7 @@ mod local;
 struct PlayerJump { start: Option<f32> }
 mod net;
 mod perf;
+mod options;
 mod predict;
 mod propgen;
 mod lighting;
@@ -443,6 +444,7 @@ fn main() {
         .add_plugins(shots::ShotsPlugin)
         .add_plugins(perf::PerfPlugin)
         .add_plugins(win::WinPlugin)
+        .add_plugins(options::OptionsPlugin)
         .add_plugins(bgfield::BgFieldPlugin)
         .add_plugins(beta::BetaPlugin)
         .add_plugins(terrain_material::TerrainMaterialPlugin)
@@ -3054,6 +3056,7 @@ fn dev_autocmd(
     mut session: ResMut<Session>,
     mut orbit: ResMut<Orbit>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut opts: ResMut<options::Options>,
 ) {
     let Some(mut ac) = ac else { return };
     let now = time.elapsed_secs();
@@ -3113,6 +3116,9 @@ fn dev_autocmd(
                 keys.press(k);
                 ac.held.push((k, now + secs));
             }
+        } else if let Some(arg) = line.strip_prefix("opt ") {
+            // "opt detail=0 size=130": the Options window's buttons.
+            *opts = options::Options::from_line(arg);
         } else if line == "tab" {
             // The Tab key (UI-16), for windowless runs.
             let next = targeting::tab_target(session.target_id, &session.enemies);
@@ -3233,8 +3239,11 @@ fn orbit_camera(
     blockers: Option<Res<CameraBlockers>>,
     session: Res<Session>,
     time: Res<Time>,
+    opts: Res<options::Options>,
     mut cam_pull: Local<f32>,
 ) {
+    let turn = opts.camera as f32 / 100.0;
+    let tilt = if opts.invert { -turn } else { turn };
     if *cam_pull <= 0.0 {
         *cam_pull = 1.0;
     }
@@ -3245,8 +3254,8 @@ fn orbit_camera(
     // Touch drag on the right half (touch.rs fills TouchLookDelta). Same
     // Orbit resource and pitch clamp as the mouse drag below.
     if touch_look.0 != Vec2::ZERO {
-        orbit.yaw -= touch_look.0.x * 0.006;
-        orbit.pitch = (orbit.pitch + touch_look.0.y * 0.005).clamp(0.08, 1.35);
+        orbit.yaw -= touch_look.0.x * 0.006 * turn;
+        orbit.pitch = (orbit.pitch + touch_look.0.y * 0.005 * tilt).clamp(0.08, 1.35);
         touch_look.0 = Vec2::ZERO;
     }
     // Press-and-drag with ANY button orbits both axes — WoW-style. Left is
@@ -3259,8 +3268,8 @@ fn orbit_camera(
             || buttons.pressed(MouseButton::Middle))
     {
         for m in motion.read() {
-            orbit.yaw -= m.delta.x * 0.005;
-            orbit.pitch = (orbit.pitch + m.delta.y * 0.004).clamp(0.08, 1.35);
+            orbit.yaw -= m.delta.x * 0.005 * turn;
+            orbit.pitch = (orbit.pitch + m.delta.y * 0.004 * tilt).clamp(0.08, 1.35);
         }
     } else {
         motion.clear();

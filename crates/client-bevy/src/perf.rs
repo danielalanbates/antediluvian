@@ -1,5 +1,5 @@
 //! CHUNK 10 — performance pass.
-//! - FPS overlay behind `ANTEDILUVIA_FPS=1` (measure first).
+//! - FPS overlay: an option, or `ANTEDILUVIA_FPS=1`.
 //! - Startup preload of every model/audio asset so first spawn/combat never
 //!   hitches on disk IO.
 //! - Shadow budget lives at the sun spawn in main.rs (cascade distance cap).
@@ -16,9 +16,7 @@ impl Plugin for PerfPlugin {
         app.add_plugins(FrameTimeDiagnosticsPlugin)
             .add_systems(Startup, preload_assets)
             .add_systems(Update, (fps_overlay, propagate_visibility_range, fps_log));
-        if std::env::var("ANTEDILUVIA_FPS").is_ok() {
-            app.add_systems(Startup, spawn_fps_text);
-        }
+        app.add_systems(Startup, spawn_fps_text);
     }
 }
 
@@ -124,20 +122,25 @@ struct FpsText;
 fn spawn_fps_text(mut commands: Commands) {
     commands.spawn((
         Text::new("FPS --"),
-        TextFont { font_size: 18.0, ..default() },
+        TextFont { font_size: 14.0, ..default() },
         TextColor(Color::srgb(0.6, 1.0, 0.6)),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(6.0),
-            right: Val::Px(10.0),
+            top: Val::Px(14.0),
+            left: Val::Px(262.0),
             ..default()
         },
         FpsText,
     ));
 }
 
-fn fps_overlay(diag: Res<DiagnosticsStore>, mut q: Query<&mut Text, With<FpsText>>) {
-    let Ok(mut text) = q.get_single_mut() else { return };
+fn fps_overlay(diag: Res<DiagnosticsStore>, opts: Res<crate::options::Options>, mut q: Query<(&mut Text, &mut Visibility), With<FpsText>>) {
+    let Ok((mut text, mut vis)) = q.get_single_mut() else { return };
+    let want = if opts.fps || std::env::var_os("ANTEDILUVIA_FPS").is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    vis.set_if_neq(want);
+    if want == Visibility::Hidden {
+        return;
+    }
     if let Some(fps) = diag
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())

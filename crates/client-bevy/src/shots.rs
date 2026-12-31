@@ -32,15 +32,18 @@ pub fn parse_size(v: &str) -> Option<(u32, u32)> {
 
 /// Logical size of the screen the UI is laid out on: the window's, or in
 /// the windowless shot mode (no window at all) the capture's.
+/// In interface pixels: a larger interface has less room.
 pub fn screen_size(window: Option<&Window>) -> (f32, f32) {
-    match window {
+    let ui = crate::options::ui();
+    let (w, h) = match window {
         Some(w) => (w.width(), w.height()),
         None if enabled() => {
             let (w, h) = shot_size();
             (w as f32, h as f32)
         }
         None => (1600.0, 900.0),
-    }
+    };
+    (w / ui, h / ui)
 }
 
 #[derive(Resource)]

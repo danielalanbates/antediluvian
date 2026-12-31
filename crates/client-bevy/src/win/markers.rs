@@ -124,19 +124,19 @@ pub fn board_mark(sheet: &CharacterSheet, anchor: usize) -> Option<Mark> {
 
 /// What F does where the character stands: (hint, message).
 pub fn place_action(act: Act, x: f32, y: f32) -> Option<(String, ClientMsg)> {
-    let pos = glam::Vec2::new(x, y);
+    let (pos, f) = (glam::Vec2::new(x, y), crate::options::key_label(KeyCode::KeyF));
     if let Some((d, _)) = crate::dungeon::here() {
         return (pos.distance(d.threshold()) <= dungeons::EXIT_RANGE)
-            .then(|| (format!("F - leave {}", d.name), ClientMsg::DungeonLeave));
+            .then(|| (format!("{f} - leave {}", d.name), ClientMsg::DungeonLeave));
     }
     if let Some(d) = dungeons::door_near(act, pos) {
         let (lo, hi) = d.levels;
-        return Some((format!("F - enter {} (levels {lo}-{hi}, 1 to 5 players)", d.name), ClientMsg::DungeonEnter { id: d.id.to_string() }));
+        return Some((format!("{f} - enter {} (levels {lo}-{hi}, 1 to 5 players)", d.name), ClientMsg::DungeonEnter { id: d.id.to_string() }));
     }
     if let Some(i) = questgen::anchor_at(act, pos) {
-        return Some((format!("F - read the notice board at {}", questgen::anchors()[i].name), ClientMsg::QuestBoard));
+        return Some((format!("{f} - read the notice board at {}", questgen::anchors()[i].name), ClientMsg::QuestBoard));
     }
-    travel::node_at(act, pos).map(|n| (format!("F - flight master ({})", n.name), ClientMsg::FlightList))
+    travel::node_at(act, pos).map(|n| (format!("{f} - flight master ({})", n.name), ClientMsg::FlightList))
 }
 
 const POOL: usize = 14;
@@ -318,7 +318,7 @@ pub(crate) fn update(
             if dist > 2600.0 {
                 return None;
             }
-            camera.world_to_viewport(xf, *world).ok().map(|p| (p, *mark, dist))
+            camera.world_to_viewport(xf, *world).ok().map(|p| (p / crate::options::ui(), *mark, dist))
         });
         match shown {
             Some((p, mark, dist)) => {

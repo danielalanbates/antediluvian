@@ -78,7 +78,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
             });
             text(c, format!("You receive {} gold when it sells (5% house cut).", economy::ah_cut(*price)), 11.0, TEXT_DIM);
         }),
-        None => text(p, "To sell: right-click an item in your bags (B) while this window is open.", 11.0, TEXT_DIM),
+        None => text(p, format!("To sell: right-click an item in your bags ({}) while this window is open.", crate::options::key_label(KeyCode::KeyB)), 11.0, TEXT_DIM),
     }
 
     // ── Lots ──

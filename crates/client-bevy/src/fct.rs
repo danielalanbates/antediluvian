@@ -117,7 +117,11 @@ pub fn spawn_labels(
     roots: Query<&GlobalTransform>,
     time: Res<Time>,
     labels: Query<(Entity, &FctLabel)>,
+    opts: Res<crate::options::Options>,
 ) {
+    if !opts.numbers {
+        queue.0.clear();
+    }
     if queue.0.is_empty() {
         return;
     }
@@ -166,6 +170,7 @@ pub fn update_labels(
     let Ok((camera, cam_xf)) = cam.get_single() else { return };
     let now = time.elapsed_secs();
     let fwd = cam_xf.forward().as_vec3();
+    let ui = crate::options::ui();
     for (e, mut l, mut node, mut color, mut vis, computed) in &mut labels {
         let age = now - l.born;
         if age >= LIFE {
@@ -183,8 +188,8 @@ pub fn update_labels(
         };
         let (rise, alpha) = motion(age);
         let half_w = computed.size().x * computed.inverse_scale_factor() / 2.0;
-        node.left = Val::Px((p.x + l.offset.x - half_w).round());
-        node.top = Val::Px((p.y + l.offset.y + rise).round());
+        node.left = Val::Px((p.x / ui + l.offset.x - half_w).round());
+        node.top = Val::Px((p.y / ui + l.offset.y + rise).round());
         color.0 = Color::srgba(l.color[0], l.color[1], l.color[2], alpha);
         *vis = Visibility::Inherited;
     }

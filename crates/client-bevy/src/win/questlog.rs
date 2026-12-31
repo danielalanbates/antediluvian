@@ -102,7 +102,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
         TEXT_DIM,
     );
     if s.quests.is_empty() {
-        text(p, "No active quests. Talk (E) to someone with a gold \"!\" overhead, or read a notice board (F).", 12.0, TEXT);
+        text(p, format!("No active quests. Talk ({}) to someone with a gold \"!\" overhead, or read a notice board ({}).", crate::options::key_label(KeyCode::KeyE), crate::options::key_label(KeyCode::KeyF)), 12.0, TEXT);
         return;
     }
     // The window clips; with long logs show compact cards.

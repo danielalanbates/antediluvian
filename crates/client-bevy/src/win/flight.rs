@@ -17,7 +17,7 @@ pub fn destinations<'a>(nodes: &'a [FlightNode], here: Option<&str>, act: Act) -
 
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     let Some((here, nodes)) = ctx.st.flights.as_ref() else {
-        text(p, "No flight master asked yet. Stand at an inn or a major landmark and press F.", 12.0, TEXT);
+        text(p, format!("No flight master asked yet. Stand at an inn or a major landmark and press {}.", crate::options::key_label(KeyCode::KeyF)), 12.0, TEXT);
         return;
     };
     let here_name = here.as_deref().and_then(|h| nodes.iter().find(|n| n.id == h)).map(|n| n.name.as_str());

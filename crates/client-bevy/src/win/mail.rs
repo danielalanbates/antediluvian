@@ -79,7 +79,7 @@ pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
                 });
                 button(r, "Remove", Action::Unwrap, TEXT_DIM);
             }
-            None => text(r, "No item. Right-click one in your bags (B) to add it.", 12.0, TEXT_DIM),
+            None => text(r, format!("No item. Right-click one in your bags ({}) to add it.", crate::options::key_label(KeyCode::KeyB)), 12.0, TEXT_DIM),
         });
         row(c, |r| {
             text(r, format!("Gold: {} of {}", parcel.gold, s.gold), 12.0, GOLD);

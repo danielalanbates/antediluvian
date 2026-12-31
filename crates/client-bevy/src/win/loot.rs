@@ -22,7 +22,7 @@ pub fn parse_loot(notice: &str) -> Option<&str> {
 
 pub(crate) fn build(p: &mut ChildBuilder, ctx: &Ctx) {
     if ctx.st.loot.is_empty() {
-        text(p, "Nothing looted yet. Drops go straight to your bags (B).", 12.0, TEXT_DIM);
+        text(p, format!("Nothing looted yet. Drops go straight to your bags ({}).", crate::options::key_label(KeyCode::KeyB)), 12.0, TEXT_DIM);
         return;
     }
     for item in ctx.st.loot.iter().rev() {

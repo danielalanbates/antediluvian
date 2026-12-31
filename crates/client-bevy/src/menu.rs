@@ -286,15 +286,21 @@ fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::
                 panel
                     .spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() })
                     .with_children(|row| {
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Character), "Char (C)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Bags), "Bags (B)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::QuestLog), "Quests (L)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Map), "Map (M)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Spellbook), "Spells (P)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Guild), "Guild (G)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Social), "Social (O)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Crafting), "Crafts (N)", GOLD, true);
-                        menu_button(row, MenuCmd::Open(crate::win::Win::Deeds), "Deeds (J)", GOLD, true);
+                        use crate::win::Win;
+                        for (w, name) in [
+                            (Win::Character, "Char"),
+                            (Win::Bags, "Bags"),
+                            (Win::QuestLog, "Quests"),
+                            (Win::Map, "Map"),
+                            (Win::Spellbook, "Spells"),
+                            (Win::Guild, "Guild"),
+                            (Win::Social, "Social"),
+                            (Win::Crafting, "Crafts"),
+                            (Win::Deeds, "Deeds"),
+                        ] {
+                            let key = w.key().map(crate::options::key_label).unwrap_or_default();
+                            menu_button(row, MenuCmd::Open(w), &format!("{name} ({key})"), GOLD, true);
+                        }
                         menu_button(row, MenuCmd::Open(crate::win::Win::Mail), "Mail", GOLD, true);
                     });
 
@@ -360,7 +366,8 @@ fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::
                         TextColor(TEXT),
                     ));
                 }
-                menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Keybinds), "Keys and commands (K)", GOLD, false);
+                menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Options), "Options: picture, camera, interface size", GOLD, false);
+                menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Keybinds), "Keys and commands", GOLD, false);
 
                 menu_button(&mut *panel, MenuCmd::OtherDevices, "Play on another device", GOLD, false);
 

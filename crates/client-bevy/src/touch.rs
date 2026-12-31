@@ -822,6 +822,7 @@ pub fn touch_layout(
     mut buttons: ResMut<TouchButtons>,
     slots: Res<TouchSlots>,
     mut ui_scale: ResMut<UiScale>,
+    opts: Res<crate::options::Options>,
     // One ParamSet: these queries all borrow Visibility mutably, and Bevy
     // rejects overlapping queries unless filters prove them disjoint.
     mut visq: ParamSet<(
@@ -835,12 +836,18 @@ pub fn touch_layout(
     )>,
 ) {
     let Ok(window) = windows.get_single() else {
+        // A windowless run has no touch, but has an interface size.
+        let scale = opts.size as f32 / 100.0;
+        if ui_scale.0 != scale {
+            ui_scale.0 = scale;
+            crate::options::set_ui(scale);
+        }
         return;
     };
     let win = Vec2::new(window.width(), window.height());
 
     let scale = if !touch_mode.0 {
-        1.0
+        opts.size as f32 / 100.0
     } else if session.builder.is_some() {
         builder_ui_scale(win)
     } else {
@@ -848,6 +855,7 @@ pub fn touch_layout(
     };
     if ui_scale.0 != scale {
         ui_scale.0 = scale;
+        crate::options::set_ui(scale);
     }
     for (i, def) in GAME_BTNS.iter().enumerate() {
         buttons.game_rects[i] = game_rect(def, win, scale);

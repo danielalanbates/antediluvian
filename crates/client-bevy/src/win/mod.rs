@@ -96,10 +96,11 @@ pub enum Win {
     Bank,
     Mail,
     Rolls,
+    Options,
 }
 
 impl Win {
-    pub const ALL: [Win; 18] = [
+    pub const ALL: [Win; 19] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -118,6 +119,7 @@ impl Win {
         Win::Bank,
         Win::Mail,
         Win::Rolls,
+        Win::Options,
     ];
 
     pub fn title(self) -> &'static str {
@@ -140,6 +142,7 @@ impl Win {
             Win::Bank => "Bank",
             Win::Mail => "Mail and Trade",
             Win::Rolls => "Party Loot",
+            Win::Options => "Options",
         }
     }
 
@@ -164,6 +167,7 @@ impl Win {
             Win::Bank => "bank",
             Win::Mail => "mail",
             Win::Rolls => "rolls",
+            Win::Options => "options",
         }
     }
 
@@ -182,6 +186,7 @@ impl Win {
             "keybinds" | "bindings" | "help" | "commands" => Some(Win::Keybinds),
             "craft" | "professions" => Some(Win::Crafting),
             "achievements" | "titles" => Some(Win::Deeds),
+            "settings" => Some(Win::Options),
             "vault" => Some(Win::Bank),
             "trade" | "parcel" => Some(Win::Mail),
             _ => None,
@@ -326,6 +331,10 @@ pub struct WinState {
     pub rolls: Vec<rolls::Roll>,
     /// News lines waiting for the banner, with the seconds each has left.
     pub news: VecDeque<(String, f32)>,
+    /// Options the player just pressed; `options.rs` applies them.
+    pub settings: Vec<crate::options::Set>,
+    /// The action waiting for its new key.
+    pub rebind: Option<KeyCode>,
 }
 
 /// A window being dragged by its title row.
@@ -378,6 +387,8 @@ impl Default for WinState {
             drag: None,
             bag_pick: None,
             bag_sort: false,
+            settings: Vec::new(),
+            rebind: None,
             craft_tab: crafting::BASICS,
             craft_ready: false,
             deed_page: antediluvia_sim::deeds::PAGES[0],
@@ -702,6 +713,8 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    Nothing,
+    Setting(crate::options::Set),
     Close(Win),
     /// Send these messages in order.
     Send(Vec<ClientMsg>),
@@ -764,6 +777,8 @@ struct TipText;
 
 fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
     match action {
+        Action::Nothing => {}
+        Action::Setting(s) => st.settings.push(*s),
         Action::Close(w) => st.close(*w),
         Action::Send(msgs) => {
             for m in msgs {
@@ -1064,6 +1079,7 @@ pub struct Ctx<'a> {
     pub map_bg: Option<Handle<Image>>,
     /// Names in the player's party.
     pub party: &'a [String],
+    pub opts: &'a crate::options::Options,
 }
 
 // ─── Systems ─────────────────────────────────────────────────────────────────
@@ -1074,7 +1090,7 @@ fn keys_free(session: &Session, menu_open: &crate::menu::MenuOpen) -> bool {
 
 /// Window hotkeys. Escape closes the top window (and tells the game menu to
 /// stay shut this frame); F uses the board or flight master you stand at.
-fn hotkeys(
+pub(crate) fn hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
     session: Res<Session>,
     menu_open: Res<crate::menu::MenuOpen>,
@@ -1137,6 +1153,7 @@ fn rebuild(
     session: Res<Session>,
     roots: Query<Entity, With<WinRoot>>,
     windows: Query<&Window>,
+    opts: Res<crate::options::Options>,
     mut images: ResMut<Assets<Image>>,
     mut last: Local<(u64, f32, f32, bool)>,
     mut map_bg: Local<Option<(Act, Handle<Image>)>>,
@@ -1161,7 +1178,7 @@ fn rebuild(
     if st.is_open(Win::Map) && !crate::dungeon::inside() && map_bg.as_ref().map(|(a, _)| *a) != Some(session.act) {
         *map_bg = Some((session.act, images.add(worldmap::terrain_image(session.act))));
     }
-    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party };
+    let ctx = Ctx { sheet, act: session.act, st: &st, map_bg: map_bg.as_ref().filter(|_| !crate::dungeon::inside()).map(|(_, h)| h.clone()), party: &session.party, opts: &opts };
     worldmap::fit(screen.1);
     for w in st.open.clone() {
         spawn_window(&mut commands, &st, w, screen, |p| match w {
@@ -1183,6 +1200,7 @@ fn rebuild(
             Win::Bank => bank::build(p, &ctx),
             Win::Mail => mail::build(p, &ctx),
             Win::Rolls => rolls::build(p, &ctx),
+            Win::Options => crate::options::build(p, &ctx),
         });
     }
 }
@@ -1238,7 +1256,7 @@ fn drag_windows(
     mut roots: Query<(&WinRoot, &mut Node, &mut GlobalZIndex)>,
 ) {
     let screen = crate::shots::screen_size(windows.iter().next());
-    let cursor = windows.iter().next().and_then(|w| w.cursor_position());
+    let cursor = windows.iter().next().and_then(|w| w.cursor_position()).map(|c| c / crate::options::ui());
     if buttons.just_pressed(MouseButton::Left) {
         let hit: Vec<Win> = under.iter().filter(|(_, rc)| rc.mouse_over()).map(|(r, _)| r.0).collect();
         if let Some(top) = scroll_target(&st.open, &hit) {
@@ -1360,7 +1378,7 @@ fn tooltip(
     mut shown: Local<String>,
 ) {
     let Ok((mut node, mut vis)) = root.get_single_mut() else { return };
-    let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c, w.width(), w.height())));
+    let cursor = windows.iter().next().and_then(|w| w.cursor_position().map(|c| (c / crate::options::ui(), w.width() / crate::options::ui(), w.height() / crate::options::ui())));
     let hovered = tips.iter().find(|(i, _)| **i != Interaction::None);
     match (hovered, cursor) {
         (Some((_, tip)), Some((c, w, h))) => {

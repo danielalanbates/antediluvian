@@ -117,7 +117,9 @@ pub fn update_name_labels(
     roots: Query<&GlobalTransform>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     player: Query<&GlobalTransform, With<PlayerTag>>,
+    opts: Res<crate::options::Options>,
 ) {
+    let ui = crate::options::ui();
     let Ok((camera, cam_xf)) = cam.get_single() else { return };
     let cam_pos = cam_xf.translation();
     let fwd = cam_xf.forward().as_vec3();
@@ -133,9 +135,9 @@ pub fn update_name_labels(
         };
         let world = root.translation() + Vec3::Y * label.height;
         let near = root.translation().distance(me) < label.range;
-        let p = (near && in_front(cam_pos, fwd, world)).then(|| camera.world_to_viewport(cam_xf, world).ok()).flatten();
+        let p = (opts.names && near && in_front(cam_pos, fwd, world)).then(|| camera.world_to_viewport(cam_xf, world).ok()).flatten();
         match p {
-            Some(p) => shown.push((ent, world.distance(cam_pos), p.x, p.y - 10.0, text_w(label.chars))),
+            Some(p) => shown.push((ent, world.distance(cam_pos), p.x / ui, p.y / ui - 10.0, text_w(label.chars))),
             None => hidden.push(ent),
         }
     }

@@ -456,6 +456,21 @@ fn spawn_action_bar(commands: &mut Commands) {
         });
 }
 
+/// The key written on a bar tile.
+#[derive(Component)]
+pub(crate) struct BarKey(u8);
+
+/// Keep the tiles' keys in step with the player's own.
+pub(crate) fn label_bar_keys(opts: Res<crate::options::Options>, mut q: Query<(&BarKey, &mut Text)>) {
+    if !opts.is_changed() {
+        return;
+    }
+    for (k, mut t) in &mut q {
+        let home = crate::options::ACTIONS.iter().find(|(_, w)| *w == format!("Bar {}", k.0 + 1)).map(|(h, _)| *h);
+        t.0 = home.and_then(|h| crate::options::key_name(opts.keys.now(h))).unwrap_or_default();
+    }
+}
+
 fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
     parent
         .spawn((
@@ -533,6 +548,7 @@ fn spawn_action_slot(parent: &mut ChildBuilder, slot: u8, key: &str) {
                 Text::new(key),
                 TextFont { font_size: FONT_KEY, ..default() },
                 TextColor(TEXT_DIM),
+                BarKey(slot),
             ));
             // Ability name (centre).
             let default_name = if slot == 0 { "Attack" } else { "" };
