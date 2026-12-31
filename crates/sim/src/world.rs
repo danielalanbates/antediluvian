@@ -35,8 +35,22 @@ const RESPAWN_SECS: f32 = 6.0;
 /// Regeneration is applied in whole points on a half-second beat (a per-tick
 /// fraction rounds to zero at 20 Hz, which is why nothing used to regenerate).
 const REGEN_BEAT_SECS: f32 = 0.5;
-const HEALTH_REGEN_PER_BEAT: i32 = 1; // 2 hp/s
-const MANA_REGEN_PER_BEAT: i32 = 1; // 2 mana/s
+/// Part of a full bar that comes back each beat out of a fight: about a
+/// minute from empty to whole on your feet.
+const REST_PER_BEAT: f32 = 0.0085;
+/// Mana still trickles back in the middle of a fight.
+const FIGHT_MANA_PER_BEAT: f32 = 0.0035;
+/// Sitting down mends this many times faster.
+const SIT_MENDS: f32 = 3.0;
+/// How long the fallen lie where a companion could still raise them.
+const RAISE_SECS: f32 = 45.0;
+/// How near that companion must be.
+const RAISE_RANGE: f32 = 1500.0;
+
+/// What one regeneration beat gives back of a bar of `max` (never nothing).
+fn mend(max: i32, part: f32) -> i32 {
+    ((max as f32 * part).round() as i32).max(1)
+}
 /// Stamina returns one point every other tick (10/s).
 const STAMINA_REGEN_TICKS: u64 = 2;
 /// Global cooldown between ability casts (WoW-style GCD).
@@ -570,6 +584,8 @@ pub struct CombatExt {
     pub held: Vec2,
     /// The hall this player was last told it is in.
     pub visit: Option<crate::dungeons::Visit>,
+    /// Sitting down to rest: mends faster until a step or a blow.
+    pub sitting: bool,
 }
 
 /// Chance a melee blow misses (player or mob), when `World::rolls` is on.
@@ -1353,6 +1369,8 @@ impl World {
         // Ability effects on (possibly other) entities, applied after the loop.
         let mut aura_q: Vec<(EntityId, Aura)> = Vec::new();
         let mut heal_q: Vec<(EntityId, i32, EntityId)> = Vec::new();
+        // (caster, party, reach, percent of health): the fallen to raise.
+        let mut raise_q: Vec<(EntityId, u64, f32, u32)> = Vec::new();
         let entry = zone.entry;
         let ztick = zone.tick;
 
@@ -1507,12 +1525,18 @@ impl World {
                         e.regen_accum -= REGEN_BEAT_SECS;
                     }
                     if let Some(s) = e.sheet.as_mut() {
+                        let calm = e.combat_timer <= 0.0;
+                        if !calm || e.intent != Vec2::ZERO || e.mounted {
+                            e.cx.sitting = false;
+                        }
+                        let rest = REST_PER_BEAT * if e.cx.sitting { SIT_MENDS } else { 1.0 };
                         if beat && e.health < e.max_health {
-                            e.health = (e.health + HEALTH_REGEN_PER_BEAT).min(e.max_health);
+                            let gain = if calm { mend(e.max_health, rest) } else { 1 };
+                            e.health = (e.health + gain).min(e.max_health);
                         }
                         s.health = e.health;
                         if beat && s.mana < s.max_mana {
-                            s.mana = (s.mana + MANA_REGEN_PER_BEAT).min(s.max_mana);
+                            s.mana = (s.mana + mend(s.max_mana, if calm { rest } else { FIGHT_MANA_PER_BEAT })).min(s.max_mana);
                         }
                         if ztick % STAMINA_REGEN_TICKS == 0 && s.stamina < s.max_stamina {
                             s.stamina += 1;
@@ -1527,6 +1551,9 @@ impl World {
                                     events.push(SimEvent::Vitals { owner: o });
                                 }
                             }
+                        }
+                        if ztick % (TICK_HZ * 60) == 0 {
+                            *s.tally.entry("minutes".into()).or_insert(0) += 1;
                         }
                         // Inn: resting near the zone entry banks rested XP.
                         if e.pos.distance(entry) <= INN_RADIUS && s.rested_xp < RESTED_CAP {
@@ -1847,6 +1874,11 @@ impl World {
                                         let amount = (base as f32 * heal_m * lvl_mult).round() as i32;
                                         for t in &friends {
                                             heal_q.push((*t, amount, src));
+                                        }
+                                    }
+                                    Fx::Raise(p) => {
+                                        if let Some(party) = my_party {
+                                            raise_q.push((e.id, party, ab.range, p));
                                         }
                                     }
                                     Fx::Hot { heal, secs } => {
@@ -2176,6 +2208,25 @@ impl World {
         // Heals: floating text for both owners, and half the healed amount
         // as threat on every mob already fighting the healed player.
         let mut heal_threat: Vec<(EntityId, EntityId, f32)> = Vec::new();
+        for (src, party, reach, pct) in raise_q {
+            let Some((at, who)) = zone.entities.get(&src).map(|e| (e.pos, e.name.clone().unwrap_or_default())) else { continue };
+            for t in zone.entities.values_mut() {
+                let mate = t.kind == EntityKind::Player && t.owner.is_some_and(|o| party_of.get(&o) == Some(&party));
+                if !mate || t.health > 0 || t.cx.bg_team.is_some() || t.pos.distance(at) > reach {
+                    continue;
+                }
+                t.health = (t.max_health * pct as i32 / 100).max(1);
+                t.dead_timer = 0.0;
+                t.intent = Vec2::ZERO;
+                if let Some(s) = t.sheet.as_mut() {
+                    s.health = t.health;
+                }
+                if let Some(o) = t.owner {
+                    events.push(SimEvent::Vitals { owner: o });
+                    events.push(SimEvent::Info { owner: o, text: format!("{who} calls you back to your feet.") });
+                }
+            }
+        }
         for (tid, amount, src) in heal_q {
             let src_owner = zone.entities.get(&src).and_then(|e| e.owner);
             let Some(t) = zone.entities.get_mut(&tid) else { continue };
@@ -2353,7 +2404,13 @@ impl World {
                                 continue;
                             }
                         }
-                        t.dead_timer = RESPAWN_SECS;
+                        // With a companion near who might raise them, the
+                        // fallen lie longer; releasing is always open.
+                        let party = t.owner.and_then(|o| party_of.get(&o).copied());
+                        let helped = party.is_some()
+                            && t.cx.bg_team.is_none()
+                            && allies.iter().any(|(aid, apos, p, _, _)| *aid != target && *p == party && apos.distance(t.pos) <= RAISE_RANGE);
+                        t.dead_timer = if helped { RAISE_SECS } else { RESPAWN_SECS };
                         crate::durability::on_death(t); // beta-server-track hook (B06)
                     }
                     events.push(SimEvent::Combat {
@@ -2793,6 +2850,52 @@ impl World {
                 };
             }
         }
+    }
+
+    /// Sit down and rest. Refused in a fight, in the saddle or on the move.
+    pub fn sit(&mut self, act: Act, id: EntityId) -> Result<(), String> {
+        let e = self.entity_mut(act, id).ok_or("no such player")?;
+        if e.health <= 0 || e.combat_timer > 0.0 {
+            return Err("You cannot rest in the middle of a fight.".into());
+        }
+        if e.mounted {
+            return Err("Climb down first.".into());
+        }
+        e.intent = Vec2::ZERO;
+        e.cx.sitting = true;
+        Ok(())
+    }
+
+    /// The foe a player has selected, while it lives.
+    pub fn target_of(&self, act: Act, id: EntityId) -> Option<EntityId> {
+        let z = self.zones.get(&act)?;
+        let t = z.entities.get(&id)?.cx.target?;
+        z.entities.get(&t).filter(|e| e.health > 0).map(|_| t)
+    }
+
+    /// What another player sees when they look `id` over.
+    pub fn inspect(&self, act: Act, id: EntityId) -> Option<antediluvia_protocol::Inspected> {
+        let s = self.sheet_of(act, id)?;
+        let mut gear: Vec<(String, String)> = s.equipment.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        gear.sort();
+        Some(antediluvia_protocol::Inspected {
+            name: s.name.clone(),
+            title: s.title.clone(),
+            level: s.level,
+            class: s.class.map(|c| c.as_str().to_string()),
+            faction: s.faction.clone(),
+            guild: s.guild.clone(),
+            max_health: s.max_health,
+            gear,
+            deeds: s.deeds.len() as u32,
+            points: crate::deeds::points(s),
+        })
+    }
+
+    /// A throw of the dice, 1 to `max`.
+    pub fn dice(&mut self, max: u32) -> u32 {
+        let max = max.clamp(2, 10_000);
+        (self.rng.range(1.0, max as f32 + 1.0) as u32).clamp(1, max)
     }
 
     pub fn queue_attack(&mut self, act: Act, id: EntityId) {

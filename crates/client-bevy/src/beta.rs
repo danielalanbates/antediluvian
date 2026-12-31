@@ -162,10 +162,13 @@ fn spawn(mut commands: Commands) {
         .with_children(|r| {
             tag(r, 11.0);
             r.spawn((
-                Text::new("bugs: help@batesai.org"),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(NOTE_COLOR.with_alpha(0.8)),
-            ));
+                Node { padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)), ..default() },
+                BackgroundColor(Color::srgba(0.03, 0.03, 0.05, 0.5)),
+                BorderRadius::all(Val::Px(4.0)),
+            ))
+            .with_children(|b| {
+                b.spawn((Text::new("bugs: help@batesai.org"), TextFont { font_size: 11.0, ..default() }, TextColor(NOTE_COLOR)));
+            });
         });
 
     // The notice, hidden until needed. Above the builder (z 50).

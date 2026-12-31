@@ -353,6 +353,7 @@ pub const EMOTES: &[(&str, &str, &str)] = &[
     ("greet", "{a} greets everyone.", "{a} greets {t}."),
     ("pray", "{a} bows the head in prayer.", "{a} prays for {t}."),
     ("sit", "{a} sits down.", "{a} sits beside {t}."),
+    ("yawn", "{a} yawns.", "{a} yawns at {t}."),
     ("shrug", "{a} shrugs.", "{a} shrugs at {t}."),
     ("roar", "{a} roars!", "{a} roars at {t}!"),
     ("mourn", "{a} mourns the fallen.", "{a} mourns with {t}."),

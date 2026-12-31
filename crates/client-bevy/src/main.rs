@@ -57,6 +57,7 @@ mod local;
 struct PlayerJump { start: Option<f32> }
 mod net;
 mod perf;
+mod gesture;
 mod options;
 mod predict;
 mod propgen;
@@ -538,7 +539,7 @@ fn main() {
                 drain_scenery_queue,
                 face_billboards,
                 attach_rigs,
-                animate_movement,
+                (animate_movement, gesture::act.after(animate_movement).after(apply_combat_events), gesture::asides.after(chat_input)),
                 trigger_attack_anim,
                 look::builder::builder_screen.after(orbit_camera),
                 link::panel.before(look::builder::builder_screen).before(menu::menu_toggle),
@@ -739,6 +740,18 @@ struct Mover {
     /// While `time.elapsed_secs()` is below this, an attack one-shot owns the rig.
     attack_until: f32,
     was_attacking: bool,
+    /// Lying where it fell, until it has health again.
+    down: bool,
+    /// Sitting: when the seated pose takes over from sitting down.
+    sit: Option<f32>,
+    /// The one-shot is an emote: a step ends it.
+    emoting: bool,
+}
+
+impl Mover {
+    fn new(rig: Entity, last: Vec3) -> Self {
+        Self { rig, last, moving: false, attack_until: 0.0, was_attacking: false, down: false, sit: None, emoting: false }
+    }
 }
 
 /// Per-server-entity bookkeeping: scene root (translation only), the rotating
@@ -823,6 +836,8 @@ pub struct Session {
     pub link: link::LinkState,
     /// Who the target is busy with: (entity, name, health 0..1, foe).
     pub target_of: Option<(u64, String, f32, bool)>,
+    /// What chat lines asked of the client itself (`gesture::asides`).
+    pub asides: Vec<gesture::Aside>,
 }
 
 pub use look::builder::Builder;
@@ -879,6 +894,7 @@ impl Default for Session {
             teles: Vec::new(),
             link: Default::default(),
             target_of: None,
+            asides: Vec::new(),
         }
     }
 }
@@ -2213,13 +2229,7 @@ fn spawn_visual(
                     })
                     .id();
             });
-            commands.entity(root).try_insert(Mover {
-                rig: body,
-                last: pos,
-                moving: false,
-                attack_until: 0.0,
-                was_attacking: false,
-            });
+            commands.entity(root).try_insert(Mover::new(body, pos));
             model = Some(m);
         }
         EntityKind::Player | EntityKind::Enemy | EntityKind::Npc | EntityKind::Wildlife => {
@@ -2291,13 +2301,7 @@ fn spawn_visual(
             if let Some(l) = player_look {
                 commands.entity(rig).try_insert(look::apply::LookRig { look: l });
             }
-            commands.entity(root).try_insert(Mover {
-                rig,
-                last: pos,
-                moving: false,
-                attack_until: 0.0,
-                was_attacking: false,
-            });
+            commands.entity(root).try_insert(Mover::new(rig, pos));
             model = Some(m);
         }
         EntityKind::Resource if e.tag.as_deref().is_some_and(nodes::is_node) => {
@@ -2816,6 +2820,7 @@ fn send_input(
     q_me: Query<&Transform, With<PlayerTag>>,
     menu_open: Res<menu::MenuOpen>,
     touch_move: Res<touch::TouchMove>,
+    mut wins: ResMut<win::WinState>,
 ) {
     // Ground-plane position of the local player, for prop collision tests.
     let me_pos = steps.at().map(|p| Vec2::new(p.x, p.y)).or_else(|| q_me.get_single().ok().map(|t| Vec2::new(t.translation.x, t.translation.z))).unwrap_or(Vec2::ZERO);
@@ -2867,6 +2872,18 @@ fn send_input(
     let fwd = Vec2::new(-orbit.yaw.sin(), -orbit.yaw.cos());
     let right = Vec2::new(-fwd.y, fwd.x);
     let dir = (fwd * f as f32 + right * s as f32).normalize_or_zero();
+    // Following someone: any step of your own ends it.
+    let mut dir = dir;
+    if wins.follow.is_some() {
+        let them = wins.blips.iter().find(|b| b.kind == EntityKind::Player && b.name.as_deref().is_some_and(|n| wins.follow.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(n)))).map(|b| Vec2::new(b.x, b.y));
+        match gesture::follow_step(me_pos, them).filter(|_| dir == Vec2::ZERO && wins.me_health > 0) {
+            Some(step) => dir = step,
+            None => {
+                wins.follow = None;
+                wins.dirty = true;
+            }
+        }
+    }
     let dir = deflect_around_props(dir, &me_pos, &colliders).normalize_or_zero();
     // Starting and stopping go out at once; a turn of the camera or a scrape
     // along a wall at most fifteen times a second.
@@ -2884,6 +2901,9 @@ fn send_input(
     }
     if keys.just_pressed(KeyCode::KeyE) {
         tx.send(ClientMsg::Talk);
+    }
+    if keys.just_pressed(KeyCode::KeyX) {
+        tx.send(ClientMsg::Emote { emote: "sit".into(), target: None });
     }
     // Mount moved from M to H when M became the world map (classic binding).
     if keys.just_pressed(KeyCode::KeyH) {
@@ -3124,7 +3144,7 @@ fn dev_autocmd(
             let next = targeting::tab_target(session.target_id, &session.enemies);
             targeting::set_target(&mut session, next);
         } else if line.starts_with('/') {
-            let feedback = dispatch_chat_line(&line, &tx);
+            let feedback = dispatch_chat_line(&line, &tx, &mut session);
             push_local(&mut session, feedback);
         } else {
             dispatch_dev_line(&line, &tx);
@@ -3150,7 +3170,7 @@ fn chat_input(
             let text = session.chat_input.trim().to_string();
             if !text.is_empty() {
                 // On a channel tab, plain text goes to that channel.
-                let feedback = dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx);
+                let feedback = dispatch_chat_line(&win::chattabs::route(&text, wins.chat_tab), &tx, &mut session);
                 push_local(&mut session, feedback);
             }
             session.chat_input.clear();
@@ -3197,8 +3217,9 @@ fn chat_input(
 /// without synthesising keystrokes — GUI keystroke injection is unsafe here,
 /// it lands in whatever window happens to be focused. The parsing itself is
 /// `chatcmd::parse` (pure, unit-tested).
-pub fn dispatch_chat_line(text: &str, tx: &NetTx) -> Option<String> {
+pub fn dispatch_chat_line(text: &str, tx: &NetTx, session: &mut Session) -> Option<String> {
     let out = chatcmd::parse(text);
+    session.asides.extend(out.aside);
     for m in out.send {
         tx.send(m);
     }
@@ -3442,11 +3463,25 @@ fn animate_movement(
         let Ok(rig) = rigs.get(mv.rig) else { continue };
         let Ok((mut player, mut trans)) = players.get_mut(rig.player) else { continue };
 
-        if now < mv.attack_until {
-            mv.was_attacking = true;
+        if mv.down {
             continue;
         }
         let want_run = moved > 0.05;
+        if want_run && (mv.emoting || mv.sit.is_some()) {
+            mv.attack_until = 0.0;
+            mv.was_attacking = true;
+            mv.emoting = false;
+            mv.sit = None;
+        }
+        if now < mv.attack_until {
+            mv.was_attacking = true;
+            mv.sit = None;
+            continue;
+        }
+        mv.emoting = false;
+        if mv.sit.is_some() {
+            continue;
+        }
         if want_run != mv.moving || mv.was_attacking {
             mv.moving = want_run;
             mv.was_attacking = false;
@@ -3521,7 +3556,7 @@ fn mouse_click_attack(
     mut session: ResMut<Session>,
     menu_open: Res<menu::MenuOpen>,
     tx: Res<NetTx>,
-    wins: Res<win::WinState>,
+    mut wins: ResMut<win::WinState>,
     map: Res<EntityMap>,
     roots: Query<&GlobalTransform>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
@@ -3558,6 +3593,28 @@ fn mouse_click_attack(
                 .collect();
             if let Some(id) = targeting::pick_on_screen(cursor, &on_screen) {
                 targeting::set_target(&mut session, Some(id));
+            } else if session.target_id.is_none() {
+                // With no foe about, a click on someone means them: a player
+                // opens their card, a villager starts to talk.
+                let folk: Vec<(u64, Vec2)> = wins
+                    .blips
+                    .iter()
+                    .filter(|b| b.name.is_some() && matches!(b.kind, EntityKind::Player | EntityKind::Npc))
+                    .filter_map(|b| {
+                        let root = roots.get(map.0.get(&b.id)?.root).ok()?;
+                        let p = camera.world_to_viewport(cam_xf, root.translation() + Vec3::Y * 30.0).ok()?;
+                        Some((b.id, p))
+                    })
+                    .collect();
+                let hit = targeting::pick_on_screen(cursor, &folk).and_then(|id| wins.blips.iter().find(|b| b.id == id).cloned());
+                match hit {
+                    Some(b) if b.kind == EntityKind::Player => {
+                        let ask = win::player::look_at(&mut wins, &b.name.unwrap_or_default());
+                        return tx.send(ask);
+                    }
+                    Some(_) => return tx.send(ClientMsg::Talk),
+                    None => {}
+                }
             }
         }
         tx.send(ClientMsg::Attack);

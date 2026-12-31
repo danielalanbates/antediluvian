@@ -46,7 +46,9 @@ fn clip_msg(mut msg: ClientMsg) -> ClientMsg {
         | ClientMsg::FriendAdd { player }
         | ClientMsg::FriendRemove { player }
         | ClientMsg::IgnoreAdd { player }
-        | ClientMsg::IgnoreRemove { player } => clip(player),
+        | ClientMsg::IgnoreRemove { player }
+        | ClientMsg::Inspect { player }
+        | ClientMsg::Assist { player } => clip(player),
         ClientMsg::ChannelJoin { channel } | ClientMsg::ChannelLeave { channel } | ClientMsg::ChannelSay { channel, .. } => clip(channel),
         ClientMsg::Whisper { to, .. } => clip(to),
         ClientMsg::Emote { emote, target } => {
@@ -62,6 +64,19 @@ fn clip_msg(mut msg: ClientMsg) -> ClientMsg {
     msg
 }
 
+/// Print an act of `me` to everyone near who has not muted them.
+#[allow(clippy::too_many_arguments)]
+fn show_nearby(world: &World, conns: &HashMap<u64, Conn>, st: &State, act: Act, ent: u64, me: &str, emote: &str, text: &str) {
+    let Some(pos) = world.player_pos(act, ent) else { return };
+    for (to, c) in conns.iter() {
+        let (true, Some(e)) = (c.logged_in && c.act == act, c.entity) else { continue };
+        let near = world.player_pos(act, e).is_some_and(|p| p.distance(pos) <= EMOTE_RANGE);
+        if near && st.hears(*to, me) {
+            c.send(ServerMsg::Emote { from: me.to_string(), emote: emote.to_string(), text: text.to_string() });
+        }
+    }
+}
+
 /// Flood-budget cost of a message: anything that fans out to other
 /// connections, scans every connection, or writes to the database is dear.
 fn flood_cost(msg: &ClientMsg) -> u32 {
@@ -70,6 +85,7 @@ fn flood_cost(msg: &ClientMsg) -> u32 {
         | ClientMsg::RaidChat { .. }
         | ClientMsg::Whisper { .. }
         | ClientMsg::Emote { .. }
+        | ClientMsg::Dice { .. }
         | ClientMsg::Who { .. }
         | ClientMsg::FriendAdd { .. }
         | ClientMsg::FriendRemove { .. }
@@ -672,14 +688,39 @@ pub(crate) fn handle_client(id: u64, msg: ClientMsg, world: &mut World, conns: &
                 let known: Vec<&str> = social::EMOTES.iter().map(|(e, _, _)| *e).collect();
                 return crate::notice(conns, id, format!("Unknown emote. Try: {}.", known.join(", ")));
             };
-            let Some(pos) = world.player_pos(act, ent) else { return };
             let emote = emote.trim().trim_start_matches('/').to_lowercase();
-            for (to, c) in conns.iter() {
-                let (true, Some(e)) = (c.logged_in && c.act == act, c.entity) else { continue };
-                let near = world.player_pos(act, e).is_some_and(|p| p.distance(pos) <= EMOTE_RANGE);
-                if near && st.hears(*to, &me) {
-                    c.send(ServerMsg::Emote { from: me.clone(), emote: emote.clone(), text: text.clone() });
+            if emote == "sit" {
+                if let Err(why) = world.sit(act, ent) {
+                    return crate::notice(conns, id, why);
                 }
+            }
+            show_nearby(world, conns, &st, act, ent, &me, &emote, &text);
+        }
+        ClientMsg::Dice { max } => {
+            let max = max.clamp(2, 10_000);
+            let n = world.dice(max);
+            show_nearby(world, conns, &st, act, ent, &me, "dice", &format!("{me} throws {n} (1 to {max})."));
+        }
+        ClientMsg::Inspect { player } => {
+            let found = conns.values().filter(|c| c.logged_in).find_map(|c| {
+                let e = c.entity?;
+                world.sheet_of(c.act, e).filter(|s| s.name.eq_ignore_ascii_case(player.trim()))?;
+                world.inspect(c.act, e)
+            });
+            match (found, conns.get(&id)) {
+                (Some(who), Some(c)) => c.send(ServerMsg::Inspect { who: Box::new(who) }),
+                _ => crate::notice(conns, id, format!("{} is not here.", player.trim())),
+            }
+        }
+        ClientMsg::Assist { player } => {
+            let mate = conns.values().filter(|c| c.logged_in && c.act == act).find_map(|c| {
+                let e = c.entity?;
+                world.sheet_of(act, e).filter(|s| s.name.eq_ignore_ascii_case(player.trim()))?;
+                Some(e)
+            });
+            match (mate.and_then(|e| world.target_of(act, e)), conns.get(&id)) {
+                (Some(t), Some(c)) => c.send(ServerMsg::Assist { id: t }),
+                _ => crate::notice(conns, id, format!("{} is fighting nothing here.", player.trim())),
             }
         }
         ClientMsg::Who { filter } => {

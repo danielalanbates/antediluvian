@@ -964,7 +964,8 @@ pub fn overlay_poll(_session: ResMut<Session>, _tx: Res<NetTx>) {
                 web_bridge::MODE_CHAT => {
                     let t = text.trim();
                     if !t.is_empty() {
-                        dispatch_chat_line(t, &tx);
+                        let feedback = dispatch_chat_line(t, &tx, &mut session);
+                        super::push_local(&mut session, feedback);
                     }
                     session.chat_input.clear();
                     session.chat_active = false;

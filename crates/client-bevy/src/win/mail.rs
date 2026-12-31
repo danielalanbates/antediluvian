@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn recipients_are_known_people_and_never_yourself() {
         let mut st = WinState::default();
-        let blip = |kind, name: &str| Blip { kind, x: 0.0, y: 0.0, name: Some(name.into()), alive: true, dot: None };
+        let blip = |kind, name: &str| Blip { id: 0, kind, x: 0.0, y: 0.0, name: Some(name.into()), alive: true, dot: None };
         st.blips = vec![blip(EntityKind::Player, "Naamah"), blip(EntityKind::Enemy, "Wolf"), blip(EntityKind::Player, "Me")];
         st.guild_members = vec!["me".into(), "Jubal".into(), "naamah".into()];
         assert_eq!(people(&st, &["Adah".into()], "Me", false), ["Adah", "Jubal", "naamah"]);

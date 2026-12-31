@@ -33,6 +33,7 @@ pub mod guild;
 pub mod keybinds;
 pub mod layout;
 pub mod loot;
+pub mod player;
 pub mod mail;
 pub mod markers;
 pub mod minimap;
@@ -97,10 +98,11 @@ pub enum Win {
     Mail,
     Rolls,
     Options,
+    Player,
 }
 
 impl Win {
-    pub const ALL: [Win; 19] = [
+    pub const ALL: [Win; 20] = [
         Win::Bags,
         Win::Character,
         Win::QuestLog,
@@ -120,6 +122,7 @@ impl Win {
         Win::Mail,
         Win::Rolls,
         Win::Options,
+        Win::Player,
     ];
 
     pub fn title(self) -> &'static str {
@@ -143,6 +146,7 @@ impl Win {
             Win::Mail => "Mail and Trade",
             Win::Rolls => "Party Loot",
             Win::Options => "Options",
+            Win::Player => "Player",
         }
     }
 
@@ -168,6 +172,7 @@ impl Win {
             Win::Mail => "mail",
             Win::Rolls => "rolls",
             Win::Options => "options",
+            Win::Player => "player",
         }
     }
 
@@ -227,6 +232,7 @@ impl Win {
 /// One entity of the latest snapshot, reduced to what the radar needs.
 #[derive(Clone, Debug)]
 pub struct Blip {
+    pub id: u64,
     pub kind: EntityKind,
     pub x: f32,
     pub y: f32,
@@ -335,6 +341,16 @@ pub struct WinState {
     pub settings: Vec<crate::options::Set>,
     /// The action waiting for its new key.
     pub rebind: Option<KeyCode>,
+    /// The player being looked at (`Win::Player`).
+    pub card: player::Card,
+    /// Whom the character walks after.
+    pub follow: Option<String>,
+    /// Emotes to act out: (who, which).
+    pub acts: Vec<(String, String)>,
+    /// Players in view with no health left, yourself included.
+    pub fallen: std::collections::HashSet<u64>,
+    /// Text to start the chat line with.
+    pub prefill: Option<String>,
 }
 
 /// A window being dragged by its title row.
@@ -389,6 +405,11 @@ impl Default for WinState {
             bag_sort: false,
             settings: Vec::new(),
             rebind: None,
+            card: player::Card::default(),
+            follow: None,
+            acts: Vec::new(),
+            fallen: Default::default(),
+            prefill: None,
             craft_tab: crafting::BASICS,
             craft_ready: false,
             deed_page: antediluvia_sim::deeds::PAGES[0],
@@ -582,13 +603,17 @@ impl WinState {
             self.auras.retain(|id, _| here.contains(id) || Some(*id) == my_id);
         }
         self.blips.clear();
+        self.fallen.clear();
         for e in entities {
+            if e.kind == EntityKind::Player && e.health <= 0 {
+                self.fallen.insert(e.id);
+            }
             if Some(e.id) == my_id {
                 self.me = Some((e.x, e.y, e.rot));
                 self.me_health = e.health;
                 continue;
             }
-            self.blips.push(Blip { kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0, dot: e.tag.as_deref().filter(|_| e.kind == EntityKind::Resource).and_then(crate::nodes::dot) });
+            self.blips.push(Blip { id: e.id, kind: e.kind, x: e.x, y: e.y, name: e.name.clone(), alive: e.health > 0, dot: e.tag.as_deref().filter(|_| e.kind == EntityKind::Resource).and_then(crate::nodes::dot) });
         }
     }
 
@@ -698,6 +723,20 @@ pub(crate) fn on_server_msg(msg: ServerMsg, session: &mut Session, st: &mut WinS
         ServerMsg::BgState { info } => {
             st.bg = (info.phase != "idle").then_some(info);
         }
+        ServerMsg::Inspect { who } => player::on_answer(st, *who),
+        ServerMsg::Assist { id } => {
+            if session.enemies.iter().any(|e| e.id == id) {
+                crate::targeting::set_target(session, Some(id));
+            } else {
+                crate::push_chat(session, "Their foe is out of your sight.".to_string());
+            }
+        }
+        ServerMsg::Emote { ref from, ref emote, .. } => {
+            if st.acts.len() < 64 {
+                st.acts.push((from.clone(), emote.clone()));
+            }
+            crate::track_ui::on_server_msg(msg, session);
+        }
         ServerMsg::LootRoll { id, item, secs } => rolls::on_roll(st, id, item, secs),
         ServerMsg::Announce { text } => {
             crate::push_chat(session, text.clone());
@@ -744,6 +783,12 @@ pub enum Action {
     Roll(u32, u8),
     /// Open another window from a button.
     Open(Win),
+    /// Start a chat line with this text.
+    Say(String),
+    /// Walk after someone, or stop.
+    Follow(Option<String>),
+    /// Hand something to the player standing here.
+    TradeWith(String),
 }
 
 /// Left-click action of a button.
@@ -820,6 +865,16 @@ fn perform(action: &Action, st: &mut WinState, tx: &NetTx) {
                 st.parcel = mail::Parcel { to: st.parcel.to.take(), give: st.parcel.give, ..default() };
                 st.dirty = true;
             }
+        }
+        Action::Say(line) => st.prefill = Some(line.clone()),
+        Action::Follow(who) => {
+            st.follow = who.clone();
+            st.dirty = true;
+        }
+        Action::TradeWith(name) => {
+            st.parcel.give = true;
+            st.parcel.to = Some(name.clone());
+            perform(&Action::Open(Win::Mail), st, tx);
         }
         Action::Open(w) => {
             st.open(*w);
@@ -1201,6 +1256,7 @@ fn rebuild(
             Win::Mail => mail::build(p, &ctx),
             Win::Rolls => rolls::build(p, &ctx),
             Win::Options => crate::options::build(p, &ctx),
+            Win::Player => player::build(p, &ctx),
         });
     }
 }

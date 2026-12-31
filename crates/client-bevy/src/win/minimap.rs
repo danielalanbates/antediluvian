@@ -304,7 +304,7 @@ mod tests {
     /// (a solo snapshot carries the whole zone).
     #[test]
     fn only_living_blips_in_range_reach_the_sort() {
-        let blip = |x: f32, alive: bool| crate::win::Blip { kind: EntityKind::Enemy, x, y: 0.0, name: None, alive, dot: None };
+        let blip = |x: f32, alive: bool| crate::win::Blip { id: 0, kind: EntityKind::Enemy, x, y: 0.0, name: None, alive, dot: None };
         let mut all: Vec<_> = (0..3000).map(|i| blip(2000.0 + i as f32, true)).collect();
         all.push(blip(100.0, true));
         all.push(blip(50.0, false));

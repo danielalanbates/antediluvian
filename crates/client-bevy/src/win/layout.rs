@@ -44,6 +44,7 @@ fn pref(win: Win) -> (f32, f32, u8) {
         Win::Mail => (440.0, 500.0, 1),
         Win::Rolls => (300.0, 300.0, 2),
         Win::Options => (420.0, 520.0, 2),
+        Win::Player => (330.0, 520.0, 1),
     }
 }
 

@@ -551,6 +551,13 @@ pub enum ClientMsg {
     /// `account` the key this device holds: a first sign-in ties the two
     /// together, a later one answers with the tied key (`ServerMsg::Account`).
     SignIn { provider: String, token: String, nonce: String, account: String },
+    /// Look over another player who is online. Reply: `ServerMsg::Inspect`.
+    Inspect { player: String },
+    /// Turn to what a party or raid mate is fighting. Reply:
+    /// `ServerMsg::Assist`.
+    Assist { player: String },
+    /// Throw a number from 1 to `max` that everyone nearby sees.
+    Dice { max: u32 },
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -668,6 +675,27 @@ pub enum ServerMsg {
     LinkNote { ok: bool, text: String },
     /// Who your target is fighting or following (`None`: nobody).
     TargetOf { id: EntityId, name: Option<String>, hp: f32, foe: bool },
+    /// Another player, looked over.
+    Inspect { who: Box<Inspected> },
+    /// What the mate asked about is fighting.
+    Assist { id: EntityId },
+}
+
+/// What a glance at another player tells (`ServerMsg::Inspect`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Inspected {
+    pub name: String,
+    pub title: Option<String>,
+    pub level: u32,
+    pub class: Option<String>,
+    pub faction: Option<String>,
+    pub guild: Option<String>,
+    pub max_health: i32,
+    /// (slot, item) worn.
+    pub gear: Vec<(String, String)>,
+    pub deeds: u32,
+    pub points: u32,
 }
 
 // ── beta-server-track payload types ─────────────────────────────────────────

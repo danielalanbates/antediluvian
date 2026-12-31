@@ -97,6 +97,8 @@ pub enum Fx {
     Shield { amount: i32, secs: f32 },
     /// The caster regains this much of their class resource.
     Restore(i32),
+    /// Fallen party members in reach stand again at `n`% of their health.
+    Raise(u32),
 }
 
 impl Fx {
@@ -261,7 +263,7 @@ pub const ABILITIES: &[Ability] = &[
     ab("word_of_reproof", "Word of Reproof", Priest, 4, 10, 8.0, 0.0, 260.0, Enemy, Spell, &[Fx::Damage(8), Fx::Dot { dmg: 4, secs: 8.0 }], "Searing words burn for 8s."),
     ab("renewal", "Renewal", Priest, 6, 14, 10.0, 0.0, 300.0, Ally, Spell, &[Fx::Hot { heal: 6, secs: 12.0 }], "Heal steadily for 12s."),
     ab("covering", "Covering", Priest, 8, 18, 20.0, 0.0, 0.0, Myself, Spell, &[Fx::Shield { amount: 60, secs: 15.0 }], "A shield that absorbs 60 damage."),
-    ab("intercession", "Intercession", Priest, 10, 28, 15.0, 2.0, 400.0, Party, Spell, &[Fx::Heal(45)], "Heal yourself and your party (2s cast)."),
+    ab("intercession", "Intercession", Priest, 10, 28, 15.0, 2.0, 400.0, Party, Spell, &[Fx::Heal(45), Fx::Raise(35)], "Heal yourself and your party, and call the fallen among them back to their feet (2s cast)."),
     ab("rebuke", "Rebuke", Priest, 12, 16, 20.0, 0.0, 200.0, Enemy, Spell, &[Fx::Stun(4.0)], "Silence a foe in awe: stunned 4s."),
     ab("benediction", "Benediction", Priest, 14, 30, 60.0, 0.0, 400.0, Party, Spell, &[Fx::Guard { pct: 25, secs: 12.0 }, Fx::Hot { heal: 5, secs: 12.0 }], "Party takes 25% less damage and mends for 12s."),
     // ── Mage (mana) ──

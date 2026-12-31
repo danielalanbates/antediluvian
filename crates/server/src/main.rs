@@ -527,7 +527,7 @@ fn handle_client_msg(
             // Load or create the character via the account id (the
             // protocol's historical `apple_id` field; any opaque string).
             let mut newborn = false;
-            let mut sheet = match db.load_by_apple_id(&apple_id) {
+            let sheet = match db.load_by_apple_id(&apple_id) {
                 Ok(Some(mut s)) => {
                     // Characters saved before the look field keep their old
                     // skin and hair picks; a stored look is re-clamped in case

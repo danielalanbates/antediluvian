@@ -116,7 +116,7 @@ pub fn update_atmosphere(
 
     let day_factor = (angle.sin()).max(0.0);
     // Sky IBL (lighting.rs) now provides the fill; this is only a floor.
-    ambient.brightness = 40.0 + 90.0 * day_factor;
+    ambient.brightness = 100.0 + 30.0 * day_factor;
     ambient.color = mood.ambient_color;
 
     // Cave interiors (C09): darken ambient + tighten fog inside a pocket.

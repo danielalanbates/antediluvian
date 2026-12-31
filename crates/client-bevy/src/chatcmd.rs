@@ -9,6 +9,8 @@
 
 use antediluvia_protocol::{Class, ClientMsg};
 
+use crate::gesture::Aside;
+
 /// Local feedback lines start with this. The chat tabs show them on every
 /// tab, so a mistyped command on the Trade tab still says what went wrong.
 pub const LOCAL: &str = "> ";
@@ -20,14 +22,19 @@ pub struct Outcome {
     pub send: Vec<ClientMsg>,
     /// Text to print in the chat log only (may hold several lines).
     pub local: Option<String>,
+    /// A job for the client itself (follow, inspect, time played).
+    pub aside: Option<Aside>,
 }
 
 impl Outcome {
     fn send(m: ClientMsg) -> Self {
-        Outcome { send: vec![m], local: None }
+        Outcome { send: vec![m], ..Default::default() }
     }
     fn local(s: impl Into<String>) -> Self {
-        Outcome { send: Vec::new(), local: Some(s.into()) }
+        Outcome { local: Some(s.into()), ..Default::default() }
+    }
+    fn aside(a: Aside) -> Self {
+        Outcome { aside: Some(a), ..Default::default() }
     }
     fn usage(u: &str) -> Self {
         Outcome::local(format!("Usage - {u}"))
@@ -103,6 +110,17 @@ pub fn parse(text: &str) -> Outcome {
             M::Emote { emote, target }
         }
         "/e" | "/emote" => return Outcome::usage("/e EMOTE [NAME]"),
+        "/sit" | "/rest" => M::Emote { emote: "sit".into(), target: None },
+        "/roll" | "/dice" | "/random" => match if has { rest.rsplit('-').next().and_then(|n| n.trim().parse::<u32>().ok()) } else { Some(100) } {
+            Some(max) if (2..=10_000).contains(&max) => M::Dice { max },
+            _ => return Outcome::usage("/roll [MAX], from 2 to 10000"),
+        },
+        "/assist" if has => M::Assist { player: s(rest) },
+        "/assist" => return Outcome::usage("/assist NAME"),
+        "/inspect" | "/look" if has => return Outcome::aside(Aside::Inspect(s(rest))),
+        "/inspect" | "/look" => return Outcome::usage("/inspect NAME"),
+        "/follow" => return Outcome::aside(Aside::Follow(has.then(|| s(rest)))),
+        "/played" => return Outcome::aside(Aside::Played),
         "/who" => M::Who { filter: has.then(|| s(rest)) },
         "/friend" if has => M::FriendAdd { player: s(rest) },
         "/unfriend" if has => M::FriendRemove { player: s(rest) },
@@ -297,6 +315,14 @@ mod tests {
         assert!(matches!(one("/ahbuy #12"), ClientMsg::AuctionBuy { id: 12 }));
         assert!(matches!(one("/trade wts ore"), ClientMsg::ChannelSay { channel, text } if channel == "trade" && text == "wts ore"));
         assert!(matches!(one("/e wave Bob"), ClientMsg::Emote { emote, target: Some(t) } if emote == "wave" && t == "Bob"));
+        assert!(matches!(one("/sit"), ClientMsg::Emote { emote, .. } if emote == "sit"));
+        assert!(matches!(one("/roll"), ClientMsg::Dice { max: 100 }));
+        assert!(matches!(one("/roll 1-20"), ClientMsg::Dice { max: 20 }));
+        assert!(parse("/roll 1").send.is_empty());
+        assert!(matches!(one("/assist Bob"), ClientMsg::Assist { player } if player == "Bob"));
+        assert_eq!(parse("/follow Bob").aside, Some(Aside::Follow(Some("Bob".into()))));
+        assert_eq!(parse("/follow").aside, Some(Aside::Follow(None)));
+        assert_eq!(parse("/played").aside, Some(Aside::Played));
         assert!(matches!(one("/who"), ClientMsg::Who { filter: None }));
         assert!(matches!(one("/who mage"), ClientMsg::Who { filter: Some(f) } if f == "mage"));
         assert!(matches!(one("/bg"), ClientMsg::BgQueue));

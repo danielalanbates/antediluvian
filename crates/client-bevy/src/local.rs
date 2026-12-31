@@ -361,10 +361,34 @@ fn apply(
         }
         ClientMsg::Emote { emote, target } => {
             let name = world.player_sheet(a, me).map(|s| s.name).unwrap_or_else(|| "You".into());
+            if emote == "sit" {
+                if let Err(why) = world.sit(a, me) {
+                    notice(why);
+                    return false;
+                }
+            }
             match antediluvia_sim::social::emote_text(&emote, &name, target.as_deref()) {
                 Some(text) => send(ServerMsg::Emote { from: name, emote, text }),
                 None => notice(format!("Unknown emote: {emote}")),
             }
+            false
+        }
+        ClientMsg::Dice { max } => {
+            let max = max.clamp(2, 10_000);
+            let name = world.player_sheet(a, me).map(|s| s.name).unwrap_or_else(|| "You".into());
+            let text = format!("{name} throws {} (1 to {max}).", world.dice(max));
+            send(ServerMsg::Emote { from: name, emote: "dice".into(), text });
+            false
+        }
+        ClientMsg::Inspect { player } => {
+            match world.inspect(a, me).filter(|w| w.name.eq_ignore_ascii_case(player.trim())) {
+                Some(w) => send(ServerMsg::Inspect { who: Box::new(w) }),
+                None => notice(format!("{} is not here.", player.trim())),
+            }
+            false
+        }
+        ClientMsg::Assist { .. } => {
+            notice("Nobody is here to help but you.".into());
             false
         }
         // B10: a battleground needs other players and a server.
