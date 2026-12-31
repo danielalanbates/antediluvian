@@ -94,6 +94,20 @@ DISHES = {
 }
 
 # name, species word to look for in the bestiary, relic id, relic kind
+# The dungeons' bosses leave these, two each (crates/sim/src/dungeons.rs).
+# relic id, relic kind, level
+HALL_RELICS = {
+    "eden": [("shemvets_flensing_hook", "blade", 12), ("cloak_of_many_skins", "back", 12), ("choir_scale_leggings", "legs", 13),
+             ("band_of_the_hundredth_voice", "finger", 13), ("whisperwood_crook", "staff", 14), ("crown_of_the_first_whisper", "head", 14)],
+    "hermon": [("chainwardens_grips", "hands", 24), ("baraqs_broken_link", "wrist", 24), ("vaultstone_cuirass", "chest", 25),
+               ("keystone_pendant", "neck", 25), ("oathbreakers_edge", "blade", 26), ("mantle_of_two_hundred", "back", 26)],
+    "nephilim": [("gibbors_grave_boots", "feet", 36), ("shroudpin_of_the_unburied", "neck", 36), ("matrons_marrow_ladle", "staff", 37),
+                 ("apron_of_cured_hide", "chest", 37), ("star_begotten_axe", "blade", 38), ("helm_of_the_first_slain", "head", 38)],
+    "enoch": [("overseers_tally_ring", "finger", 48), ("irads_iron_gauntlets", "hands", 48), ("bellowhide_treads", "feet", 49),
+              ("breath_of_the_furnace", "staff", 49), ("the_necessary_blade", "blade", 50), ("masterwork_heartplate", "chest", 50)],
+    "flood": [("archivists_long_sleeves", "wrist", 60), ("methuels_last_index", "neck", 60), ("inktide_greaves", "legs", 60),
+              ("a_name_written_twice", "finger", 60), ("rahavs_swallowed_verse", "staff", 60), ("robe_of_running_ink", "chest", 60)],
+}
 RARES = {
     "eden": [
         ("Old Thornhide", "razor_boar", "thornhide_tusk_ring", "finger"),
@@ -242,6 +256,8 @@ def main():
     rares = []
     for t, act in enumerate(ACTS):
         lo, hi = BAND[act]
+        for relic, kind, level in HALL_RELICS[act]:
+            item(relic, "gear", kind, [120, 240, 360, 480, 600][t], act, level=level, tier=4, gear=kind)
         for i, (name, word, relic, kind) in enumerate(RARES[act]):
             pool = sorted({m["tag"] for m in mobs if m["act"] == act and word in m["tag"]})
             assert pool, (act, word)

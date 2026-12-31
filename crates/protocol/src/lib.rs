@@ -538,6 +538,10 @@ pub enum ClientMsg {
     LootChoice { id: u32, choice: u8 },
     /// Wear an earned title (empty: none).
     SetTitle { title: String },
+    /// Step through the door of a dungeon you are standing at.
+    DungeonEnter { id: String },
+    /// Walk back out of the dungeon you are in.
+    DungeonLeave,
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -632,6 +636,13 @@ pub enum ServerMsg {
     LootRoll { id: u32, item: String, secs: u32 },
     /// News worth a banner (an Omen has risen, or fallen).
     Announce { text: String },
+    /// The dungeon hall you are now in (`None`: back on the map), and which
+    /// of its bosses are down, as bits. Positions inside are relative to the
+    /// hall's middle.
+    Instance { dungeon: Option<String>, bosses: u8 },
+    /// A circle on the floor of your hall: 0 get out of it before `secs` are
+    /// up, 1 get into it, 2 burning for `secs`.
+    Telegraph { x: f32, y: f32, r: f32, secs: f32, kind: u8 },
 }
 
 // ── beta-server-track payload types ─────────────────────────────────────────

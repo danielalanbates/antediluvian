@@ -5,6 +5,7 @@ pub mod aoi;
 pub mod caves;
 pub mod crafts;
 pub mod deeds;
+pub mod dungeons;
 pub mod economy;
 pub mod gear;
 pub mod mobs;

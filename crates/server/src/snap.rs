@@ -140,7 +140,8 @@ impl ZoneView {
             }
             for id in zone.grid.cell_entities(cell) {
                 let Some(e) = zone.entities.get(id) else { continue };
-                let d = Dyn::new(e.pos.x, e.pos.y, e.rot, e.health, e.max_health);
+                let at = antediluvia_sim::dungeons::local(e.pos);
+                let d = Dyn::new(at.x, at.y, e.rot, e.health, e.max_health);
                 let mh = meta_hash(e);
                 let si = match by_id.get(id) {
                     Some(si) => *si,

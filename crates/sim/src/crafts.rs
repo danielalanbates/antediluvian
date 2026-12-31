@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn the_book_is_whole() {
-        assert_eq!(items().len(), 274);
+        assert_eq!(items().len(), 304);
         assert_eq!(recipes().len(), 175);
         assert_eq!(rares().len(), 40);
         for i in items() {
@@ -660,7 +660,9 @@ mod tests {
                 let d = item_def(i.id).expect("gear resolves");
                 assert!(d.melee + d.spell + d.hp > 0);
                 let (lo, hi) = crate::mobs::act_band(i.act.unwrap());
-                assert!((lo..=hi).contains(&d.level), "{}", i.id);
+                // What a dungeon leaves is a little beyond its act.
+                let over = if crate::dungeons::DUNGEONS.iter().any(|d| d.bosses.iter().any(|b| b.relics.contains(&i.id))) { 2 } else { 0 };
+                assert!((lo..=hi + over).contains(&d.level), "{}", i.id);
             }
         }
         for r in recipes() {

@@ -48,7 +48,8 @@ pub fn budget(kind: &str, level: u32, tier: u8) -> (&'static str, i32, i32, i32)
     let m = match tier {
         0 | 1 => 1.0,
         2 => 1.15,
-        _ => 1.3, // masterwork and relics (v0.13)
+        3 => 1.3, // masterwork and relics (v0.13)
+        _ => 1.45, // what dungeon bosses leave
     };
     let r = |x: f32| (x * m).round() as i32;
     match kind {

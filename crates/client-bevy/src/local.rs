@@ -114,6 +114,8 @@ pub fn start_local(
                             }
                         }
                         SimEvent::LootRoll { id, item, secs, .. } => send(ServerMsg::LootRoll { id, item, secs }),
+                        SimEvent::Telegraph { x, y, r, secs, kind, .. } => send(ServerMsg::Telegraph { x, y, r, secs, kind }),
+                        SimEvent::Instance { visit, .. } => send(antediluvia_sim::dungeons::instance_msg(visit)),
                         SimEvent::Combat { act: a, kind, src, dst } => {
                             send(ServerMsg::Event { act: a, kind, src, dst });
                         }
@@ -202,6 +204,8 @@ fn apply(
         ClientMsg::Equip { item } => { match world.equip(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Craft { recipe } => { match world.craft(a, me, &recipe) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::SetTitle { title } => { match world.set_title(a, me, &title) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::DungeonEnter { id } => { match world.dungeon_enter(a, me, &id) { Ok(t) | Err(t) => notice(t) }; false }
+        ClientMsg::DungeonLeave => { match world.dungeon_leave(a, me) { Ok(t) | Err(t) => notice(t) }; false }
         ClientMsg::LootChoice { id, choice } => {
             match world.loot_choice(a, me, id, antediluvia_sim::lootroll::Choice::from_wire(choice)) { Ok(t) | Err(t) => notice(t) };
             false

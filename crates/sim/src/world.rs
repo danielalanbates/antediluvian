@@ -554,6 +554,10 @@ pub struct CombatExt {
     pub tagger: Option<EntityId>,
     /// A named rare: the relic it may give up (see `crate::crafts`).
     pub relic: Option<&'static str>,
+    /// In a dungeon: the last spot that was inside its walls.
+    pub held: Vec2,
+    /// The hall this player was last told it is in.
+    pub visit: Option<crate::dungeons::Visit>,
 }
 
 /// Chance a melee blow misses (player or mob), when `World::rolls` is on.
@@ -656,11 +660,12 @@ pub struct Entity {
 
 impl Entity {
     pub fn to_state(&self) -> EntityState {
+        let at = crate::dungeons::local(self.pos);
         EntityState {
             id: self.id,
             kind: self.kind,
-            x: self.pos.x,
-            y: self.pos.y,
+            x: at.x,
+            y: at.y,
             rot: self.rot,
             health: self.health,
             max_health: self.max_health,
@@ -715,6 +720,10 @@ pub struct Zone {
     pub omen: Option<crate::omens::Rising>,
     /// Party loot being rolled for (`crate::lootroll`).
     pub rolls: Vec<crate::lootroll::Open>,
+    /// Dungeon halls open in this act (`crate::dungeons`).
+    pub halls: Vec<crate::dungeons::Live>,
+    /// Blows landed by the ground itself: (who, how hard, whose doing).
+    pub blasts: Vec<(EntityId, i32, EntityId)>,
 }
 
 impl Zone {
@@ -819,10 +828,10 @@ pub struct World {
     /// Dev override of the day clock (C14); None = wall clock.
     pub time_override: Option<f32>,
     pub zones: HashMap<Act, Zone>,
-    next_id: EntityId,
+    pub(crate) next_id: EntityId,
     rng: Rng,
     /// Party id by owner conn id (P1) — ephemeral shared-credit groups.
-    party_of: HashMap<u64, u64>,
+    pub(crate) party_of: HashMap<u64, u64>,
     /// Random combat rolls (crits, misses). Off by default so tests stay
     /// exact; the server and the solo driver turn it on.
     pub rolls: bool,
@@ -856,6 +865,10 @@ pub enum SimEvent {
     Announce { act: Option<Act>, text: String },
     /// A party member is asked to roll for a drop; `secs` 0 closes it.
     LootRoll { owner: u64, id: u32, item: String, secs: u32 },
+    /// A circle on a dungeon's floor (hall coordinates; see `dungeons`).
+    Telegraph { owner: u64, x: f32, y: f32, r: f32, secs: f32, kind: u8 },
+    /// A player went into a hall, came out, or a boss in it fell.
+    Instance { owner: u64, visit: Option<crate::dungeons::Visit> },
 }
 
 impl World {
@@ -881,6 +894,8 @@ impl World {
                 respawns: Vec::new(),
                 omen: None,
                 rolls: Vec::new(),
+                halls: Vec::new(),
+                blasts: Vec::new(),
             };
             w.populate_zone(&mut zone);
             w.zones.insert(act, zone);
@@ -1194,6 +1209,7 @@ impl World {
             if let Some(z) = self.zones.get_mut(&act) {
                 crate::omens::tick(z, &mut self.next_id, &mut events);
                 crate::lootroll::tick(z, &mut self.rng, &mut events);
+                crate::dungeons::tick(z, &mut self.next_id, &mut self.rng, &mut events);
                 crate::deeds::tick(z, &mut events);
             }
         }
@@ -1302,7 +1318,8 @@ impl World {
 
         // (target_id, damage, attacker_owner_entity_if_player_source)
         // (target, damage, credited player attacker, HIT_* kind, visible source)
-        let mut damage: Vec<(EntityId, i32, Option<EntityId>, u8, EntityId)> = Vec::new();
+        let mut damage: Vec<(EntityId, i32, Option<EntityId>, u8, EntityId)> =
+            zone.blasts.drain(..).map(|(who, n, src)| (who, n, None, HIT_SPELL, src)).collect();
         // Ability effects on (possibly other) entities, applied after the loop.
         let mut aura_q: Vec<(EntityId, Aura)> = Vec::new();
         let mut heal_q: Vec<(EntityId, i32, EntityId)> = Vec::new();
@@ -1358,6 +1375,17 @@ impl World {
                         if e.dead_timer <= 0.0 {
                             let home = e.sheet.as_ref().and_then(|s| s.home_act);
                             e.health = e.max_health;
+                            // Fallen in a dungeon: up again at its threshold.
+                            if let Some(h) = crate::dungeons::hall_at(&zone.halls, e.pos) {
+                                e.pos = h.threshold();
+                                e.cx.held = e.pos;
+                                e.combat_timer = 0.0;
+                                if let Some(o) = e.owner {
+                                    events.push(SimEvent::Vitals { owner: o });
+                                    events.push(SimEvent::Info { owner: o, text: format!("You wake at the threshold of {}.", h.def.name) });
+                                }
+                                continue;
+                            }
                             e.pos = entry;
                             if let Some(o) = e.owner {
                                 // If home is in another act, main.rs migrates
@@ -1393,7 +1421,9 @@ impl World {
                             1.0
                         };
                         e.pos += dir * (e.speed * fatigue_penalty * mount_mult * st.speed) * DT;
-                        e.pos = e.pos.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                        if crate::dungeons::slot_of(e.pos).is_none() {
+                            e.pos = e.pos.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
+                        }
                         e.rot = dir.y.atan2(dir.x);
                     }
                     // World-PvP capital zones (C16): standing in an ENEMY
@@ -1899,9 +1929,12 @@ impl World {
                     let nearest = taunter.or(provoker).or_else(|| nearest_of(&hunted, e.pos));
                     // Static quest objects (speed 0) never leash or evade.
                     let mobile = e.speed > 0.0;
-                    let leashed = mobile && e.pos.distance(e.origin) > LEASH_RANGE;
+                    let hall = crate::dungeons::hall_at(&zone.halls, e.pos);
+                    let leashed = mobile && hall.map_or_else(|| e.pos.distance(e.origin) > LEASH_RANGE, |h| h.strayed(e));
+                    // Walls hide you until you have been noticed.
+                    let sees = |p: Vec2| hall.is_none_or(|h| h.sees(epos, p));
                     let was_chasing = e.state == AiState::Chase;
-                    let engage = nearest.filter(|(_, _, d)| taunted || *d <= e.aggro_range);
+                    let engage = nearest.filter(|(_, p, d)| taunted || (*d <= e.aggro_range && sees(*p)));
                     match engage {
                         // Lost the target (it died, outran us or stepped
                         // into a sanctuary) or ran too far from home: evade.
@@ -1922,7 +1955,8 @@ impl World {
                             let ranged = e.tag.as_deref().is_some_and(caster_tag);
                             let reach_d = if ranged { CASTER_RANGE } else { ENEMY_MELEE_RANGE };
                             let to = ppos - e.pos;
-                            if dist > reach_d {
+                            if dist > reach_d || !sees(ppos) {
+                                let to = hall.map_or(to, |h| h.toward(e.pos, ppos) - e.pos);
                                 let dir = to.normalize_or_zero();
                                 e.pos += dir * e.speed * CHASE_SPEED_MULT * move_mult * DT;
                                 e.rot = dir.y.atan2(dir.x);
@@ -2032,6 +2066,12 @@ impl World {
             if !mover || e.health <= 0 || e.state == AiState::Return {
                 continue;
             }
+            if let Some(h) = crate::dungeons::hall_at(&zone.halls, e.pos) {
+                let from = if crate::dungeons::slot_of(e.cx.held).is_some() { e.cx.held } else { e.pos };
+                e.pos = h.hold(from, e.pos);
+                e.cx.held = e.pos;
+                continue;
+            }
             let out = crate::buildings::push_out(act, e.pos, BODY_RADIUS);
             if out != e.pos {
                 e.pos = out.clamp(Vec2::splat(-WORLD_BOUNDS), Vec2::splat(WORLD_BOUNDS));
@@ -2081,6 +2121,11 @@ impl World {
             }
             if matches!(aura.kind, AuraKind::Stun | AuraKind::Root) && cc_immune(t) {
                 continue;
+            }
+            // A dungeon boss shakes off a stun quickly.
+            let mut aura = aura;
+            if aura.kind == AuraKind::Stun && t.tag.as_deref().is_some_and(|k| crate::dungeons::boss(k).is_some()) {
+                aura.left = aura.left.min(1.5);
             }
             // Destructible objects have no will to bend.
             if aura.kind == AuraKind::Taunt && t.damage == 0 {
@@ -2369,10 +2414,14 @@ impl World {
                 continue;
             }
             let boss = is_boss(&gone);
-            let nid = self_next_id(&mut next_id);
-            let (d0, d1) = if boss { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
-            let delay = rng.range(d0, d1);
-            zone.queue_respawn(&gone, nid, delay);
+            let hall_boss = etag.as_deref().and_then(crate::dungeons::boss);
+            // What falls in a dungeon stays down until the hall is new.
+            if crate::dungeons::slot_of(gone.pos).is_none() {
+                let nid = self_next_id(&mut next_id);
+                let (d0, d1) = if boss { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
+                let delay = rng.range(d0, d1);
+                zone.queue_respawn(&gone, nid, delay);
+            }
             let (reward_item, xp) = match kind {
                 EntityKind::Enemy => {
                     let tag = etag.as_deref().unwrap_or("serpent");
@@ -2389,6 +2438,8 @@ impl World {
                     } else if let Some(res) = tag.strip_suffix("_dweller") {
                         // Cave mini-boss (C09): guaranteed crafting-rare drop.
                         (res.to_string(), xp_value)
+                    } else if hall_boss.is_some() {
+                        (crate::dungeons::boss_material(act).to_string(), xp_value)
                     } else if tag.ends_with("_alpha") {
                         // The act boss drops a rare.
                         ("thick_hide".to_string(), xp_value)
@@ -2415,6 +2466,8 @@ impl World {
             let gear_drop = if kind == EntityKind::Enemy {
                 let (r1, r2) = (rng.range(0.0, 1.0), rng.range(0.0, 1.0));
                 let relic = gone.cx.relic.filter(|_| r1 < crate::crafts::RELIC_CHANCE);
+                // A dungeon boss always leaves one of its two.
+                let relic = relic.or(hall_boss.map(|b| b.relics[usize::from(r2 >= 0.5)]));
                 relic.or_else(|| {
                     // A named rare without its relic leaves a rare piece.
                     let r1 = if gone.cx.relic.is_some() { 0.0 } else { r1 };
@@ -3140,6 +3193,9 @@ impl World {
             e.mounted = false;
             return Ok("You dismount.".into());
         }
+        if crate::dungeons::slot_of(e.pos).is_some() {
+            return Err("There is no room to ride in here.".into());
+        }
         let s = e.sheet.as_ref().ok_or("no sheet")?;
         let species = active_mount(s).map(str::to_string);
         let has_horn = s.inventory.iter().any(|i| i == "dire_wolf_horn");
@@ -3528,6 +3584,14 @@ impl World {
 
     pub fn dev_teleport(&mut self, act: Act, id: EntityId, x: f32, y: f32) -> String {
         let b = antediluvia_protocol::WORLD_BOUNDS - 10.0;
+        // Inside a dungeon, coordinates are the hall's own.
+        if let Some(z) = self.zones.get_mut(&act) {
+            if let Some(at) = z.entities.get(&id).and_then(|e| crate::dungeons::hall_at(&z.halls, e.pos)).map(|h| h.at(Vec2::new(x, y))) {
+                let e = z.entities.get_mut(&id).unwrap();
+                (e.pos, e.cx.held) = (at, at);
+                return format!("[dev] teleported to {x:.0} {y:.0} in the hall");
+            }
+        }
         let found = match self.entity_mut(act, id) {
             Some(e) => {
                 e.pos = Vec2::new(x.clamp(-b, b), y.clamp(-b, b));
@@ -3722,8 +3786,9 @@ impl World {
     pub fn player_sheet(&self, act: Act, id: EntityId) -> Option<CharacterSheet> {
         let e = self.zones.get(&act)?.entities.get(&id)?;
         let mut s = e.sheet.clone()?;
-        s.x = e.pos.x;
-        s.y = e.pos.y;
+        let at = crate::dungeons::saved_at(&self.zones[&act].halls, act, e.pos);
+        s.x = at.x;
+        s.y = at.y;
         s.act = act;
         s.health = e.health;
         Some(s)

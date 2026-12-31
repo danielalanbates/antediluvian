@@ -49,7 +49,7 @@ pub struct Deed {
 }
 
 /// Pages of the Deeds window, in order.
-pub const PAGES: [&str; 6] = ["Journey", "Battle", "Rare hunts", "Crafts", "Gathering", "Fellowship"];
+pub const PAGES: [&str; 7] = ["Journey", "Battle", "Dungeons", "Rare hunts", "Crafts", "Gathering", "Fellowship"];
 
 pub fn deeds() -> &'static [Deed] {
     static D: OnceLock<Vec<Deed>> = OnceLock::new();
@@ -197,6 +197,23 @@ fn build() -> Vec<Deed> {
     }
     for (n, name, title) in [(10, "Better Together", None), (250, "Sworn Company", Some("the Steadfast")), (2500, "One Heart, Many Hands", None)] {
         add(format!("shared_{n}"), name, format!("Share {n} kills with a party."), "Fellowship", Tally("shared_kills"), n, 5 + n / 100, title);
+    }
+    for (d, (first, title, often)) in crate::dungeons::DUNGEONS.iter().zip([
+        ("The Fountain Runs Right", Some("Serpent-Bane"), "Groundskeeper"),
+        ("A Promise Broken", Some("the Unsworn"), "Two Hundred and One"),
+        ("Dug Deep Enough", Some("the Barrow-Wight"), "Regular Mourner"),
+        ("The Last Shift", Some("Forgebreaker"), "Union Business"),
+        ("Overdue", Some("the Well-Read"), "Library Card"),
+    ]) {
+        let key: &'static str = Box::leak(format!("hall_{}", d.id).into_boxed_str());
+        add(format!("hall_{}", d.id), first, format!("Bring down all three bosses of {}.", d.name), "Dungeons", Tally(key), 1, 15, title);
+        add(format!("hall_{}_10", d.id), often, format!("Clear {} ten times.", d.name), "Dungeons", Tally(key), 10, 25, None);
+    }
+    for (n, name, title) in [(1, "Mind the Circle", None), (15, "Every Last Door", None), (60, "Hall After Hall", None), (200, "They Know Your Step", Some("Hallwalker"))] {
+        add(format!("hall_bosses_{n}"), name, format!("Bring down {n} dungeon bosses."), "Dungeons", Tally("hall_bosses"), n, 5 + n / 5, title);
+    }
+    for (n, name, title) in [(1, "Nobody Left Behind", None), (10, "Not a Scratch That Mattered", Some("the Unbroken"))] {
+        add(format!("hall_unbroken_{n}"), name, format!("Clear {n} dungeons without anyone falling."), "Dungeons", Tally("halls_unbroken"), n, 15 + n, title);
     }
     for (n, name) in [(1, "Good Medicine"), (100, "The Table Is Set")] {
         add(format!("consumed_{n}"), name, format!("Eat or drink {n} crafted meals and draughts."), "Fellowship", Tally("consumed"), n, 5, None);

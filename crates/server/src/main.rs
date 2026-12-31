@@ -916,6 +916,18 @@ fn handle_client_msg(
             }
             send_stats(world, conns, id);
         }
+        ClientMsg::DungeonEnter { id: which } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.dungeon_enter(act, ent, &which) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+        }
+        ClientMsg::DungeonLeave => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.dungeon_leave(act, ent) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+        }
         ClientMsg::GuildCreate { name } => {
             let gname = name.trim().to_string();
             let Some((act, ent)) = conn_entity(conns, id) else { return };
@@ -1595,7 +1607,7 @@ fn dispatch_events(
             SimEvent::CastStart { owner, .. } => *owner,
             SimEvent::AbilityUsed { owner, .. } => *owner,
             SimEvent::Vitals { owner } => *owner,
-            SimEvent::LootRoll { owner, .. } => *owner,
+            SimEvent::LootRoll { owner, .. } | SimEvent::Telegraph { owner, .. } | SimEvent::Instance { owner, .. } => *owner,
             SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),
         };
         let Some(c) = conns.get(&owner) else { continue };
@@ -1624,6 +1636,14 @@ fn dispatch_events(
             SimEvent::Vitals { .. } => {} // just the refreshed stat block below
             SimEvent::LootRoll { id, item, secs, .. } => {
                 c.send(ServerMsg::LootRoll { id, item, secs });
+                continue;
+            }
+            SimEvent::Telegraph { x, y, r, secs, kind, .. } => {
+                c.send(ServerMsg::Telegraph { x, y, r, secs, kind });
+                continue;
+            }
+            SimEvent::Instance { visit, .. } => {
+                c.send(antediluvia_sim::dungeons::instance_msg(visit));
                 continue;
             }
             SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),

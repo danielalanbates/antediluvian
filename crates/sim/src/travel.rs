@@ -392,11 +392,19 @@ impl World {
     /// While dead: rise now at the nearest graveyard at half health rather
     /// than waiting for the automatic inn/home respawn.
     pub fn release_spirit(&mut self, act: Act, id: EntityId) -> Result<String, String> {
-        let e = self.zones.get_mut(&act).and_then(|z| z.entities.get_mut(&id)).ok_or("no such player")?;
+        let z = self.zones.get_mut(&act).ok_or("no such player")?;
+        let e = z.entities.get_mut(&id).ok_or("no such player")?;
         if e.health > 0 {
             return Err("You are not dead.".into());
         }
-        let (name, pos) = nearest_graveyard(act, e.pos);
+        let (name, pos) = match crate::dungeons::hall_at(&z.halls, e.pos) {
+            Some(h) => ("the threshold".to_string(), h.threshold()),
+            None => {
+                let (n, p) = nearest_graveyard(act, e.pos);
+                (n.to_string(), p)
+            }
+        };
+        e.cx.held = pos;
         e.pos = pos;
         e.origin = pos;
         e.health = (e.max_health / 2).max(1);
