@@ -108,6 +108,12 @@ pub fn start_local(
                             dirty = true;
                         }
                         SimEvent::Vitals { .. } => dirty = true,
+                        SimEvent::Announce { act: a, text } => {
+                            if a.is_none_or(|a| a == act) {
+                                send(ServerMsg::Announce { text });
+                            }
+                        }
+                        SimEvent::LootRoll { id, item, secs, .. } => send(ServerMsg::LootRoll { id, item, secs }),
                         SimEvent::Combat { act: a, kind, src, dst } => {
                             send(ServerMsg::Event { act: a, kind, src, dst });
                         }
@@ -195,6 +201,11 @@ fn apply(
         ClientMsg::UseItem { item } => { match world.use_item(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Equip { item } => { match world.equip(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Craft { recipe } => { match world.craft(a, me, &recipe) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::SetTitle { title } => { match world.set_title(a, me, &title) { Ok(t) | Err(t) => notice(t) }; true }
+        ClientMsg::LootChoice { id, choice } => {
+            match world.loot_choice(a, me, id, antediluvia_sim::lootroll::Choice::from_wire(choice)) { Ok(t) | Err(t) => notice(t) };
+            false
+        }
         ClientMsg::Buy { item } => { match world.buy(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Sell { item } => { match world.sell(a, me, &item) { Ok(t) | Err(t) => notice(t) }; true }
         ClientMsg::Mount => { match world.toggle_mount(a, me) { Ok(t) | Err(t) => notice(t) }; true }

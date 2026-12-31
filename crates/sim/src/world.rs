@@ -46,7 +46,7 @@ pub const INN_RADIUS: f32 = 220.0;
 /// Rested XP gained per second while at an inn, and its cap.
 const RESTED_PER_SEC: u32 = 20;
 const RESTED_CAP: u32 = 2000;
-const PROFESSION_CAP: u32 = 300;
+pub const PROFESSION_CAP: u32 = 300;
 
 // ─── Class abilities ─────────────────────────────────────────────────────────
 // The kits themselves are data in `crate::abilities`; this file only
@@ -358,7 +358,8 @@ pub const BOSS_RESPAWN_SECS: (f32, f32) = (600.0, 900.0);
 /// Is this mob a boss for respawn purposes (CL-17)?
 pub fn is_boss(e: &Entity) -> bool {
     e.kind == EntityKind::Enemy
-        && (e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
+        && (e.cx.relic.is_some()
+            || e.tag.as_deref().is_some_and(|t| t.ends_with("_alpha") || t.ends_with("_dweller"))
             || (e.name.is_some() && e.max_health >= 900))
 }
 
@@ -389,7 +390,7 @@ pub fn in_sanctuary(act: Act, p: Vec2) -> bool {
 /// Move a hostile spawn point radially out of any sanctuary it falls in
 /// (plus a small margin). Deterministic, so it never shifts the seeded
 /// layout of anything else.
-fn out_of_sanctuary(act: Act, mut p: Vec2) -> Vec2 {
+pub(crate) fn out_of_sanctuary(act: Act, mut p: Vec2) -> Vec2 {
     const MARGIN: f32 = 30.0;
     for (c, r) in sanctuaries(act) {
         if r > 0.0 && p.distance(c) < r + MARGIN {
@@ -449,7 +450,7 @@ pub const CONSUMABLES: &[&str] = &[
 ];
 
 pub fn item_def(id: &str) -> Option<&'static ItemDef> {
-    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def))
+    ITEMS.iter().find(|i| i.id == id).or_else(|| crate::gear::piece(id).map(|g| &g.def)).or_else(|| crate::crafts::item(id).and_then(|i| i.gear.as_ref()))
 }
 
 /// CL-18: a character's maximum health from first principles: 100, the
@@ -467,7 +468,7 @@ pub fn base_max_health(s: &CharacterSheet) -> i32 {
         .filter_map(|i| item_def(i))
         .map(|d| d.hp)
         .sum();
-    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + TALENT_TOUGHNESS_HP * tough as i32 + gear
+    100 + class_hp + 15 * (s.level.max(1) as i32 - 1) + TALENT_TOUGHNESS_HP * tough as i32 + gear + crate::crafts::set_bonus(s).2
 }
 
 /// Set a player's maximum health to `base_max_health` (current health
@@ -490,7 +491,8 @@ fn gear_bonus(sheet: &CharacterSheet) -> (i32, i32) {
             spell += d.spell;
         }
     }
-    (melee, spell)
+    let set = crate::crafts::set_bonus(sheet);
+    (melee + set.0, spell + set.1)
 }
 
 use crate::quests::{quest, quests_for, Objective, QUEST_CAP};
@@ -550,6 +552,8 @@ pub struct CombatExt {
     /// credit, loot) goes to the tagger and their party, not to whoever
     /// lands the last blow. Cleared when the mob evades.
     pub tagger: Option<EntityId>,
+    /// A named rare: the relic it may give up (see `crate::crafts`).
+    pub relic: Option<&'static str>,
 }
 
 /// Chance a melee blow misses (player or mob), when `World::rolls` is on.
@@ -707,6 +711,10 @@ pub struct Zone {
     /// Replacements waiting to come back at their home spot, as
     /// (due tick, entity). Not in `entities` or the grid until due.
     pub respawns: Vec<(u64, Entity)>,
+    /// The Omen walking this act, if one has risen (`crate::omens`).
+    pub omen: Option<crate::omens::Rising>,
+    /// Party loot being rolled for (`crate::lootroll`).
+    pub rolls: Vec<crate::lootroll::Open>,
 }
 
 impl Zone {
@@ -734,6 +742,14 @@ impl Zone {
                 i += 1;
             }
         }
+    }
+
+    pub(crate) fn insert(&mut self, id: EntityId, e: Entity) {
+        self.insert_entity(id, e);
+    }
+
+    pub(crate) fn remove(&mut self, id: &EntityId) -> Option<Entity> {
+        self.remove_entity(id)
     }
 
     /// Insert an entity, filing it in the AoI grid.
@@ -810,6 +826,8 @@ pub struct World {
     /// Random combat rolls (crits, misses). Off by default so tests stay
     /// exact; the server and the solo driver turn it on.
     pub rolls: bool,
+    /// Events raised between ticks (an elixir drunk), sent with the next.
+    pending: Vec<SimEvent>,
 }
 
 /// Something that happened this tick and needs to be reported outside the sim
@@ -834,6 +852,10 @@ pub enum SimEvent {
     CombatText { act: Act, src: EntityId, dst: EntityId, amount: i32, flags: u8, src_owner: Option<u64>, dst_owner: Option<u64> },
     /// The auras on `entity` changed (applied, refreshed or expired).
     AurasChanged { act: Act, entity: EntityId },
+    /// News for everyone in an act, or everyone everywhere (`act: None`).
+    Announce { act: Option<Act>, text: String },
+    /// A party member is asked to roll for a drop; `secs` 0 closes it.
+    LootRoll { owner: u64, id: u32, item: String, secs: u32 },
 }
 
 impl World {
@@ -847,6 +869,7 @@ impl World {
             gold_sunk: 0,
             time_override: None,
             rolls: false,
+            pending: Vec::new(),
         };
         for act in Act::ALL {
             let mut zone = Zone {
@@ -856,6 +879,8 @@ impl World {
                 entry: Vec2::ZERO,
                 grid: AoiGrid::new(),
                 respawns: Vec::new(),
+                omen: None,
+                rolls: Vec::new(),
             };
             w.populate_zone(&mut zone);
             w.zones.insert(act, zone);
@@ -1053,6 +1078,10 @@ impl World {
         boss.aggro_range = 300.0;
         zone.entities.insert(id, boss);
         crate::questgen::seed_camps(zone, &mut self.next_id); // beta-server-track hook (B05)
+        // v0.13: gathering nodes and named rares, laid out from their own
+        // random stream so nothing above moves.
+        crate::crafts::seed_nodes(zone, &mut self.next_id);
+        crate::crafts::seed_rares(zone, &mut self.next_id);
         // v0.12: camps, nodes and wildlife were laid out before the towns;
         // anything that landed inside a building moves to clear ground (and
         // keeps that spot as its home, so respawns land there too).
@@ -1158,10 +1187,15 @@ impl World {
     /// Advance every zone one tick. Returns per-tick events keyed by owner
     /// connection so the caller can notify the right players.
     pub fn step(&mut self) -> Vec<SimEvent> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.pending);
         let acts: Vec<Act> = self.zones.keys().copied().collect();
         for act in acts {
             self.step_zone(act, &mut events);
+            if let Some(z) = self.zones.get_mut(&act) {
+                crate::omens::tick(z, &mut self.next_id, &mut events);
+                crate::lootroll::tick(z, &mut self.rng, &mut events);
+                crate::deeds::tick(z, &mut events);
+            }
         }
         events
     }
@@ -2307,9 +2341,12 @@ impl World {
                 Some(t) if t.kind == EntityKind::Player => {
                     // World-PvP kill: victim respawns via dead_timer; killer
                     // gets a notice but no XP (no farming players for levels).
-                    if let Some(att) = attacker_ent.and_then(|a| zone.entities.get(&a)) {
+                    if let Some(att) = attacker_ent.and_then(|a| zone.entities.get_mut(&a)) {
                         if let Some(o) = att.owner {
                             events.push(SimEvent::Info { owner: o, text: "Honorable kill!".into() });
+                        }
+                        if let Some(s) = att.sheet.as_mut() {
+                            *s.tally.entry("honor_kills".into()).or_insert(0) += 1;
                         }
                     }
                     continue;
@@ -2323,8 +2360,17 @@ impl World {
             // boss stats), back at the dead one's home spot after a delay.
             // It used to appear at once at a random point anywhere in the
             // zone, which emptied every camp players cleared for good.
+            // An Omen does not come back until the next is due, and pays
+            // everyone who fought it in its own way.
+            if zone.omen.is_some_and(|o| o.id == target_id) {
+                zone.omen = None;
+                let roll = rng.range(0.0, 1.0);
+                crate::omens::reward(zone, &gone, roll, events);
+                continue;
+            }
+            let boss = is_boss(&gone);
             let nid = self_next_id(&mut next_id);
-            let (d0, d1) = if is_boss(&gone) { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
+            let (d0, d1) = if boss { BOSS_RESPAWN_SECS } else { RESPAWN_DELAY_SECS };
             let delay = rng.range(d0, d1);
             zone.queue_respawn(&gone, nid, delay);
             let (reward_item, xp) = match kind {
@@ -2352,7 +2398,9 @@ impl World {
                 }
                 EntityKind::Resource => {
                     let tag = etag.as_deref().unwrap_or("tree");
-                    if let Some(res) = tag.strip_prefix("ore_") {
+                    if let Some((item, _, _)) = crate::crafts::harvest(act, tag, 0, 1.0, 1.0) {
+                        (item.to_string(), 0)
+                    } else if let Some(res) = tag.strip_prefix("ore_") {
                         // Cave ore (C09).
                         (res.to_string(), 0)
                     } else {
@@ -2366,9 +2414,21 @@ impl World {
             // CP-08: gear - alphas and Dwellers always, other living foes now and then.
             let gear_drop = if kind == EntityKind::Enemy {
                 let (r1, r2) = (rng.range(0.0, 1.0), rng.range(0.0, 1.0));
-                crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+                let relic = gone.cx.relic.filter(|_| r1 < crate::crafts::RELIC_CHANCE);
+                relic.or_else(|| {
+                    // A named rare without its relic leaves a rare piece.
+                    let r1 = if gone.cx.relic.is_some() { 0.0 } else { r1 };
+                    crate::gear::kill_drop(act, etag.as_deref().unwrap_or(""), gone.speed > 0.0, r1, r2)
+                })
             } else {
                 None
+            };
+            // v0.13: hides, cloth, meat and essences for the crafts.
+            let (sr, hr) = ([rng.range(0.0, 1.0), rng.range(0.0, 1.0), rng.range(0.0, 1.0)], (rng.range(0.0, 1.0), rng.range(0.0, 1.0)));
+            let side = if kind == EntityKind::Enemy && gone.speed > 0.0 {
+                crate::crafts::side_drops(act, etag.as_deref().unwrap_or(""), boss, sr)
+            } else {
+                Vec::new()
             };
             // Award xp + loot. Party members (P1) within PARTY_SHARE_RANGE
             // of the killer split the XP evenly and all gain quest credit;
@@ -2424,6 +2484,15 @@ impl World {
             let purse = 2 + tier * 2;
             let n_credit = credited.len().max(1) as u32;
             let (coin_each, coin_rest) = (purse / n_credit, purse % n_credit);
+            // Two or more to share it: the piece is rolled for instead.
+            let gear_drop = match gear_drop {
+                Some(g) if credited.len() > 1 => {
+                    crate::lootroll::open(zone, g, &credited, events);
+                    None
+                }
+                g => g,
+            };
+            let shared = credited.len() > 1;
             for (owner_ent, is_killer) in recipients {
                 let is_looter = Some(owner_ent) == looter;
                 if let Some(p) = zone.entities.get_mut(&owner_ent) {
@@ -2442,6 +2511,20 @@ impl World {
                             });
                         }
                         if let Some(s) = p.sheet.as_mut() {
+                            if kind == EntityKind::Enemy {
+                                let mut up = |k: String| *s.tally.entry(k).or_insert(0) += 1;
+                                up("kills".into());
+                                up(format!("kills_{}", act.as_str()));
+                                if shared {
+                                    up("shared_kills".into());
+                                }
+                                if boss {
+                                    up("bosses".into());
+                                }
+                                if let Some(r) = gone.cx.relic {
+                                    up(crate::deeds::rare_key(r));
+                                }
+                            }
                             match kind {
                                 // Enemy kills pay coin to everyone credited
                                 // (split) and rep to the tagger.
@@ -2474,8 +2557,8 @@ impl World {
                                 }
                                 // Harvesting levels the matching profession.
                                 EntityKind::Resource if is_killer => {
-                                    let is_ore = etag.as_deref().is_some_and(|t| t.starts_with("ore_"));
-                                    let prof = if reward_item == "stone" || is_ore { "mining" } else { "woodcutting" };
+                                    let prof = crate::crafts::node_skill(etag.as_deref().unwrap_or("tree"));
+                                    *s.tally.entry("harvests".into()).or_insert(0) += 1;
                                     let skill = s.professions.entry(prof.to_string()).or_insert(0);
                                     if *skill < PROFESSION_CAP {
                                         *skill += 1;
@@ -2549,8 +2632,25 @@ impl World {
                             // The drop goes to this kill's looter.
                             if is_looter {
                                 // Cave ore nodes yield double (C09).
-                                let yield_n = if kind == EntityKind::Resource
+                                let mut yield_n = if kind == EntityKind::Resource
                                     && etag.as_deref().is_some_and(|t| t.starts_with("ore_")) { 2 } else { 1 };
+                                let mut reward_item = reward_item.clone();
+                                let mut extras: Vec<&'static str> = Vec::new();
+                                if kind == EntityKind::Resource {
+                                    let tag = etag.as_deref().unwrap_or("tree");
+                                    let skill = crate::crafts::skill_of(s, crate::crafts::node_skill(tag));
+                                    if let Some((item, n, find)) = crate::crafts::harvest(act, tag, skill, hr.0, hr.1) {
+                                        (reward_item, yield_n) = (item.to_string(), n);
+                                        extras.extend(find);
+                                    }
+                                }
+                                for (item, teaches) in &side {
+                                    if let Some(t) = teaches {
+                                        let v = s.professions.entry(t.to_string()).or_insert(0);
+                                        *v = (*v + 1).min(PROFESSION_CAP);
+                                    }
+                                    extras.push(item);
+                                }
                                 let mut got = 0;
                                 for _ in 0..yield_n {
                                     if s.inventory.len() < inv_cap(s) {
@@ -2564,7 +2664,7 @@ impl World {
                                 } else {
                                     events.push(SimEvent::Info { owner: o, text: bags_full_text(&reward_item) });
                                 }
-                                if let Some(g) = gear_drop {
+                                for g in extras.into_iter().chain(gear_drop) {
                                     if s.inventory.len() < inv_cap(s) {
                                         s.inventory.push(g.to_string());
                                         events.push(SimEvent::Loot { owner: o, item: g.to_string() });
@@ -2694,6 +2794,9 @@ impl World {
 
     /// Craft a recipe: checks profession skill, consumes inputs, adds output.
     pub fn craft(&mut self, act: Act, id: EntityId, recipe: &str) -> Result<String, String> {
+        if let Some(r) = crate::crafts::recipe(recipe) {
+            return crate::crafts::craft(self.sheet_mut(act, id).ok_or("no sheet")?, r);
+        }
         let r = RECIPES.iter().find(|r| r.id == recipe).ok_or("Unknown recipe.")?;
         let s = self.sheet_mut(act, id).ok_or("no sheet")?;
         if let Some((prof, min)) = r.needs {
@@ -2715,7 +2818,13 @@ impl World {
             }
         }
         s.inventory.push(r.output.to_string());
-        Ok(format!("You craft a {}.", r.output))
+        *s.tally.entry("crafted".into()).or_insert(0) += 1;
+        Ok(format!("You craft a {}.", crate::questgen::pretty(r.output)))
+    }
+
+    /// Wear an earned title (`ClientMsg::SetTitle`; empty for none).
+    pub fn set_title(&mut self, act: Act, id: EntityId, title: &str) -> Result<String, String> {
+        crate::deeds::set_title(self.sheet_mut(act, id).ok_or("no sheet")?, title)
     }
 
     /// Use a consumable from the inventory.
@@ -2730,6 +2839,13 @@ impl World {
                 .iter()
                 .position(|i| i == item)
                 .ok_or("You don't have that.")?;
+            if let Some(it) = crate::crafts::item(item).filter(|i| i.consumable()) {
+                let r = crate::crafts::use_consumable(e, idx, it);
+                if r.is_ok() && it.aura.is_some() {
+                    self.pending.push(SimEvent::AurasChanged { act, entity: id });
+                }
+                return r;
+            }
             let mut moved = false;
             let result = match item {
                 "bread" => {
@@ -3745,6 +3861,7 @@ fn respawn_of(gone: &Entity, id: EntityId) -> Entity {
     e.speed = gone.speed;
     e.aggro_range = gone.aggro_range;
     e.patrol_radius = gone.patrol_radius;
+    e.cx.relic = gone.cx.relic;
     if gone.speed <= 0.0 {
         e.state = AiState::Static;
     }
@@ -4096,7 +4213,7 @@ fn nearest_of(players: &[(EntityId, Vec2)], from: Vec2) -> Option<(EntityId, Vec
 
 /// Grant xp, applying level-ups. Rested XP (banked at inns) doubles kill XP
 /// until the bank runs out, WoW-style. Returns true if the player leveled.
-fn award_xp(p: &mut Entity, xp: u32) -> bool {
+pub(crate) fn award_xp(p: &mut Entity, xp: u32) -> bool {
     let Some(s) = p.sheet.as_mut() else { return false };
     crate::progression::migrate_sheet(s); // before adding: it clamps xp
     let rested_bonus = xp.min(s.rested_xp);
@@ -4138,6 +4255,10 @@ mod sanctuary_tests;
 #[cfg(test)]
 #[path = "content_tests.rs"]
 mod content_tests;
+
+#[cfg(test)]
+#[path = "systems_tests.rs"]
+mod systems_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4286,6 +4407,7 @@ mod tests {
                 // hands its rare to the whole party by design (P5), which
                 // is not what this test measures.
                 .find(|e| e.kind == EntityKind::Enemy
+                    && !is_boss(e)
                     && crate::caves::caves_for_act(Act::Eden).all(|c| Vec2::new(c.x, c.y).distance(e.pos) > 600.0))
                 .expect("eden has enemies");
             e.pos
@@ -5355,7 +5477,7 @@ mod tests {
                 .unwrap();
             (e.pos, e.tag.clone().unwrap())
         };
-        let prof = if tag == "rock" || tag.starts_with("ore_") { "mining" } else { "woodcutting" };
+        let prof = crate::crafts::node_skill(&tag);
         let pid = spawn_at(&mut w, 1, "Gatherer", res_pos.x - 12.0, res_pos.y);
         w.queue_attack(Act::Eden, pid);
         w.step();
@@ -5543,36 +5665,6 @@ mod tests {
         assert_eq!(pb, Vec2::new(1040.0, 1000.0), "B was never displaced");
     }
 
-    /// Kill one enemy whose tag starts with `tag` using an existing player.
-    fn kill_one_tagged_with(w: &mut World, pid: EntityId, tag: &str) -> CharacterSheet {
-        let (tid, tpos) = {
-            let z = &w.zones[&Act::Eden];
-            let e = z.entities.values()
-                .find(|e| e.kind == EntityKind::Enemy
-                    && e.tag.as_deref().is_some_and(|t| t.starts_with(tag)))
-                .unwrap();
-            (e.id, e.pos)
-        };
-        {
-            let z = w.zones.get_mut(&Act::Eden).unwrap();
-            z.entities.get_mut(&tid).unwrap().health = 1;
-            let p = z.entities.get_mut(&pid).unwrap();
-            p.pos = tpos + Vec2::new(-12.0, 0.0);
-            if let Some(s) = p.sheet.as_mut() { s.health = 4000; s.max_health = 4000; }
-            p.health = 4000; p.max_health = 4000;
-        }
-        for _ in 0..30 {
-            w.queue_attack(Act::Eden, pid);
-            w.step();
-            let s = w.player_sheet(Act::Eden, pid).unwrap();
-            if !s.reputation.is_empty() || s.faction.is_none() {
-                return s;
-            }
-            // retarget in case the weakened mob wandered or another died first
-        }
-        w.player_sheet(Act::Eden, pid).unwrap()
-    }
-
     #[test]
     fn set_intent_sanitizes_non_finite_and_extreme_vectors() {
         let mut w = World::new(42);
@@ -5654,6 +5746,9 @@ pub fn new_character_with(
         quests: std::collections::BTreeMap::new(),
         quests_done: Vec::new(),
         durability: Default::default(), // beta-server-track (B06)
+        tally: Default::default(),
+        deeds: Vec::new(),
+        title: None,
     }
 }
 
@@ -5668,4 +5763,8 @@ impl World {
 
 pub(crate) fn st_make_enemy(id: EntityId, pos: Vec2, tag: &str, act: Act) -> Entity {
     make_enemy(id, pos, tag, act)
+}
+
+pub(crate) fn st_make_resource(id: EntityId, pos: Vec2, tag: &str) -> Entity {
+    make_resource(id, pos, tag)
 }

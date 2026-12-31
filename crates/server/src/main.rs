@@ -903,6 +903,19 @@ fn handle_client_msg(
             }
             send_stats(world, conns, id);
         }
+        ClientMsg::LootChoice { id: roll, choice } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.loot_choice(act, ent, roll, antediluvia_sim::lootroll::Choice::from_wire(choice)) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+        }
+        ClientMsg::SetTitle { title } => {
+            let Some((act, ent)) = conn_entity(conns, id) else { return };
+            match world.set_title(act, ent, &title) {
+                Ok(text) | Err(text) => notice(conns, id, text),
+            }
+            send_stats(world, conns, id);
+        }
         ClientMsg::GuildCreate { name } => {
             let gname = name.trim().to_string();
             let Some((act, ent)) = conn_entity(conns, id) else { return };
@@ -1490,6 +1503,13 @@ fn dispatch_events(
             }
             continue;
         }
+        // News for an act, or for everyone.
+        if let SimEvent::Announce { act, text } = ev {
+            for c in conns.values().filter(|c| c.logged_in && act.is_none_or(|a| c.act == a)) {
+                c.send(ServerMsg::Announce { text: text.clone() });
+            }
+            continue;
+        }
         // Aura lists: to the entity's owner and to every player who put an
         // aura on it (so a target frame can show your DoTs).
         if let SimEvent::AurasChanged { act, entity } = ev {
@@ -1575,7 +1595,8 @@ fn dispatch_events(
             SimEvent::CastStart { owner, .. } => *owner,
             SimEvent::AbilityUsed { owner, .. } => *owner,
             SimEvent::Vitals { owner } => *owner,
-            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
+            SimEvent::LootRoll { owner, .. } => *owner,
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),
         };
         let Some(c) = conns.get(&owner) else { continue };
         match ev {
@@ -1601,7 +1622,11 @@ fn dispatch_events(
                 c.send(ServerMsg::AbilityUsed { ability: ability.to_string(), cooldown });
             }
             SimEvent::Vitals { .. } => {} // just the refreshed stat block below
-            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } => unreachable!(),
+            SimEvent::LootRoll { id, item, secs, .. } => {
+                c.send(ServerMsg::LootRoll { id, item, secs });
+                continue;
+            }
+            SimEvent::Combat { .. } | SimEvent::CombatText { .. } | SimEvent::AurasChanged { .. } | SimEvent::Announce { .. } => unreachable!(),
         }
         if let Some(ent) = c.entity {
             if let Some(sheet) = world.player_sheet(c.act, ent) {

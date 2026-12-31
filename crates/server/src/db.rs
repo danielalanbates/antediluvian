@@ -71,6 +71,13 @@ struct SheetExt {
     // beta-server-track (B06)
     #[serde(default)]
     durability: std::collections::BTreeMap<String, u32>,
+    // v0.13
+    #[serde(default)]
+    tally: std::collections::BTreeMap<String, u32>,
+    #[serde(default)]
+    deeds: Vec<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 fn default_ext_wakefulness() -> f32 {
@@ -207,6 +214,9 @@ impl Db {
                         stamina: ext.stamina,
                         max_stamina: ext.max_stamina,
                         durability: ext.durability, // beta-server-track (B06)
+                        tally: ext.tally,
+                        deeds: ext.deeds,
+                        title: ext.title,
                     })
                 },
             )
@@ -265,6 +275,9 @@ impl Db {
             stamina: c.stamina,
             max_stamina: c.max_stamina,
             durability: c.durability.clone(), // beta-server-track (B06)
+            tally: c.tally.clone(),
+            deeds: c.deeds.clone(),
+            title: c.title.clone(),
         })?;
         self.conn.execute(
             "INSERT INTO accounts

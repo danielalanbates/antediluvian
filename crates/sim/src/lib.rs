@@ -3,10 +3,14 @@
 pub mod abilities;
 pub mod aoi;
 pub mod caves;
+pub mod crafts;
+pub mod deeds;
 pub mod economy;
 pub mod gear;
 pub mod mobs;
+pub mod lootroll;
 pub mod names;
+pub mod omens;
 pub mod pois;
 pub mod progression;
 pub mod questbits;

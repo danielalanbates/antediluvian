@@ -45,7 +45,11 @@ pub struct GearPiece {
 /// Stats of a `kind` piece of `level` and `tier`: (slot, melee, spell, hp).
 pub fn budget(kind: &str, level: u32, tier: u8) -> (&'static str, i32, i32, i32) {
     let l = level as f32;
-    let m = if tier >= 2 { 1.15 } else { 1.0 };
+    let m = match tier {
+        0 | 1 => 1.0,
+        2 => 1.15,
+        _ => 1.3, // masterwork and relics (v0.13)
+    };
     let r = |x: f32| (x * m).round() as i32;
     match kind {
         "blade" => ("weapon", r(6.0 + 0.6 * l), 0, 0),
@@ -56,6 +60,9 @@ pub fn budget(kind: &str, level: u32, tier: u8) -> (&'static str, i32, i32, i32)
         "wrist" => ("wrist", r(1.0 + 0.15 * l), 0, r(4.0 + 0.8 * l)),
         "back" => ("back", 0, r(1.0 + 0.15 * l), r(4.0 + 0.8 * l)),
         "neck" => ("neck", r(1.0 + 0.1 * l), r(2.0 + 0.2 * l), 0),
+        "finger" => ("finger", r(1.0 + 0.1 * l), r(1.0 + 0.1 * l), 0),
+        "hands" => ("hands", r(0.5 + 0.1 * l), 0, r(3.0 + 0.6 * l)),
+        "feet" => ("feet", 0, 0, r(5.0 + l)),
         _ => ("neck", 0, 0, 0),
     }
 }

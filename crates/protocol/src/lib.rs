@@ -295,6 +295,16 @@ pub struct CharacterSheet {
     /// Item wear: item id → durability points remaining. Absent = pristine.
     #[serde(default)]
     pub durability: std::collections::BTreeMap<String, u32>,
+    // ── v0.13: deeds ──
+    /// Running counts (kills, harvests, rares brought down, ...).
+    #[serde(default)]
+    pub tally: std::collections::BTreeMap<String, u32>,
+    /// Deeds done, in the order they were done.
+    #[serde(default)]
+    pub deeds: Vec<String>,
+    /// The title worn after the name, earned by a deed.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// First-time character creation payload (C13). Sent inside `Login`; the
@@ -523,6 +533,11 @@ pub enum ClientMsg {
     Target { id: Option<EntityId> },
     /// Ask for your guild's roster (answered with `GuildInfo`).
     GuildRoster,
+    // ── v0.13 (protocol 18; older servers ignore these) ─────────────────
+    /// Answer a party loot roll: 0 pass, 1 greed, 2 need.
+    LootChoice { id: u32, choice: u8 },
+    /// Wear an earned title (empty: none).
+    SetTitle { title: String },
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -611,6 +626,12 @@ pub enum ServerMsg {
     Gear { items: Vec<ItemInfo>, repair_cost: u32 },
     /// Battleground queue / match / scoreboard state (B10).
     BgState { info: BgInfo },
+    // ── v0.13 (protocol 18; older clients ignore these) ─────────────────
+    /// Your party found `item`: answer `LootChoice` within `secs`. `secs`
+    /// 0 means the roll `id` is settled.
+    LootRoll { id: u32, item: String, secs: u32 },
+    /// News worth a banner (an Omen has risen, or fallen).
+    Announce { text: String },
 }
 
 // ── beta-server-track payload types ─────────────────────────────────────────
