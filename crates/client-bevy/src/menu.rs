@@ -40,8 +40,11 @@ pub(crate) enum MenuCmd {
     AccountKey,
     /// Switch this browser to another account key (OPS-01).
     UseKey,
+    /// One-time codes and sign-in (`crate::link`).
+    OtherDevices,
     /// Toggle sound mute in-game.
     ToggleMute,
+    ToggleMusic,
     /// Step master sound volume down (-1) or up (+1).
     Volume(i8),
 }
@@ -84,7 +87,7 @@ pub(crate) fn menu_toggle(
             return;
         }
     }
-    if session.builder.is_some() || session.chat_active || session.dev_input.is_some() {
+    if session.builder.is_some() || session.chat_active || session.dev_input.is_some() || session.link.open {
         return;
     }
     menu_open.0 = !menu_open.0;
@@ -138,6 +141,11 @@ pub(crate) fn menu_buttons(
                     }
                 }
             }
+            MenuCmd::OtherDevices => {
+                session.link.open = true;
+                session.link.note = None;
+                close_menu(&mut commands, &mut menu_open, &roots);
+            }
             MenuCmd::UseKey => {
                 close_menu(&mut commands, &mut menu_open, &roots);
                 #[cfg(target_arch = "wasm32")]
@@ -167,6 +175,13 @@ pub(crate) fn menu_buttons(
             }
             MenuCmd::ToggleMute => {
                 audio.toggle_mute();
+                for e in &roots {
+                    commands.entity(e).despawn_recursive();
+                }
+                build_menu(&mut commands, &session, &audio);
+            }
+            MenuCmd::ToggleMusic => {
+                audio.toggle_music();
                 for e in &roots {
                     commands.entity(e).despawn_recursive();
                 }
@@ -294,6 +309,7 @@ fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::
                     .spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() })
                     .with_children(|row| {
                         menu_button(row, MenuCmd::ToggleMute, &sound_lbl, GOLD, true);
+                        menu_button(row, MenuCmd::ToggleMusic, if audio.music { "Music: ON" } else { "Music: OFF" }, GOLD, true);
                         menu_button(row, MenuCmd::Volume(-1), "Vol -", TEXT_DIM, true);
                         menu_button(row, MenuCmd::Volume(1), "Vol +", TEXT_DIM, true);
                     });
@@ -345,6 +361,8 @@ fn build_menu(commands: &mut Commands, session: &Session, audio: &crate::audio::
                     ));
                 }
                 menu_button(&mut *panel, MenuCmd::Open(crate::win::Win::Keybinds), "Keys and commands (K)", GOLD, false);
+
+                menu_button(&mut *panel, MenuCmd::OtherDevices, "Play on another device", GOLD, false);
 
                 // ── Account key (OPS-01): the only way back to a character ──
                 panel

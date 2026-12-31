@@ -5,6 +5,7 @@
 //! `World` and steps every zone at a fixed rate. Clients talk to the game loop
 //! only through channels, so the simulation stays lock-free and deterministic.
 
+mod accounts;
 mod bg;
 mod db;
 mod net;
@@ -20,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
-use antediluvia_sim::world::{new_character, World, SimEvent, TICK_HZ};
+use antediluvia_sim::world::{World, SimEvent, TICK_HZ};
 
 /// Commands funneled from connection tasks into the single game loop.
 pub enum GameCmd {
@@ -69,6 +70,17 @@ fn account_id_ok(id: &str) -> bool {
 /// Test servers (bots, swarms, gates) may create characters with raw names.
 fn raw_names_allowed() -> bool {
     std::env::var("ANTEDILUVIA_ALLOW_RAW_NAMES").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Count a refused way in; the socket closes after too many.
+fn login_failed(id: u64, conns: &mut HashMap<u64, Conn>) {
+    if let Some(c) = conns.get_mut(&id) {
+        c.login_fails = c.login_fails.saturating_add(1);
+        if c.login_fails >= MAX_LOGIN_FAILS {
+            // Dropping the sender closes the socket.
+            conns.remove(&id);
+        }
+    }
 }
 
 /// The account id is the player's only credential: logs keep a short prefix.
@@ -120,6 +132,8 @@ struct Conn {
     /// Rejected login attempts on this socket; the socket is closed at
     /// `MAX_LOGIN_FAILS` (each attempt costs a DB read on the game loop).
     login_fails: u8,
+    /// Target-of-target as last sent (health in twentieths).
+    tot: Option<(EntityId, u8)>,
 }
 
 impl Conn {
@@ -157,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    accounts::start();
     let (tx, rx) = mpsc::unbounded_channel::<GameCmd>();
 
     // A panic anywhere is logged through tracing (journald) first.
@@ -297,6 +312,7 @@ async fn game_loop(mut rx: mpsc::UnboundedReceiver<GameCmd>, db: Db) -> anyhow::
                 if ticks % 2 == 0 {
                     let s0 = std::time::Instant::now();
                     broadcast_snapshots(&world, &mut conns, &mut hub);
+                    send_target_of(&world, &mut conns);
                     let s = s0.elapsed();
                     snap_accum += s;
                     snap_max = snap_max.max(s);
@@ -405,6 +421,7 @@ fn handle_cmd(
                 resync: false,
                 account: String::new(),
                 login_fails: 0,
+                tot: None,
             });
         }
         GameCmd::Disconnect { id } => {
@@ -466,7 +483,7 @@ fn handle_client_msg(
                 return notice(conns, id, format!("{t} is not accepting that from you."));
             }
         }
-        if bg::handle(id, &msg, world, conns) {
+        if accounts::handle(id, &msg, conns, db) || bg::handle(id, &msg, world, conns) {
             return;
         }
     }
@@ -474,14 +491,10 @@ fn handle_client_msg(
         ClientMsg::Login { proto, apple_id, character_name, create, wire } => {
             let apple_id = apple_id.trim().to_string();
             let reject = |conns: &mut HashMap<u64, Conn>, reason: &str| {
-                if let Some(c) = conns.get_mut(&id) {
+                if let Some(c) = conns.get(&id) {
                     c.send(ServerMsg::LoginRejected { reason: reason.into() });
-                    c.login_fails = c.login_fails.saturating_add(1);
-                    if c.login_fails >= MAX_LOGIN_FAILS {
-                        // Dropping the sender closes the socket.
-                        conns.remove(&id);
-                    }
                 }
+                login_failed(id, conns);
             };
             if proto != PROTOCOL_VERSION {
                 // Clients match on the first three words; the rest is for
@@ -584,6 +597,9 @@ fn handle_client_msg(
                             (n, None, None, [(seed % 4) as u32, 0, 0], look)
                         }
                         (None, None) => {
+                            if let Some(c) = conns.get(&id) {
+                                c.send(accounts::options());
+                            }
                             return reject(conns, "no character on this account - run the character builder");
                         }
                     };
@@ -632,6 +648,7 @@ fn handle_client_msg(
                 c.account = apple_id.clone();
                 c.login_fails = 0;
                 c.send(ServerMsg::Welcome { entity_id, character: sheet, is_dev });
+                c.send(accounts::options());
                 if newborn {
                     // Prologue (Gen 3): every mortal's story starts at the
                     // shut gate, clothed in skins.
@@ -1671,6 +1688,23 @@ const MAX_ENTITIES_PER_FRAME: usize = 150;
 /// clients get delta frames from `snap`; JSON clients (test tools) get their
 /// nearest `MAX_ENTITIES_PER_FRAME` entities in full. Both walk the AoI grid:
 /// no entity is read or serialized unless some client can see it.
+/// Tell each player who their target is busy with, when that changes.
+fn send_target_of(world: &World, conns: &mut HashMap<u64, Conn>) {
+    for c in conns.values_mut().filter(|c| c.logged_in) {
+        let Some(me) = c.entity else { continue };
+        let now = world.target_of_target(c.act, me);
+        let key = now.as_ref().map(|(id, _, hp, _)| (*id, (hp * 20.0).ceil() as u8));
+        if key == c.tot {
+            continue;
+        }
+        c.tot = key;
+        c.send(match now {
+            Some((id, name, hp, foe)) => ServerMsg::TargetOf { id, name: Some(name), hp, foe },
+            None => ServerMsg::TargetOf { id: 0, name: None, hp: 0.0, foe: false },
+        });
+    }
+}
+
 fn broadcast_snapshots(world: &World, conns: &mut HashMap<u64, Conn>, hub: &mut snap::SnapHub) {
     let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     // A game day lasts 48 minutes and is the same for everyone, so nobody

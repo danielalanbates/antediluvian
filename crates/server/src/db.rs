@@ -113,6 +113,12 @@ impl Db {
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS links (
+                subject  TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                account  TEXT NOT NULL,
+                made     INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS guilds (
                 name_key TEXT PRIMARY KEY,
                 name     TEXT NOT NULL,
@@ -298,6 +304,24 @@ impl Db {
     }
 
     // ── Guilds ───────────────────────────────────────────────────────────────
+
+    /// The account key tied to a sign-in identity (`accounts.rs`).
+    pub fn link_get(&self, subject: &str) -> Result<Option<String>> {
+        let mut q = self.conn.prepare("SELECT account FROM links WHERE subject = ?1")?;
+        let mut rows = q.query([subject])?;
+        Ok(match rows.next()? {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        })
+    }
+
+    pub fn link_set(&self, subject: &str, provider: &str, account: &str, now: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO links (subject, provider, account, made) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![subject, provider, account, now as i64],
+        )?;
+        Ok(())
+    }
 
     /// Create a guild with `leader` as its first member. Errors if the name is taken.
     pub fn guild_create(&self, name: &str, leader: &str) -> Result<bool> {

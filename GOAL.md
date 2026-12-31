@@ -30,7 +30,7 @@ lighter terrain density, smooth painted monster bodies, cartoon quest badges,
 dev-panel capital teleports, and a fix for inside-out props and walls. Built and
 tested; publishing (server deploy, GitHub prerelease, website PR #107) is
 Daniel's one step. Details, limits and next steps: `docs/beta/V0_12_NOTES.md`.
-Apple login is dropped for now.
+Apple login is built and waits for a Services ID (`docs/beta/ACCOUNTS.md`).
 
 ## 2. Earlier Production State (`v0.10.0-beta`, Protocol 18 — 2026-12-15)
 

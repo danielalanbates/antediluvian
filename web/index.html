@@ -246,6 +246,39 @@
         if (wasmMod) wasmMod.antediluvia_cancel_overlay();
       });
 
+      // Sign in with Apple. Apple's script is fetched only when a player opens
+      // the sign-in panel, and only if the game server offers it. The game
+      // calls these two functions; the answer goes back through
+      // antediluvia_identity(token, nonce, error).
+      let appleScript = null;
+      window.antediluviaApplePrepare = () => {
+        appleScript ??= new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js';
+          s.onload = resolve;
+          s.onerror = () => { appleScript = null; reject(new Error('script')); };
+          document.head.append(s);
+        });
+        appleScript.catch(() => {});
+        return appleScript;
+      };
+      window.antediluviaAppleSignIn = async (clientId, redirectURI) => {
+        try {
+          await window.antediluviaApplePrepare();
+          const nonce = [...crypto.getRandomValues(new Uint8Array(16))]
+            .map((b) => b.toString(16).padStart(2, '0')).join('');
+          window.AppleID.auth.init({ clientId, redirectURI, scope: '', nonce, usePopup: true });
+          const answer = await window.AppleID.auth.signIn();
+          wasmMod?.antediluvia_identity(answer.authorization.id_token, nonce, '');
+        } catch (err) {
+          const why = String(err?.error ?? err?.message ?? '');
+          const text = /popup_closed|cancel/i.test(why)
+            ? 'Sign in was cancelled.'
+            : 'Apple did not answer. Check that pop-ups are allowed and try again.';
+          wasmMod?.antediluvia_identity('', '', text);
+        }
+      };
+
       const setStatus = (text) => { statusEl.textContent = text; };
       const setProgress = (frac) => {
         barEl.style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`;

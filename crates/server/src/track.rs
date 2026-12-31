@@ -821,6 +821,7 @@ mod tests {
                 resync: false,
                 account: String::new(),
                 login_fails: 0,
+                tot: None,
             });
             self.rx.insert(id, rx);
         }

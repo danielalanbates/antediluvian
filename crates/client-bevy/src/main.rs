@@ -31,6 +31,7 @@ mod crowd;
 mod track_ui;
 mod touch;
 mod audio;
+mod music;
 mod ambient;
 mod creaturegen;
 mod dressing;
@@ -48,6 +49,7 @@ mod grass;
 // with `Instant`/`thread::sleep`, none of which exist in a browser. The wasm
 // build always talks to the hosted server.
 #[cfg(not(target_arch = "wasm32"))]
+mod link;
 mod local;
 
 /// Local player's visual jump arc (v0.5.0): height offset over time.
@@ -444,6 +446,7 @@ fn main() {
         .add_plugins(beta::BetaPlugin)
         .add_plugins(terrain_material::TerrainMaterialPlugin)
         .init_resource::<lighting::EnvMaps>()
+        .init_resource::<music::Conductor>()
         .add_systems(Update, (lighting::apply_env_map, lighting::drift_ripples))
         // Sky.
         .insert_resource(ClearColor(Color::srgb(0.45, 0.62, 0.82)))
@@ -531,6 +534,7 @@ fn main() {
                 animate_movement,
                 trigger_attack_anim,
                 look::builder::builder_screen.after(orbit_camera),
+                link::panel.before(look::builder::builder_screen).before(menu::menu_toggle),
                 dev_console,
                 dev_autocmd,
                 menu::menu_toggle,
@@ -546,7 +550,7 @@ fn main() {
                 pulse_inn_ring,
                 update_ui_frames,
                 update_action_tips,
-                update_target_frame,
+                (update_target_frame, ui::update_target_of),
                 update_banner,
                 update_ui_panels,
                 (update_atmosphere, skydome::update_sky, dungeon::gloom.after(update_atmosphere).after(skydome::update_sky).after(lighting::apply_env_map)),
@@ -558,7 +562,7 @@ fn main() {
                 ambient::animate_ambient_particles,
                 animate_water,
                 player_jump,
-                ambient_system,
+                (ambient_system, music::conduct.after(receive_from_server)),
                 creaturegen::animate_proc_gait,
                 smooth_motion,
             ),
@@ -777,6 +781,10 @@ pub struct Session {
     pub heal_vfx: Vec<u64>,
     /// Circles a boss is drawing on the floor, for `dungeon::draw_rings`.
     pub teles: Vec<dungeon::Tele>,
+    /// Codes and sign-in (`link`).
+    pub link: link::LinkState,
+    /// Who the target is busy with: (entity, name, health 0..1, foe).
+    pub target_of: Option<(u64, String, f32, bool)>,
 }
 
 pub use look::builder::Builder;
@@ -798,7 +806,7 @@ impl Session {
     /// character builder's name. Game keys (move, talk, mount, tame, bar)
     /// must not fire while this is true.
     pub fn typing(&self) -> bool {
-        self.chat_active || self.dev_input.is_some() || self.builder.is_some()
+        self.chat_active || self.dev_input.is_some() || self.builder.is_some() || self.link.open
     }
 }
 
@@ -831,6 +839,8 @@ impl Default for Session {
             cast: None,
             heal_vfx: Vec::new(),
             teles: Vec::new(),
+            link: Default::default(),
+            target_of: None,
         }
     }
 }
@@ -2438,7 +2448,7 @@ fn receive_from_server(
                 // The browser gate (scripts/web_gate.py) reads this line.
                 info!("[beta] in world as {}", character.name);
                 set_act(&mut commands, &mut session, &mut meshes, &mut materials, character.act);
-                push_chat(&mut session, format!("Welcome to {}, {}!", character.act.as_str(), character.name));
+                push_chat(&mut session, format!("Welcome to {}, {}!", antediluvia_sim::travel::act_title(character.act), character.name));
                 session.sheet = Some(character);
             }
             ServerMsg::Stats { character } => {
@@ -2557,10 +2567,15 @@ fn receive_from_server(
                 }
                 wins.dirty = true;
             }
+            ServerMsg::TargetOf { id, name, hp, foe } => session.target_of = name.map(|n| (id, n, hp, foe)),
             ServerMsg::Telegraph { x, y, r, secs, kind } => session.teles.push(dungeon::Tele { x, y, r, secs, kind }),
             // beta-server-track (B05-B08): windows where there is one,
             // chat text for the rest.
-            other => win::on_server_msg(other, &mut session, &mut wins),
+            other => {
+                if let Some(other) = link::on_server_msg(other, &mut session) {
+                    win::on_server_msg(other, &mut session, &mut wins);
+                }
+            }
         }
     }
 
@@ -2867,7 +2882,7 @@ fn dev_console(
         };
         kb_events.clear();
         let msg = if session.dev_input.is_some() {
-            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT"
+            "[dev] console open - tp X Y | give ITEM N | level N | heal | spawn TAG | kill | god | xp N | questdone ID | time T | travel ACT | dungeon ID (cloister, vaults, barrow, underforge, archive)"
         } else {
             "[dev] console closed"
         };
@@ -2998,6 +3013,15 @@ fn dev_autocmd(
             // without a key press (windowless screenshot runs).
             for m in wins.autocmd(arg, session.act) {
                 tx.send(m);
+            }
+        } else if let Some(arg) = line.strip_prefix("link ") {
+            // "link open", "link code", "link type ABCD2345": the code panel.
+            match arg.split_once(' ').unwrap_or((arg, "")) {
+                ("open", _) => session.link.open = true,
+                ("code", _) => tx.send(ClientMsg::LinkCode),
+                ("type", t) => session.link.typed = link::clean(t),
+                ("use", t) => tx.send(ClientMsg::LinkRedeem { code: t.into() }),
+                _ => session.link.open = false,
             }
         } else if line == "tab" {
             // The Tab key (UI-16), for windowless runs.

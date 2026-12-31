@@ -445,6 +445,7 @@ fn spawn_screen(commands: &mut Commands) {
             .with_children(|r| {
                 button(r, "Randomise  (F5)", Press::Random, 14.0, 12.0);
                 button(r, "Enter the world  (Enter)", Press::Create, 14.0, 12.0);
+                crate::link::button(r, "I have a character", crate::link::LinkBtn::Open, BTN, TEXT);
             });
             p.spawn((
                 Text::new(""),
@@ -489,6 +490,7 @@ pub fn builder_screen(
 ) {
     let account_id = session.account_id.clone();
     let act = session.act;
+    let link_open = session.link.open;
     let Some(b) = session.builder.as_mut() else {
         for e in &ui_root {
             commands.entity(e).despawn_recursive();
@@ -499,6 +501,12 @@ pub fn builder_screen(
         kb_events.clear();
         return;
     };
+
+    // The code panel is over this screen: its keys are not ours.
+    if link_open {
+        kb_events.clear();
+        return;
+    }
 
     // ── Keyboard ─────────────────────────────────────────────────────────
     let mut typed = false;

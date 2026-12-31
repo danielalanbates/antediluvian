@@ -1226,6 +1226,24 @@ impl World {
         }
     }
 
+    /// Who the target of `id` is busy with: (that entity, its name, health
+    /// 0..1, whether it is a foe of players).
+    pub fn target_of_target(&self, act: Act, id: EntityId) -> Option<(EntityId, String, f32, bool)> {
+        let z = self.zones.get(&act)?;
+        let t = z.entities.get(&z.entities.get(&id)?.cx.target?)?;
+        if t.health <= 0 {
+            return None;
+        }
+        let who = match t.kind {
+            EntityKind::Enemy if t.state == AiState::Chase => t.cx.chasing?,
+            EntityKind::Player => t.cx.target?,
+            _ => return None,
+        };
+        let w = z.entities.get(&who)?;
+        let name = w.name.clone().or_else(|| w.tag.clone())?;
+        Some((who, name, (w.health.max(0) as f32 / w.max_health.max(1) as f32).min(1.0), w.kind == EntityKind::Enemy))
+    }
+
     /// Battleground team while on the field (`None` off it).
     pub fn bg_set_team(&mut self, act: Act, id: EntityId, team: Option<u8>) {
         if let Some(e) = self.zones.get_mut(&act).and_then(|z| z.entities.get_mut(&id)) {

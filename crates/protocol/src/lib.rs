@@ -355,10 +355,10 @@ pub enum ClientMsg {
         proto: u32,
         /// The account id: an opaque per-player string (`local-<uuid>` from
         /// the macOS launcher, `web_<hex>` from browser storage, `test_...`
-        /// from tooling). The field name is historical: Sign in with Apple
-        /// was dropped on 2026-11-24 and nothing here is Apple-shaped. It
-        /// stays `apple_id` on the wire and in the DB so existing clients and
-        /// saved accounts keep working.
+        /// from tooling). The field name is historical and it is not an
+        /// Apple identity: Sign in with Apple (`SignIn`) answers with one of
+        /// these keys. It stays `apple_id` on the wire and in the DB so
+        /// existing clients and saved accounts keep working.
         apple_id: String,
         /// Legacy pre-C13 creation path — ignored when `create` is present.
         character_name: Option<String>,
@@ -542,6 +542,15 @@ pub enum ClientMsg {
     DungeonEnter { id: String },
     /// Walk back out of the dungeon you are in.
     DungeonLeave,
+    /// Ask for a one-time code that opens this account on another device.
+    LinkCode,
+    /// Before login: trade a one-time code for the account key it stands for.
+    LinkRedeem { code: String },
+    /// Sign in with an identity provider ("apple"). `token` is the signed
+    /// identity token, `nonce` the random string it was asked for with, and
+    /// `account` the key this device holds: a first sign-in ties the two
+    /// together, a later one answers with the tied key (`ServerMsg::Account`).
+    SignIn { provider: String, token: String, nonce: String, account: String },
 }
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
@@ -643,6 +652,22 @@ pub enum ServerMsg {
     /// A circle on the floor of your hall: 0 get out of it before `secs` are
     /// up, 1 get into it, 2 burning for `secs`.
     Telegraph { x: f32, y: f32, r: f32, secs: f32, kind: u8 },
+    /// Ways into an account this server offers besides the key: one-time
+    /// codes always, Sign in with Apple when a Services ID is set.
+    SignInOptions {
+        #[serde(default)]
+        apple: Option<String>,
+        #[serde(default)]
+        redirect: String,
+    },
+    /// The one-time code asked for, good for `secs`.
+    LinkCode { code: String, secs: u32 },
+    /// The account key to keep and log in with from now on.
+    Account { key: String },
+    /// A code or sign-in was refused, or finished with something to say.
+    LinkNote { ok: bool, text: String },
+    /// Who your target is fighting or following (`None`: nobody).
+    TargetOf { id: EntityId, name: Option<String>, hp: f32, foe: bool },
 }
 
 // ── beta-server-track payload types ─────────────────────────────────────────

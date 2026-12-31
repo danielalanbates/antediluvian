@@ -96,6 +96,9 @@ pub struct TargetFrameRoot;
 pub struct TargetNameText;
 #[derive(Component)]
 pub struct TargetHpText;
+/// Target-of-target line.
+#[derive(Component)]
+pub struct TargetOfText;
 /// Fill of the target frame's health bar (UI-16).
 #[derive(Component)]
 pub struct TargetHpFill;
@@ -267,6 +270,7 @@ fn spawn_target_frame_in(col: &mut ChildBuilder) {
                 Text::new("Tab: next enemy"),
                 TextFont { font_size: FONT_KEY, ..default() },
                 TextColor(TEXT_DIM),
+                TargetOfText,
             ));
         });
 }
@@ -1389,6 +1393,26 @@ pub fn update_target_frame(
             }
         }
         None => set_vis(&mut vis, false),
+    }
+}
+
+/// Who the target is busy with, in words: "On you", "On Tamar, 60%".
+pub fn target_of_words(of: Option<&(u64, String, f32, bool)>, me: Option<u64>) -> (String, bool) {
+    match of {
+        Some((id, ..)) if Some(*id) == me => ("Attacking you".into(), true),
+        Some((_, name, hp, _)) => (format!("Attacking {} ({}%)", crate::win::pretty(name), (hp * 100.0).ceil() as i32), false),
+        None => ("Tab: next enemy".into(), false),
+    }
+}
+
+pub fn update_target_of(session: Res<Session>, mut q: Query<(&mut Text, &mut TextColor), With<TargetOfText>>) {
+    let (words, me) = target_of_words(session.target_of.as_ref(), session.my_id);
+    for (mut t, mut c) in &mut q {
+        set_text(&mut t, &words);
+        let want = if me { Color::srgb(1.0, 0.55, 0.42) } else if session.target_of.is_some() { TEXT_COLOR } else { TEXT_DIM };
+        if c.0 != want {
+            c.0 = want;
+        }
     }
 }
 

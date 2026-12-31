@@ -108,7 +108,7 @@ pub(crate) fn build(panel: &mut ChildBuilder) {
             });
     }
     panel.spawn((
-        Text::new("Console (` key) for the rest: tp X Y | give ITEM N | spawn TAG | questdone ID | time T"),
+        Text::new("Console (` key) for the rest: tp X Y | give ITEM N | spawn TAG | questdone ID | time T | dungeon ID"),
         TextFont { font_size: 11.0, ..default() },
         TextColor(DIM),
     ));

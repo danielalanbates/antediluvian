@@ -984,3 +984,20 @@ fn party_kills_split_coin_and_give_the_drop_to_one_member() {
         "only one member looted"
     );
 }
+
+/// The target frame's second line: who your target is busy with.
+#[test]
+fn a_mob_that_turns_on_you_names_you_as_its_target() {
+    let (mut w, pid) = arena(Class::Warrior, 20);
+    let mob = add_mob(&mut w, 60.0, 1);
+    let act = Act::Eden;
+    assert_eq!(w.target_of_target(act, pid), None, "nothing selected");
+    w.set_target(act, pid, Some(mob));
+    ent_mut(&mut w, mob).cx.threat.push((pid, 5.0));
+    step_n(&mut w, 3);
+    let (who, _, hp, foe) = w.target_of_target(act, pid).expect("the mob is chasing");
+    assert_eq!(who, pid);
+    assert!(!foe && hp > 0.0 && hp <= 1.0);
+    ent_mut(&mut w, mob).health = 0;
+    assert_eq!(w.target_of_target(act, pid), None, "the dead want nobody");
+}

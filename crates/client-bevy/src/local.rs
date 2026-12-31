@@ -69,6 +69,7 @@ pub fn start_local(
             let mut next = Instant::now();
             let start = Instant::now();
             let mut ticks: u64 = 0;
+            let mut tot: Option<(EntityId, u8)> = None;
             let mut region: Option<(antediluvia_protocol::Act, String)> = None;
 
             loop {
@@ -161,6 +162,13 @@ pub fn start_local(
                     let tod = (0.42 + start.elapsed().as_secs_f32() / 2880.0).fract(); // a 48-minute day, from mid-morning
                     let time_of_day = world.time_override.unwrap_or(tod);
                     send(ServerMsg::Snapshot { act, tick, time_of_day, entities });
+                    let now = world.target_of_target(act, me);
+                    let key = now.as_ref().map(|(id, _, hp, _)| (*id, (hp * 20.0).ceil() as u8));
+                    if key != tot {
+                        tot = key;
+                        let (id, name, hp, foe) = now.map_or((0, None, 0.0, false), |(i, n, h, f)| (i, Some(n), h, f));
+                        send(ServerMsg::TargetOf { id, name, hp, foe });
+                    }
                 }
 
                 ticks += 1;
@@ -262,6 +270,8 @@ fn apply(
         }
         ClientMsg::Chat { text } => { send(ServerMsg::Chat { from: "you".into(), text }); false }
         ClientMsg::Ping => { send(ServerMsg::Pong); false }
+        // Codes and sign-in belong to a server with other devices on it.
+        ClientMsg::LinkCode | ClientMsg::LinkRedeem { .. } | ClientMsg::SignIn { .. } => false,
         ClientMsg::Target { id } => { world.set_target(a, me, id); false }
         ClientMsg::GuildRoster => { notice("Not available in solo play.".into()); false }
         // Multiplayer-only in solo play.

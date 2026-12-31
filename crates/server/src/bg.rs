@@ -416,7 +416,7 @@ mod tests {
             self.conns.insert(id, Conn {
                 out: tx, name: Some(name.to_string()), entity: Some(ent), act, logged_in: true, guild: None, is_dev: false,
                 aoi: 1400.0, pending_duel: None, pending_guild_invite: None, party: None, pending_party_invite: None, wire: 1, resync: false,
-                account: String::new(), login_fails: 0,
+                account: String::new(), login_fails: 0, tot: None,
             });
             self.rx.insert(id, rx);
         }
